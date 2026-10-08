@@ -22,13 +22,12 @@ const FACETS: [key: string, label: string, hint?: string][] = [
   ["acquisition_channel", "Bought through"],
   ["license_family", "Licence family"],
 ];
-const SOON_DAYS = 60;
 type Lists = Record<string, RefOption[]>;
 type OpenForm = { kind: "new" | "edit" | "seat" | "release"; id?: string; seatId?: string };
 type Detail = { licence: Licence; seats: Seat[] };
 
 const money = (licence: Licence) => (licence.costMinor === null ? null : `${licence.currency} ${(licence.costMinor / 100).toFixed(2)}`);
-function expiry(licence: Licence): { text: string; tone: string } | null {
+function expiry(licence: Licence, SOON_DAYS: number): { text: string; tone: string } | null {
   if (licence.expiresInDays === null) return null;
   if (licence.expiresInDays < 0) return { text: `Expired ${formatDate(licence.expiryDate!)}`, tone: "bad" };
   if (licence.expiresInDays <= SOON_DAYS) return { text: licence.expiresInDays === 0 ? "Expires today" : `Expires in ${licence.expiresInDays} ${licence.expiresInDays === 1 ? "day" : "days"}`, tone: "warn" };
@@ -40,6 +39,7 @@ export function LicencesScreen() {
   const shell = useShell();
   const canWrite = shell.summary.canAddItems;
   const labs = shell.summary.labs;
+  const SOON_DAYS = shell.summary.settings.licenceWarningDays;
   const [data, setData] = useState<{ licences: Licence[]; nextCursor: string | null } | null>(null);
   const [lists, setLists] = useState<Lists | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -185,7 +185,7 @@ export function LicencesScreen() {
         </button>
       </form>
 
-      {open?.kind === "new" && lists && <LicenceForm lists={lists} labs={labs} onCancel={() => setOpen(null)} onStale={() => reload()} onSaved={(detail) => saved(detail, `Added ${detail.licence.ref}.`)} />}
+      {open?.kind === "new" && lists && <LicenceForm lists={lists} labs={labs} defaultCurrency={shell.summary.settings.defaultCurrency} onCancel={() => setOpen(null)} onStale={() => reload()} onSaved={(detail) => saved(detail, `Added ${detail.licence.ref}.`)} />}
 
       {data === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading licences" />
@@ -198,7 +198,7 @@ export function LicencesScreen() {
         <ul className="work-list" data-testid="licences">
           {data.licences.map((licence) => {
             const detail = details[licence.id];
-            const until = expiry(licence);
+            const until = expiry(licence, SOON_DAYS);
             const mayGive = canWrite && !licence.archived && licence.statusKey === "lifecycle_status.active" && (licence.expiresInDays === null || licence.expiresInDays >= 0) && licence.seatsFree > 0;
             return (
               <li key={licence.id} className="card stack" data-ref={licence.ref}>
@@ -238,7 +238,7 @@ export function LicencesScreen() {
                 </p>
 
                 {open?.id === licence.id && open.kind === "edit" && lists ? (
-                  <LicenceForm lists={lists} labs={labs} licence={licence} onCancel={() => setOpen(null)} onStale={() => reload(licence.id)} onSaved={(saved_) => saved(saved_, `Saved ${licence.ref}.`)} />
+                  <LicenceForm lists={lists} labs={labs} defaultCurrency={shell.summary.settings.defaultCurrency} licence={licence} onCancel={() => setOpen(null)} onStale={() => reload(licence.id)} onSaved={(saved_) => saved(saved_, `Saved ${licence.ref}.`)} />
                 ) : open?.id === licence.id && open.kind === "seat" ? (
                   <SeatForm licence={licence} onCancel={() => setOpen(null)} onStale={() => reload(licence.id)} onSaved={(saved_) => saved(saved_, `Seat given. ${saved_.licence.seatsFree} free.`)} />
                 ) : (
@@ -391,7 +391,7 @@ function ArchiveButton({ licence, onSaved, onStale }: { licence: Licence; onSave
   );
 }
 
-function LicenceForm({ lists, labs, licence, onCancel, onSaved, onStale }: { lists: Lists; labs: { id: string; code: string; name: string }[]; licence?: Licence; onCancel: () => void; onSaved: (detail: Detail) => void; onStale: () => void }) {
+function LicenceForm({ lists, labs, licence, defaultCurrency, onCancel, onSaved, onStale }: { lists: Lists; labs: { id: string; code: string; name: string }[]; licence?: Licence; defaultCurrency: string; onCancel: () => void; onSaved: (detail: Detail) => void; onStale: () => void }) {
   const first = (key: string) => licence?.facets[key]?.[0]?.id ?? "";
   const form = useForm(`licences:form:${licence?.id ?? "new"}`, {
     labId: licence?.labId ?? labs[0]?.id ?? "",
@@ -402,7 +402,7 @@ function LicenceForm({ lists, labs, licence, onCancel, onSaved, onStale }: { lis
     expiryDate: licence?.expiryDate ?? "",
     purchaseReference: licence?.purchaseReference ?? "",
     cost: licence?.costMinor != null ? (licence.costMinor / 100).toFixed(2) : "",
-    currency: licence?.currency ?? "MYR",
+    currency: licence?.currency ?? defaultCurrency,
     notes: licence?.notes ?? "",
     // Empty means "leave the stored key as it is" when editing, and "no key" when adding.
     licenceKey: "",

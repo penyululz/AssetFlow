@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
+import { todayIn } from "@/lib/domain/weeks";
 import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
 import type { Checkout, CheckoutRequest } from "@/lib/client/types";
 import { useShell } from "./AppShell";
@@ -320,13 +321,15 @@ function ConfirmButtons({ entry, onDecline, onSaved, onStale }: { entry: Checkou
 }
 
 function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }: { item: Target; free: number; people: Person[]; request?: CheckoutRequest; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
+  const dueDays = useShell().summary.settings.checkoutDueDays;
   const form = useForm(`custody:handout:${item.id}:${request?.id ?? "new"}`, {
     quantity: Math.max(1, Math.min(free, request?.outstanding ?? 1)),
     recipientKind: "user" as Checkout["recipientKind"],
     recipientUserId: request?.requesterId ?? "",
     recipientName: "",
     purpose: request?.purpose ?? "",
-    dueDate: "",
+    // The settings can suggest a due date; it is only a starting value and can be cleared.
+    dueDate: dueDays ? new Date(Date.parse(`${todayIn()}T00:00:00Z`) + dueDays * 86_400_000).toISOString().slice(0, 10) : "",
     requireAcceptance: false,
   });
   const value = form.value;

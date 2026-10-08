@@ -565,11 +565,36 @@ p.error-summary { display: flex; gap: 8px; font-weight: 600; }
   .card-table tbody th { display: block; font-size: 16px; }
 }
 
-/* Phone: the bottom bar scrolls sideways when there are more destinations than fit (until the drawer is built). */
+/* ---- navigation: long sidebar scrolls; it folds to icons on a wide screen; a phone gets four destinations and a menu ---- */
+.nav { overflow-y: auto; }
+.nav-more, .drawer { display: none; }
+.nav-collapse { justify-content: flex-start; margin-left: -4px; font-size: 14px; }
+button.nav-link { width: 100%; background: transparent; border: 0; font: inherit; font-weight: 600; cursor: pointer; }
+@media (min-width: 1024px) {
+  .shell[data-collapsed] { grid-template-columns: 76px minmax(0, 1fr); }
+  .shell[data-collapsed] .nav { padding: 16px 8px; align-items: center; }
+  .shell[data-collapsed] .nav-brand-name, .shell[data-collapsed] .nav-user-name, .shell[data-collapsed] .nav-user-role, .shell[data-collapsed] .nav-link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .shell[data-collapsed] .nav-link { justify-content: center; padding: 8px; }
+  .shell[data-collapsed] .nav-user .button { margin: 0; font-size: 12px; padding: 8px 4px; }
+  .shell[data-collapsed] .nav-collapse { margin: 0; justify-content: center; }
+}
+@media (max-width: 1023px) { .nav-collapse { display: none; } }
 @media (max-width: 600px) {
-  .nav-list { overflow-x: auto; scrollbar-width: none; }
-  .nav-list li { flex: 1 0 64px; }
+  .nav { overflow: visible; }
+  /* the bottom bar keeps the four main destinations; everything else is one tap away in the menu */
+  .nav-list li:not([data-primary]):not(.nav-more) { display: none; }
+  .nav-more { display: block; }
+  .nav-user { display: none; }
   .nav-link span { white-space: nowrap; }
+  .drawer[open] { display: block; position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; }
+  .drawer::backdrop { background: rgb(0 0 0 / 0.45); }
+  .drawer-body { position: absolute; top: 0; right: 0; bottom: 0; width: min(320px, 88vw); display: flex; flex-direction: column; gap: 16px; padding: 16px; background: var(--surface); overflow-y: auto; }
+  .drawer .nav-list { flex-direction: column; gap: 4px; overflow: visible; }
+  .drawer .nav-list li { display: block !important; flex: none; }
+  .drawer .nav-link { flex-direction: row; justify-content: flex-start; gap: 12px; font-size: 16px; min-height: 48px; padding: 8px 12px; border-radius: var(--radius); }
+  .drawer .nav-link[aria-current="page"] { box-shadow: inset 4px 0 0 var(--blue); }
+  .drawer-user { margin-top: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .drawer-user .nav-user-name, .drawer-user .nav-user-role { display: block; }
 }
 
 /* The product name is two words: let it wrap in the sidebar instead of being cut off. */

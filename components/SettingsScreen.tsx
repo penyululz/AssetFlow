@@ -1,0 +1,109 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { useShell } from "./AppShell";
+import { useForm } from "./useForm";
+
+type Settings = { organisationName: string; licenceWarningDays: number; defaultCurrency: string; checkoutDueDays: number | null; timeZone: string };
+
+/** Settings an administrator can change. Everything here is recorded in the audit trail when it is saved. */
+export function SettingsScreen() {
+  const shell = useShell();
+  const router = useRouter();
+  const current = shell.summary.settings;
+  const form = useForm("settings", {
+    organisationName: current.organisationName,
+    licenceWarningDays: String(current.licenceWarningDays),
+    defaultCurrency: current.defaultCurrency,
+    checkoutDueDays: current.checkoutDueDays === null ? "" : String(current.checkoutDueDays),
+  });
+  const [issues, setIssues] = useState<{ path: string; message: string }[]>([]);
+  const value = form.value;
+  const set = (change: Partial<typeof value>) => form.set({ ...value, ...change });
+  const errorFor = (path: string) => issues.find((issue) => issue.path === path)?.message;
+  const whole = (text: string) => (/^\d{1,3}$/.test(text.trim()) ? Number(text.trim()) : text.trim() === "" ? null : Number.NaN);
+
+  return (
+    <div className="stack-lg">
+      <header className="page-head">
+        <div>
+          <h1>Settings</h1>
+          <p className="muted">These apply to everyone. Each change is recorded with who made it.</p>
+        </div>
+      </header>
+      <form
+        className="card stack"
+        noValidate
+        data-testid="settings-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setIssues([]);
+          void form.save<{ settings: Settings }>(
+            "settings.update",
+            { organisationName: value.organisationName, licenceWarningDays: whole(value.licenceWarningDays), defaultCurrency: value.defaultCurrency, checkoutDueDays: whole(value.checkoutDueDays) },
+            () => {
+              shell.toast({ message: "Settings saved." });
+              router.refresh(); // every screen reads the settings from the page it was served with
+            },
+            () => router.refresh(),
+            (failure) => setIssues(failure.issues),
+          );
+        }}
+      >
+        <div className="field">
+          <label className="label" htmlFor="settings-name">
+            Organisation or campus name
+          </label>
+          <input id="settings-name" type="text" value={value.organisationName} onChange={(event) => set({ organisationName: event.target.value })} autoComplete="organization" aria-invalid={Boolean(errorFor("organisationName")) || undefined} />
+          {errorFor("organisationName") && <span className="error-text">{errorFor("organisationName")}</span>}
+        </div>
+        <div className="form-grid">
+          <div className="field">
+            <label className="label" htmlFor="settings-licence">
+              Flag a licence this many days before it expires
+            </label>
+            <input id="settings-licence" type="text" inputMode="numeric" value={value.licenceWarningDays} onChange={(event) => set({ licenceWarningDays: event.target.value })} aria-invalid={Boolean(errorFor("licenceWarningDays")) || undefined} />
+            {errorFor("licenceWarningDays") && <span className="error-text">{errorFor("licenceWarningDays")}</span>}
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="settings-currency">
+              Currency offered first for costs
+            </label>
+            <input id="settings-currency" type="text" value={value.defaultCurrency} onChange={(event) => set({ defaultCurrency: event.target.value.toUpperCase().slice(0, 3) })} aria-invalid={Boolean(errorFor("defaultCurrency")) || undefined} aria-describedby="settings-currency-hint" />
+            <span className="hint" id="settings-currency-hint">
+              Three letters, for example MYR. Amounts in different currencies are never added together.
+            </span>
+            {errorFor("defaultCurrency") && <span className="error-text">{errorFor("defaultCurrency")}</span>}
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="settings-due">
+              Suggest a due date this many days after equipment is handed out
+            </label>
+            <input id="settings-due" type="text" inputMode="numeric" value={value.checkoutDueDays} onChange={(event) => set({ checkoutDueDays: event.target.value })} aria-invalid={Boolean(errorFor("checkoutDueDays")) || undefined} aria-describedby="settings-due-hint" />
+            <span className="hint" id="settings-due-hint">
+              Leave empty to suggest no date.
+            </span>
+            {errorFor("checkoutDueDays") && <span className="error-text">{errorFor("checkoutDueDays")}</span>}
+          </div>
+        </div>
+        <dl className="facts">
+          <div>
+            <dt>Time zone for dates and reporting weeks</dt>
+            <dd>{current.timeZone}. This is fixed in this version.</dd>
+          </div>
+          <div>
+            <dt>Reporting weeks</dt>
+            <dd>End on Friday.</dd>
+          </div>
+        </dl>
+        {form.problem}
+        <div className="actions">
+          <button type="submit" className="button primary" disabled={form.busy}>
+            {form.busy ? "Saving…" : "Save settings"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

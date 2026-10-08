@@ -12,6 +12,7 @@ import { todayIn } from "@/lib/domain/weeks";
 import { visibleLabs } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
+import { getSettings } from "./settings";
 
 export type AttentionLine = {
   key: string;
@@ -22,7 +23,7 @@ export type AttentionLine = {
   tone: "bad" | "warn" | "info";
 };
 
-export const LICENCE_SOON_DAYS = 60;
+
 
 /** Everything in the person's labs that is waiting for someone, with a link to the list that shows it. Only non-zero lines. */
 export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
@@ -31,6 +32,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
   if (!all && labs.length === 0) return mine(tx, actor);
   const inLabs = (column: string): SQL => (all ? sql`true` : sql`${sql.raw(column)} in (${sql.join(labs.map((id) => sql`${id}::uuid`), sql`, `)})`);
   const today = todayIn();
+  const { licenceWarningDays } = await getSettings(tx);
   const one = async (query: SQL) => Number(rows<{ n: number }>(await tx.execute(query))[0]?.n ?? 0);
   const terminal = sql`(${sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `)})`;
   const openWork = sql`from work_orders w join items i on i.id = w.item_id join ref_options st on st.id = w.status_id join ref_options pr on pr.id = w.priority_id
@@ -82,8 +84,8 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
   );
   add(
     "licences_expiring",
-    await one(sql`select count(*)::int as n from licences c where ${inLabs("c.lab_id")} and c.archived_at is null and c.expiry_date is not null and c.expiry_date <= ${today}::date + ${LICENCE_SOON_DAYS}::int`),
-    `licences expired or expiring within ${LICENCE_SOON_DAYS} days`,
+    await one(sql`select count(*)::int as n from licences c where ${inLabs("c.lab_id")} and c.archived_at is null and c.expiry_date is not null and c.expiry_date <= ${today}::date + ${licenceWarningDays}::int`),
+    `licences expired or expiring within ${licenceWarningDays} days`,
     "/licences",
     "warn",
   );

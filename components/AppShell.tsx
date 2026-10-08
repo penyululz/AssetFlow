@@ -194,25 +194,52 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     [user, summary],
   );
 
-  const nav: { href: string; label: string; icon: IconName }[] = [
-    { href: "/", label: "Home", icon: "home" },
-    { href: "/inventory", label: "Inventory", icon: "box" },
-    { href: "/actions", label: "Actions", icon: "wrench" },
+  // `primary` destinations are the ones kept on the phone's bottom bar; everything is in the menu.
+  const nav: { href: string; label: string; icon: IconName; primary?: boolean }[] = [
+    { href: "/", label: "Home", icon: "home", primary: true },
+    { href: "/inventory", label: "Inventory", icon: "box", primary: true },
+    { href: "/actions", label: "Actions", icon: "wrench", primary: true },
     { href: "/reports", label: "Reports", icon: "check" },
     { href: "/transfers", label: "Transfers", icon: "move" },
     { href: "/checkouts", label: "Checkouts", icon: "people" },
     { href: "/licences", label: "Licences", icon: "stack" },
     { href: "/purchases", label: "Procurement", icon: "box" },
-    { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask" },
+    { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask", primary: true },
     ...(user.role === "administrator"
       ? [
           { href: "/users", label: "Users", icon: "people" as const },
           { href: "/checklists", label: "Checklists", icon: "check" as const },
           { href: "/reference", label: "Reference data", icon: "stack" as const },
+          { href: "/settings", label: "Settings", icon: "wrench" as const },
         ]
       : []),
   ];
   const isCurrent = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+
+  // ---- the sidebar can be folded to icons on a wide screen; the choice is remembered on this device ----
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setCollapsed(window.localStorage.getItem("am-sidebar") === "collapsed");
+    } catch {
+      // storage unavailable: the sidebar simply starts open
+    }
+  }, []);
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem("am-sidebar", next ? "collapsed" : "open");
+    } catch {
+      // not remembered, nothing else is affected
+    }
+  };
+
+  // ---- on a phone, everything that does not fit on the bottom bar is in a menu ----
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const openDrawer = () => drawerRef.current?.showModal();
+  // Going to another page closes the menu.
+  useEffect(() => drawerRef.current?.close(), [pathname]);
 
   // ---- command palette (Ctrl+K or /) ----
   const paletteRef = useRef<HTMLDialogElement>(null);
@@ -305,7 +332,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <div className="shell">
+      <div className="shell" data-collapsed={collapsed || undefined}>
         <nav className="nav" aria-label="Main">
           <div className="nav-brand">
             <span className="tag" aria-hidden="true">
@@ -315,14 +342,23 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
           </div>
           <ul className="nav-list">
             {nav.map((entry) => (
-              <li key={entry.href}>
-                <Link href={entry.href} className="nav-link" aria-current={isCurrent(entry.href) ? "page" : undefined}>
+              <li key={entry.href} data-primary={entry.primary || undefined}>
+                <Link href={entry.href} className="nav-link" aria-current={isCurrent(entry.href) ? "page" : undefined} title={collapsed ? entry.label : undefined}>
                   <Icon name={entry.icon} />
                   <span>{entry.label}</span>
                 </Link>
               </li>
             ))}
+            <li className="nav-more">
+              <button type="button" className="nav-link" onClick={openDrawer} aria-haspopup="dialog" data-testid="nav-menu">
+                <Icon name="stack" />
+                <span>Menu</span>
+              </button>
+            </li>
           </ul>
+          <button type="button" className="button quiet nav-collapse" onClick={toggleCollapsed} aria-pressed={collapsed} aria-label={collapsed ? "Show the menu names" : "Fold the menu to icons"}>
+            <Icon name={collapsed ? "move" : "back"} size={16} /> <span>{collapsed ? "" : "Fold menu"}</span>
+          </button>
           <div className="nav-user">
             <span className="nav-user-name">{user.name}</span>
             <span className="nav-user-role">{user.role}</span>
@@ -331,6 +367,33 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             </button>
           </div>
         </nav>
+        <dialog className="drawer" ref={drawerRef} aria-label="Menu" data-testid="drawer" onClick={(event) => event.target === event.currentTarget && drawerRef.current?.close()}>
+          <div className="drawer-body">
+            <div className="section-head">
+              <strong>Asset Management</strong>
+              <button type="button" className="button quiet" onClick={() => drawerRef.current?.close()}>
+                Close
+              </button>
+            </div>
+            <ul className="nav-list">
+              {nav.map((entry) => (
+                <li key={entry.href}>
+                  <Link href={entry.href} className="nav-link" aria-current={isCurrent(entry.href) ? "page" : undefined} onClick={() => drawerRef.current?.close()}>
+                    <Icon name={entry.icon} />
+                    <span>{entry.label}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <div className="drawer-user">
+              <span className="nav-user-name">{user.name}</span>
+              <span className="nav-user-role">{user.role}</span>
+              <button type="button" className="button" onClick={signOut}>
+                Sign out
+              </button>
+            </div>
+          </div>
+        </dialog>
         <div className="shell-main">
           <div className="topbar">
             <form

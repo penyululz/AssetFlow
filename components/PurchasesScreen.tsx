@@ -380,7 +380,8 @@ function DecideForm({ entry, onCancel, onSaved, onStale }: { entry: Purchase; on
 }
 
 function OrderForm({ entry, people, onCancel, onSaved, onStale }: { entry: Purchase; people: { id: string; name: string }[]; onCancel: () => void; onSaved: (saved: Saved) => void; onStale: () => void }) {
-  const form = useForm(`purchases:order:${entry.id}`, { supplier: "", orderReference: "", expectedDate: "", unitCost: "", currency: "MYR", ownerId: "" });
+  const shell = useShell();
+  const form = useForm(`purchases:order:${entry.id}`, { supplier: "", orderReference: "", expectedDate: "", unitCost: "", currency: shell.summary.settings.defaultCurrency, ownerId: "" });
   const value = form.value;
   const set = (change: Partial<typeof value>) => form.set({ ...value, ...change });
   const id = `order-${entry.id}`;

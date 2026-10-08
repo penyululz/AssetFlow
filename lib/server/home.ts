@@ -4,6 +4,7 @@ import { administratorNames, visibleLabs, type LabRef } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db } from "./db";
 import { listInventory, type ItemRow } from "./inventory";
+import { getSettings, type Settings } from "./settings";
 
 export type HomeSummary = {
   user: Actor;
@@ -20,6 +21,8 @@ export type HomeSummary = {
   /** The lab and kind this user saved last, offered as the starting choice next time. */
   lastUsed: { labId: string; kind: Kind } | null;
   changeCursor: number;
+  /** Settings the screens use: the organisation name, the default currency and the reminder periods. */
+  settings: Settings;
   /** Counts for the dashboard tiles, limited to what this user may see. */
   stats: { equipment: number; tools: number; supplies: number; labs: number; staff: number | null };
   /** Latest recorded changes in the visible labs, newest first. */
@@ -85,5 +88,6 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
     recentItems: page.items,
     lastUsed: last && labs.some((lab) => lab.id === last.labId) ? last : null,
     changeCursor: page.changeCursor,
+    settings: await getSettings(db),
   };
 }
