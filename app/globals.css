@@ -549,3 +549,24 @@ p.error-summary { display: flex; gap: 8px; font-weight: 600; }
 .choice.top { align-items: flex-start; padding: 8px 0; }
 .choice.top input { margin-top: 2px; }
 .hint.block { display: block; }
+
+/* ---- classification and reference data ---- */
+.classification { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px 16px; }
+.classification > legend { padding: 0 8px; }
+.type-line { display: block; font-weight: 400; }
+.card-table { background: var(--surface); border: 1px solid var(--line); }
+.card-table tr[data-archived] { background: var(--bench) !important; }
+.row-actions-text { white-space: nowrap; }
+.row-actions-text .button + .button { margin-left: 8px; }
+@media (max-width: 600px) {
+  .row-actions-text { display: flex !important; gap: 8px; padding-top: 8px !important; }
+  .card-table tr { padding: 12px 16px; }
+  .card-table tbody th { display: block; font-size: 16px; }
+}
+
+/* Phone: the bottom bar scrolls sideways when there are more destinations than fit (until the drawer is built). */
+@media (max-width: 600px) {
+  .nav-list { overflow-x: auto; scrollbar-width: none; }
+  .nav-list li { flex: 1 0 64px; }
+  .nav-link span { white-space: nowrap; }
+}

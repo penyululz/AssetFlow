@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { read } from "@/lib/client/api";
+import { useClassification } from "@/lib/client/reference";
 import type { Duplicate } from "@/lib/client/types";
 import { Icon } from "./Icon";
 
@@ -29,10 +30,12 @@ export type DetailValues = {
   ipAddress: string;
   anydeskId: string;
   specs: Record<string, string>;
+  /** The chosen product type; empty means not recorded. */
+  productTypeId: string;
 };
 
 export const emptyDetails = (): DetailValues => ({
-  tag: "", location: "", model: "", serial: "", purchaseDate: "", notes: "", teachingUse: "", coreRole: "", ipAddress: "", anydeskId: "", specs: {},
+  tag: "", location: "", model: "", serial: "", purchaseDate: "", notes: "", teachingUse: "", coreRole: "", ipAddress: "", anydeskId: "", specs: {}, productTypeId: "",
 });
 
 /** True when the name reads like a computer, so its specification fields are offered without asking. */
@@ -156,6 +159,7 @@ export function OptionalFields({
 
   return (
     <div className="stack">
+      <ClassificationFields productTypeId={values.productTypeId} onChange={(productTypeId) => onChange({ productTypeId })} fieldId={fieldId} error={issueFor("productTypeId")} />
       <TextField id={fieldId("tag")} label="Tag" hint={tagHint} mono value={values.tag} onChange={(tag) => onChange({ tag })} error={issueFor("tag")} />
       <TextField id={fieldId("location")} label="Location" hint="Where in the lab, for example Row A or the store cupboard." value={values.location} onChange={(location) => onChange({ location })} error={issueFor("location")} />
       <TextField id={fieldId("model")} label="Model" value={values.model} onChange={(model) => onChange({ model })} error={issueFor("model")} />
@@ -187,5 +191,115 @@ export function OptionalFields({
         {issueFor("notes") && <span className="field-error">{issueFor("notes")}</span>}
       </div>
     </div>
+  );
+}
+
+/**
+ * Product group, then category, then product type. Choosing a parent narrows the next list;
+ * changing a parent clears a choice that no longer belongs under it, and says so.
+ */
+export function ClassificationFields({ productTypeId, onChange, fieldId, error }: { productTypeId: string; onChange: (productTypeId: string) => void; fieldId: (path: string) => string; error?: string }) {
+  const reference = useClassification();
+  const [groupId, setGroupId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [cleared, setCleared] = useState<string | null>(null);
+
+  // Show the saved type's ancestors once the lists arrive.
+  useEffect(() => {
+    if (!reference || !productTypeId) return;
+    const type = reference.types.find((option) => option.id === productTypeId);
+    const category = reference.categories.find((option) => option.id === type?.parentId);
+    if (category) {
+      setCategoryId(category.id);
+      setGroupId(category.parentId ?? "");
+    }
+  }, [reference, productTypeId]);
+
+  if (!reference) return null;
+  const usable = (option: { archived: boolean; id: string }, current: string) => !option.archived || option.id === current;
+  const categories = reference.categories.filter((option) => option.parentId === groupId && usable(option, categoryId));
+  const types = reference.types.filter((option) => option.parentId === categoryId && usable(option, productTypeId));
+  const dropType = (reason: string) => {
+    if (productTypeId) {
+      setCleared(reason);
+      onChange("");
+    }
+  };
+
+  return (
+    <fieldset className="field classification">
+      <legend className="label">What kind of product is it?</legend>
+      <div className="form-grid">
+        <div className="field">
+          <label className="label" htmlFor={fieldId("productGroup")}>
+            Product group
+          </label>
+          <select
+            id={fieldId("productGroup")}
+            value={groupId}
+            onChange={(event) => {
+              setGroupId(event.target.value);
+              setCategoryId("");
+              dropType("The product type was cleared because the group changed.");
+            }}
+          >
+            <option value="">Not recorded</option>
+            {reference.groups.filter((option) => usable(option, groupId)).map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor={fieldId("productCategory")}>
+            Category
+          </label>
+          <select
+            id={fieldId("productCategory")}
+            value={categoryId}
+            disabled={!groupId}
+            onChange={(event) => {
+              setCategoryId(event.target.value);
+              dropType("The product type was cleared because the category changed.");
+            }}
+          >
+            <option value="">{groupId ? "Not recorded" : "Choose a group first"}</option>
+            {categories.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor={fieldId("productTypeId")}>
+            Product type
+          </label>
+          <select
+            id={fieldId("productTypeId")}
+            value={productTypeId}
+            disabled={!categoryId}
+            aria-invalid={Boolean(error)}
+            aria-describedby={fieldId("productTypeId-note")}
+            onChange={(event) => {
+              setCleared(null);
+              onChange(event.target.value);
+            }}
+          >
+            <option value="">{categoryId ? "Not recorded" : "Choose a category first"}</option>
+            {types.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+                {option.archived ? " (archived)" : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <span id={fieldId("productTypeId-note")} className={error ? "field-error" : "hint"} role="status">
+        {error ?? cleared ?? "Optional. It describes what the item is, separately from how it is tracked or its condition."}
+      </span>
+    </fieldset>
   );
 }

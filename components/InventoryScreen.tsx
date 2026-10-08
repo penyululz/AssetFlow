@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
+import { useClassification } from "@/lib/client/reference";
 import type { InventoryPage, ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -16,7 +17,7 @@ export const KIND_LABEL = { equipment: "Equipment", tool: "Tool", supply: "Suppl
 export const quantityText = (item: ItemRow) =>
   item.tracking === "individual" ? "1" : item.tracking === "stock" ? `${item.quantity} ${item.stockUnit ?? ""}`.trim() : `${item.quantity} in group`;
 
-const FILTERS = ["lab", "q", "kind", "sort", "archived"] as const;
+const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "sort", "archived"] as const;
 
 export function InventoryScreen() {
   const shell = useShell();
@@ -35,9 +36,11 @@ export function InventoryScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlKey]);
   const highlight = params.get("highlight");
-  const queryString = FILTERS.map((key) => `${key}=${encodeURIComponent(filter[key])}`).join("&");
+  // "Not recorded" is asked of the product type: an item with no type has no group or category either.
+  const queryString = FILTERS.map((key) => `${key}=${encodeURIComponent(filter[key])}`).join("&").replace("pgroup=none", "pgroup=&ptype=none");
   const showArchived = filter.archived === "1";
   const canWrite = summary.canAddItems;
+  const reference = useClassification();
 
   const [items, setItems] = useState<ItemRow[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -210,6 +213,55 @@ export function InventoryScreen() {
             <option value="supply">Supplies</option>
           </select>
         </div>
+        {reference && (
+          <>
+            <div className="field">
+              <label className="label" htmlFor="inventory-pgroup">
+                Product group
+              </label>
+              {/* Changing a parent clears the narrower choices under it, so no hidden filter is left behind. */}
+              <select id="inventory-pgroup" value={filter.pgroup} onChange={(event) => setFilter({ pgroup: event.target.value, pcat: "", ptype: "" })}>
+                <option value="">All groups</option>
+                <option value="none">Not recorded</option>
+                {reference.groups.filter((option) => !option.archived).map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {filter.pgroup && filter.pgroup !== "none" && (
+              <div className="field">
+                <label className="label" htmlFor="inventory-pcat">
+                  Product category
+                </label>
+                <select id="inventory-pcat" value={filter.pcat} onChange={(event) => setFilter({ pcat: event.target.value, ptype: "" })}>
+                  <option value="">All in this group</option>
+                  {reference.categories.filter((option) => option.parentId === filter.pgroup && !option.archived).map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {filter.pcat && (
+              <div className="field">
+                <label className="label" htmlFor="inventory-ptype">
+                  Product type
+                </label>
+                <select id="inventory-ptype" value={filter.ptype} onChange={(event) => setFilter({ ptype: event.target.value })}>
+                  <option value="">All in this category</option>
+                  {reference.types.filter((option) => option.parentId === filter.pcat && !option.archived).map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </>
+        )}
         <div className="field">
           <label className="label" htmlFor="inventory-sort">
             Sort by
@@ -294,6 +346,7 @@ export function InventoryScreen() {
                   </td>
                   <th scope="row" data-label="Name">
                     <Link href={`/inventory/${item.id}`}>{item.name}</Link>
+                    {item.productType && <span className="type-line muted">{item.productType}</span>}
                     {item.archived && (
                       <span className="chip-status">
                         <Icon name="archive" size={16} /> Archived

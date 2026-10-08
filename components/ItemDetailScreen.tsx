@@ -75,7 +75,8 @@ export function ItemDetailScreen({ id }: { id: string }) {
 
   const facts: [string, string | null][] = [
     ["Lab", `${item.labCode} – ${item.labName}`],
-    ["Category", KIND_LABEL[item.kind]],
+    ["Kind", KIND_LABEL[item.kind]],
+    ["Product classification", item.productType ? [item.productGroup, item.productCategory, item.productType].filter(Boolean).join(" › ") : null],
     ["Quantity", quantityText(item)],
     ["Location", item.location],
     ["Model", item.model],

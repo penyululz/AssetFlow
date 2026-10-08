@@ -13,6 +13,7 @@ import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
+import { seedReferenceData } from "../lib/db/seed/reference";
 
 const root = path.resolve(import.meta.dirname, "..");
 const devDir = path.join(root, ".devdb");
@@ -127,6 +128,8 @@ export async function runMigrations(ownerUrl: string) {
   const pool = new pg.Pool({ connectionString: ownerUrl, max: 1 });
   try {
     await migrate(drizzle(pool), { migrationsFolder: path.join(root, "drizzle") });
+    // Required reference data: adds what is missing, never changes what is there.
+    await seedReferenceData(pool);
   } finally {
     await pool.end();
   }

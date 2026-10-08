@@ -10,6 +10,7 @@ import {
   runItemArchive, runItemRestore, runItemRetire, runItemTransfer, runItemUpdate,
 } from "./actions/item-edit";
 import { parseConfirm, parseObserve, parseOpen, runConfirm, runObserve, runOpen } from "./actions/inspections";
+import { parseRefCreate, parseRefId, parseRefUpdate, runRefArchive, runRefCreate, runRefRestore, runRefUpdate } from "./actions/reference";
 import { parseAdjust, parseMove, runAdjust, runDispose, runReceive, runUse } from "./actions/stock";
 import { parseDispatch, parseFinish, parseReceive, parseResolve, runCancel, runClose, runDispatch, runReceive as runTransferReceive, runResolve } from "./actions/transfers";
 import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
@@ -39,6 +40,10 @@ const handlers: Record<string, Handler<unknown>> = {
   "inspection.open": define({ parse: parseOpen, run: runOpen }),
   "inspection.observe": define({ parse: parseObserve, run: runObserve }),
   "inspection.confirmUnchanged": define({ parse: parseConfirm, run: runConfirm }),
+  "ref.create": define({ parse: parseRefCreate, run: runRefCreate }),
+  "ref.update": define({ parse: parseRefUpdate, run: runRefUpdate }),
+  "ref.archive": define({ parse: parseRefId, run: runRefArchive }),
+  "ref.restore": define({ parse: parseRefId, run: runRefRestore }),
   "transfer.dispatch": define({ parse: parseDispatch, run: runDispatch }),
   "transfer.receive": define({ parse: parseReceive, run: runTransferReceive }),
   "transfer.close": define({ parse: parseFinish, run: runClose }),

@@ -160,6 +160,8 @@ export const items = pgTable(
     transitOrderId: uuid("transit_order_id"),
     // For a group created when part of another group was transferred: the record it was split from.
     splitFromItemId: uuid("split_from_item_id"),
+    // The most specific product classification; its category and group are its ancestors. Null means not recorded.
+    productTypeId: uuid("product_type_id"),
     version: version(),
     archivedAt: archivedAt(),
     createdBy: uuid("created_by")
@@ -435,4 +437,37 @@ export const transferResolutions = pgTable(
     check("transfer_resolutions_kind_ck", sql`${t.kind} in ('returned_to_sender','never_dispatched','written_off','reported_lost')`),
     check("transfer_resolutions_quantity_ck", sql`${t.quantity} >= 1`),
   ],
+);
+
+// The fields that have a list of choices (condition, priority, licence facets, product hierarchy levels…).
+export const refFields = pgTable("ref_fields", {
+  key: text("key").primaryKey(),
+  label: text("label").notNull(),
+  description: text("description"),
+  // single or multiple, where the field is recorded on a record
+  selection: text("selection"),
+  storedOn: text("stored_on"),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+// One choice in one field. The ID never changes; the label may be renamed. seed_key identifies
+// choices that came with the product, so re-seeding never duplicates them or overwrites edits.
+export const refOptions = pgTable(
+  "ref_options",
+  {
+    id: id(),
+    field: text("field")
+      .notNull()
+      .references(() => refFields.key),
+    seedKey: text("seed_key"),
+    label: text("label").notNull(),
+    description: text("description"),
+    parentId: uuid("parent_id"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    version: version(),
+    archivedAt: archivedAt(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("ref_options_seed_key_uq").on(t.seedKey), index("ref_options_field_idx").on(t.field, t.parentId, t.sortOrder)],
 );

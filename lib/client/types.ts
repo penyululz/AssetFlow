@@ -10,3 +10,4 @@ export type { Kind } from "@/lib/domain/tags";
 export type { TransferOrder, TransferLine } from "@/lib/server/transfers";
 export type { Movement } from "@/lib/server/stock";
 export type { WeekView, WeekRow, ObservedGroup, Presence, Condition } from "@/lib/server/inspections";
+export type { RefOption, RefField } from "@/lib/server/reference";

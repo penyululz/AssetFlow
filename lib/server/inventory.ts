@@ -20,6 +20,11 @@ export type ItemRow = {
   model: string | null;
   location: string | null;
   serial: string | null;
+  productTypeId: string | null;
+  /** Labels of the item's classification; null when not recorded. */
+  productType: string | null;
+  productCategory: string | null;
+  productGroup: string | null;
   archived: boolean;
   /** active, retired, disposed, or lost (written off after it could not be found). */
   lifecycle: "active" | "retired" | "disposed" | "lost";
@@ -35,9 +40,11 @@ const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-
 const itemColumns = sql`
   i.id, i.tag, n.name, i.lab_id as "labId", l.code as "labCode", l.name as "labName",
   i.kind, i.tracking, i.quantity, i.stock_unit as "stockUnit", i.model, i.location, i.serial,
+  i.product_type_id as "productTypeId", pt.label as "productType", pc.label as "productCategory", pg.label as "productGroup",
   (i.archived_at is not null) as archived, i.lifecycle, (i.transit_order_id is not null) as "inTransit", i.version,
   ${iso(sql`i.created_at`)} as "createdAt", ${iso(sql`i.updated_at`)} as "updatedAt"`;
-const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id`;
+const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
+  left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id`;
 
 export async function getItemRow(tx: Tx, id: string): Promise<ItemRow | null> {
   return rows<ItemRow>(await tx.execute(sql`select ${itemColumns} ${itemJoins} where i.id = ${id}`))[0] ?? null;
@@ -51,6 +58,10 @@ export type InventoryQuery = {
   q?: string;
   kind?: Kind;
   sort?: Sort;
+  /** Classification filters: any of the listed IDs matches (OR); different filters must all match (AND). "none" matches items with no classification. */
+  productGroups?: string[];
+  productCategories?: string[];
+  productTypes?: string[];
   /** Include archived items (they are marked). */
   archived?: boolean;
   cursor?: string;
@@ -84,6 +95,14 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery)
   const filters: SQL[] = [sql`i.lab_id in (${sql.join(scope.map((id) => sql`${id}::uuid`), sql`, `)})`];
   if (!query.archived) filters.push(sql`i.archived_at is null and i.lifecycle = 'active'`);
   if (query.kind) filters.push(sql`i.kind = ${query.kind}`);
+  for (const [list, column] of [[query.productTypes, sql`i.product_type_id`], [query.productCategories, sql`pt.parent_id`], [query.productGroups, sql`pc.parent_id`]] as const) {
+    if (!list?.length) continue;
+    const ids = list.filter((id) => /^[0-9a-f-]{36}$/i.test(id));
+    const any: SQL[] = [];
+    if (ids.length) any.push(sql`${column} in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`);
+    if (list.includes("none")) any.push(sql`i.product_type_id is null`);
+    filters.push(any.length ? sql`(${sql.join(any, sql` or `)})` : sql`false`);
+  }
   const q = query.q?.trim();
   if (q) {
     const pattern = likePattern(q);

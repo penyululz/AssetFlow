@@ -8,6 +8,7 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, validation, type Issue } from "../errors";
 import { getItemRow, type ItemRow } from "../inventory";
+import { resolveProductType } from "./reference";
 
 const text = (max: number) =>
   z.preprocess(
@@ -35,6 +36,8 @@ export const detailFields = {
   ipAddress: text(45),
   anydeskId: text(40),
   specs: z.preprocess((value) => value ?? undefined, z.object(Object.fromEntries(SPEC_FIELDS.map((key) => [key, text(200)]))).optional()),
+  // Product classification: the most specific level. Blank or null means not recorded; on an edit, leaving it out keeps the current value.
+  productTypeId: z.preprocess((value) => (value === "" ? null : value), z.uuid("Choose a product type from the list.").nullable().optional()),
 };
 
 const shape = z.object({
@@ -181,6 +184,7 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
   if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a lab." }]);
 
   const nameId = await resolveName(tx, actor, input.name);
+  const productTypeId = await resolveProductType(tx, input.productTypeId, null);
 
   let tag: string;
   if (input.tag) {
@@ -194,11 +198,11 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
   const created = rows<{ id: string }>(
     await tx.execute(sql`
       insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, location, model, serial,
-        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, created_by)
+        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, product_type_id, created_by)
       values (${lab.id}, ${nameId}, ${input.kind}, ${input.tracking}, ${input.quantity}, ${input.stockUnit ?? null}, ${tag},
         ${input.location ?? null}, ${input.model ?? null}, ${input.serial ?? null}, ${input.purchaseDate ?? null},
         ${input.notes ?? null}, ${input.teachingUse ?? null}, ${input.coreRole ?? null},
-        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${actor.id})
+        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${productTypeId}, ${actor.id})
       returning id`),
   )[0]!;
   await tx.execute(sql`

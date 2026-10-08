@@ -8,6 +8,7 @@ import { rows, type Tx } from "../db";
 import { AppError, conflict, notFound, validation, type Issue } from "../errors";
 import { getItemRow, type ItemRow } from "../inventory";
 import { detailFields, duplicateTag, fieldIssues, resolveName, tagOwner } from "./item-create";
+import { resolveProductType } from "./reference";
 
 export const versionConflict = (what: string) =>
   conflict("VERSION_CONFLICT", `Someone else changed this ${what}. Review the latest version before saving again.`);
@@ -32,13 +33,13 @@ export function parseItemUpdate(payload: unknown): ItemUpdateInput {
   return data;
 }
 
-type Current = { id: string; lab_id: string; tracking: string; quantity: number; tag: string; version: number; archived: boolean; in_transit: boolean; lifecycle: string };
+type Current = { product_type_id: string | null; id: string; lab_id: string; tracking: string; quantity: number; tag: string; version: number; archived: boolean; in_transit: boolean; lifecycle: string };
 
 export const inTransit = () => conflict("IN_TRANSIT", "This item is on a transfer that has not been received yet. Receive or cancel the transfer first.");
 
 async function lockItem(tx: Tx, id: string): Promise<Current> {
   const found = rows<Current>(
-    await tx.execute(sql`select id, lab_id, tracking, quantity, tag, version, archived_at is not null as archived, transit_order_id is not null as in_transit, lifecycle from items where id = ${id} for update`),
+    await tx.execute(sql`select product_type_id, id, lab_id, tracking, quantity, tag, version, archived_at is not null as archived, transit_order_id is not null as in_transit, lifecycle from items where id = ${id} for update`),
   )[0];
   if (!found) throw notFound("That item no longer exists.");
   return found;
@@ -50,6 +51,8 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
   if (current.version !== input.expectedVersion) throw versionConflict("item");
 
   const nameId = await resolveName(tx, actor, input.name);
+  // Not sent means unchanged; an explicit choice is validated; the item's own archived type is still accepted.
+  const productTypeId = input.productTypeId === undefined ? current.product_type_id : await resolveProductType(tx, input.productTypeId, current.product_type_id);
   const tag = input.tag ?? current.tag; // a tag is never blanked: it stays until replaced
   if (tag.toLowerCase() !== current.tag.toLowerCase()) {
     const owner = await tagOwner(tx, tag);
@@ -64,7 +67,7 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
       location = ${input.location ?? null}, model = ${input.model ?? null}, serial = ${input.serial ?? null},
       purchase_date = ${input.purchaseDate ?? null}, notes = ${input.notes ?? null}, teaching_use = ${input.teachingUse ?? null},
       core_role = ${input.coreRole ?? null}, specs = ${specs.length ? JSON.stringify(Object.fromEntries(specs)) : null}::jsonb,
-      ip_address = ${input.ipAddress ?? null}, anydesk_id = ${input.anydeskId ?? null}
+      ip_address = ${input.ipAddress ?? null}, anydesk_id = ${input.anydeskId ?? null}, product_type_id = ${productTypeId}
     where id = ${input.id}`);
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)

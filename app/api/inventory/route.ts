@@ -3,8 +3,10 @@ import { route } from "@/lib/server/http";
 import { listInventory, SORTS, type Sort } from "@/lib/server/inventory";
 
 const UUID = /^[0-9a-f-]{36}$/i;
+/** A comma-separated filter value: any of the listed IDs matches. */
+const list = (value: string | null) => (value ? value.split(",").filter((entry) => entry === "none" || UUID.test(entry)).slice(0, 50) : undefined);
 
-/** GET /api/inventory?lab=&q=&kind=&sort=&archived=&cursor= : one page, scoped to the labs the user may see. */
+/** GET /api/inventory?lab=&q=&kind=&pgroup=&pcat=&ptype=&sort=&archived=&cursor= : one page, scoped to the labs the user may see. */
 export async function GET(request: Request) {
   return route(request, ({ db, actor }) => {
     const query = new URL(request.url).searchParams;
@@ -17,6 +19,9 @@ export async function GET(request: Request) {
       kind: KINDS.includes(kind) ? kind : undefined,
       sort: SORTS.includes(sort) ? sort : undefined,
       archived: query.get("archived") === "1",
+      productGroups: list(query.get("pgroup")),
+      productCategories: list(query.get("pcat")),
+      productTypes: list(query.get("ptype")),
       cursor: query.get("cursor") ?? undefined,
     });
   });
