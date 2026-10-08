@@ -8,11 +8,12 @@ import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { Stepper } from "./ItemFields";
 
-type Mode = "receive" | "use" | "adjust";
+type Mode = "receive" | "use" | "adjust" | "dispose";
 const MODES: { mode: Mode; label: string; verb: string }[] = [
   { mode: "receive", label: "Receive stock", verb: "Receive" },
   { mode: "use", label: "Use stock", verb: "Use" },
   { mode: "adjust", label: "Correct the count", verb: "Save count" },
+  { mode: "dispose", label: "Dispose of stock", verb: "Dispose" },
 ];
 
 /** Receive, use or recount a supply. The balance after saving is shown before anything is saved. */
@@ -41,8 +42,8 @@ export function StockPanel({ item, initialMode, onClose, onSaved }: { item: Item
     input?.select();
   }, [uid]);
 
-  const after = mode === "receive" ? item.quantity + quantity : mode === "use" ? item.quantity - quantity : quantity;
-  const overdraw = mode === "use" && after < 0;
+  const after = mode === "receive" ? item.quantity + quantity : mode === "adjust" ? quantity : item.quantity - quantity;
+  const overdraw = (mode === "use" || mode === "dispose") && after < 0;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -96,21 +97,21 @@ export function StockPanel({ item, initialMode, onClose, onSaved }: { item: Item
           <p className={overdraw ? "balance-preview bad" : "balance-preview"} id={`${uid}-preview`} role="status" data-testid="balance-preview">
             {overdraw ? (
               <>
-                <Icon name="warning" /> Only {item.quantity} {unit} are in stock. You cannot use {quantity}.
+                <Icon name="warning" /> Only {item.quantity} {unit} are in stock. You cannot {mode === "dispose" ? "dispose of" : "use"} {quantity}.
               </>
             ) : (
               <>
-                Balance <strong>{item.quantity}</strong> → <strong>{after}</strong> {unit} after {mode === "receive" ? "receiving" : mode === "use" ? "use" : "the correction"}
+                Balance <strong>{item.quantity}</strong> → <strong>{after}</strong> {unit} after {mode === "receive" ? "receiving" : mode === "use" ? "use" : mode === "dispose" ? "disposal" : "the correction"}
               </>
             )}
           </p>
           <div className="field">
             <label className="label" htmlFor={`${uid}-note`}>
-              {mode === "adjust" ? "Reason" : "Note (optional)"}
+              {mode === "adjust" || mode === "dispose" ? "Reason" : "Note (optional)"}
             </label>
             <input id={`${uid}-note`} type="text" value={note} onChange={(event) => setNote(event.target.value)} autoComplete="off" aria-invalid={error?.path === "note"} aria-describedby={`${uid}-note-hint`} />
             <span className="hint" id={`${uid}-note-hint`}>
-              {mode === "receive" ? "For example the delivery note number." : mode === "use" ? "For example the class or job it was used for." : "Why the count changed, for example Stock count 08-Oct."}
+              {mode === "receive" ? "For example the delivery note number." : mode === "use" ? "For example the class or job it was used for." : mode === "dispose" ? "Why it is leaving for good, for example Expired or Damaged." : "Why the count changed, for example Stock count 08-Oct."}
             </span>
           </div>
           {error && (

@@ -5,8 +5,12 @@ import {
   runAssignmentSet, runLabArchive, runLabCreate, runLabRestore, runLabUpdate, runPasswordReset, runUserCreate, runUserUpdate,
 } from "./actions/admin";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
-import { parseItemId, parseItemTransfer, parseItemUpdate, runItemArchive, runItemRestore, runItemTransfer, runItemUpdate } from "./actions/item-edit";
-import { parseAdjust, parseMove, runAdjust, runReceive, runUse } from "./actions/stock";
+import {
+  parseItemId, parseItemRetire, parseItemTransfer, parseItemUpdate,
+  runItemArchive, runItemRestore, runItemRetire, runItemTransfer, runItemUpdate,
+} from "./actions/item-edit";
+import { parseAdjust, parseMove, runAdjust, runDispose, runReceive, runUse } from "./actions/stock";
+import { parseDispatch, parseFinish, parseReceive, runCancel, runClose, runDispatch, runReceive as runTransferReceive } from "./actions/transfers";
 import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
@@ -29,6 +33,12 @@ const handlers: Record<string, Handler<unknown>> = {
   "stock.receive": define({ parse: parseMove, run: runReceive }),
   "stock.use": define({ parse: parseMove, run: runUse }),
   "stock.adjust": define({ parse: parseAdjust, run: runAdjust }),
+  "stock.dispose": define({ parse: parseMove, run: runDispose }),
+  "item.retire": define({ parse: parseItemRetire, run: runItemRetire }),
+  "transfer.dispatch": define({ parse: parseDispatch, run: runDispatch }),
+  "transfer.receive": define({ parse: parseReceive, run: runTransferReceive }),
+  "transfer.close": define({ parse: parseFinish, run: runClose }),
+  "transfer.cancel": define({ parse: parseFinish, run: runCancel }),
   "lab.create": define({ parse: parseLabCreate, run: runLabCreate }),
   "lab.update": define({ parse: parseLabUpdate, run: runLabUpdate }),
   "lab.archive": define({ parse: parseId, run: runLabArchive }),

@@ -36,21 +36,22 @@ export function parseAdjust(payload: unknown): AdjustInput {
   return { itemId: source.itemId as string, countedQuantity: source.countedQuantity as number, note: note! };
 }
 
-type Locked = { lab_id: string; tracking: string; quantity: number; stock_unit: string | null; archived: boolean };
+export type Locked = { lab_id: string; tracking: string; quantity: number; stock_unit: string | null; archived: boolean; lifecycle: string; name_id: string };
 
 /** Locks the supply row, so two movements on one item are applied one after the other. */
-async function lockSupply(tx: Tx, actor: Actor, itemId: string): Promise<Locked> {
+export async function lockSupply(tx: Tx, actor: Actor, itemId: string): Promise<Locked> {
   const item = rows<Locked>(
-    await tx.execute(sql`select lab_id, tracking, quantity, stock_unit, archived_at is not null as archived from items where id = ${itemId} for update`),
+    await tx.execute(sql`select lab_id, tracking, quantity, stock_unit, archived_at is not null as archived, lifecycle, name_id from items where id = ${itemId} for update`),
   )[0];
   if (!item) throw notFound("That item no longer exists.");
   await requireLabWrite(tx, actor, item.lab_id);
   if (item.tracking !== "stock") throw conflict("NOT_STOCK", "Only supplies have stock to receive or use.");
+  if (item.lifecycle !== "active") throw conflict("NOT_ACTIVE", "This supply is retired. Bring it back into use before moving stock.");
   if (item.archived) throw conflict("ARCHIVED", "This supply is archived. Restore it before moving stock.");
   return item;
 }
 
-async function record(tx: Tx, actor: Actor, itemId: string, labId: string, kind: string, delta: number, balance: number, note: string | null) {
+export async function recordMovement(tx: Tx, actor: Actor, itemId: string, labId: string, kind: string, delta: number, balance: number, note: string | null) {
   await tx.execute(sql`update items set quantity = ${balance} where id = ${itemId}`);
   await tx.execute(sql`
     insert into stock_movements (item_id, kind, delta, balance_after, note, actor_id) values (${itemId}, ${kind}, ${delta}, ${balance}, ${note}, ${actor.id})`);
@@ -62,7 +63,7 @@ async function record(tx: Tx, actor: Actor, itemId: string, labId: string, kind:
 
 export async function runReceive(tx: Tx, actor: Actor, input: MoveInput) {
   const item = await lockSupply(tx, actor, input.itemId);
-  return record(tx, actor, input.itemId, item.lab_id, "receive", input.quantity, item.quantity + input.quantity, input.note);
+  return recordMovement(tx, actor, input.itemId, item.lab_id, "receive", input.quantity, item.quantity + input.quantity, input.note);
 }
 
 export async function runUse(tx: Tx, actor: Actor, input: MoveInput) {
@@ -73,10 +74,21 @@ export async function runUse(tx: Tx, actor: Actor, input: MoveInput) {
       { path: "quantity", message: `Only ${item.quantity} ${unit} are in stock.` },
     ]);
   }
-  return record(tx, actor, input.itemId, item.lab_id, "use", -input.quantity, item.quantity - input.quantity, input.note);
+  return recordMovement(tx, actor, input.itemId, item.lab_id, "use", -input.quantity, item.quantity - input.quantity, input.note);
 }
 
 export async function runAdjust(tx: Tx, actor: Actor, input: AdjustInput) {
   const item = await lockSupply(tx, actor, input.itemId);
-  return record(tx, actor, input.itemId, item.lab_id, "adjust", input.countedQuantity - item.quantity, input.countedQuantity, input.note);
+  return recordMovement(tx, actor, input.itemId, item.lab_id, "adjust", input.countedQuantity - item.quantity, input.countedQuantity, input.note);
+}
+
+export const insufficient = (have: number, unit: string, want: number, verb: string) =>
+  conflict("INSUFFICIENT_STOCK", `Only ${have} ${unit} are in stock. You cannot ${verb} ${want}.`, [{ path: "quantity", message: `Only ${have} ${unit} are in stock.` }]);
+
+/** Stock that has left for good (expired, broken, written off). A reason is required. */
+export async function runDispose(tx: Tx, actor: Actor, input: MoveInput) {
+  if (!input.note) throw validation([{ path: "note", message: "Say why it is being disposed of, for example Expired." }]);
+  const item = await lockSupply(tx, actor, input.itemId);
+  if (input.quantity > item.quantity) throw insufficient(item.quantity, item.stock_unit ?? "units", input.quantity, "dispose of");
+  return recordMovement(tx, actor, input.itemId, item.lab_id, "dispose", -input.quantity, item.quantity - input.quantity, input.note);
 }

@@ -152,6 +152,12 @@ export const items = pgTable(
     specs: jsonb("specs"),
     ipAddress: text("ip_address"),
     anydeskId: text("anydesk_id"),
+    // active, retired (kept but out of use) or disposed (gone). Distinct from archiving a record made by mistake.
+    lifecycle: text("lifecycle").notNull().default("active"),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+    retireReason: text("retire_reason"),
+    // Set while the item is listed on a transfer that has been dispatched and not yet received.
+    transitOrderId: uuid("transit_order_id"),
     version: version(),
     archivedAt: archivedAt(),
     createdBy: uuid("created_by")
@@ -278,4 +284,61 @@ export const transfers = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("transfers_item_idx").on(t.itemId, t.createdAt), check("transfers_labs_ck", sql`${t.fromLabId} <> ${t.toLabId}`)],
+);
+
+// A dispatched transfer of one or more items from one lab to another.
+export const transferOrders = pgTable(
+  "transfer_orders",
+  {
+    id: id(),
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    fromLabId: uuid("from_lab_id")
+      .notNull()
+      .references(() => labs.id),
+    toLabId: uuid("to_lab_id")
+      .notNull()
+      .references(() => labs.id),
+    status: text("status").notNull().default("in_transit"),
+    note: text("note"),
+    closeNote: text("close_note"),
+    discrepancy: boolean("discrepancy").notNull().default(false),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("transfer_orders_labs_idx").on(t.fromLabId, t.toLabId),
+    check("transfer_orders_status_ck", sql`${t.status} in ('in_transit','partially_received','received','cancelled')`),
+    check("transfer_orders_labs_ck", sql`${t.fromLabId} <> ${t.toLabId}`),
+  ],
+);
+
+export const transferLines = pgTable(
+  "transfer_lines",
+  {
+    id: id(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => transferOrders.id),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    quantity: integer("quantity").notNull(),
+    receivedQuantity: integer("received_quantity").notNull().default(0),
+    // Units that did not arrive and were put back on the source lab's books when the transfer was closed or cancelled.
+    returnedQuantity: integer("returned_quantity").notNull().default(0),
+    // For supplies: the destination lab's stock record that received the units.
+    receivedItemId: uuid("received_item_id").references(() => items.id),
+    receivedBy: uuid("received_by").references(() => users.id),
+    receivedAt: timestamp("received_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("transfer_lines_order_item_uq").on(t.orderId, t.itemId),
+    check("transfer_lines_quantity_ck", sql`${t.quantity} >= 1`),
+    check("transfer_lines_accounted_ck", sql`${t.receivedQuantity} >= 0 and ${t.returnedQuantity} >= 0 and ${t.receivedQuantity} + ${t.returnedQuantity} <= ${t.quantity}`),
+  ],
 );

@@ -95,7 +95,7 @@ export function InventoryScreen() {
       setItems((current) => {
         const list = current ?? [];
         const exists = list.some((row) => row.id === item.id);
-        if (item.archived && !showArchived) return list.filter((row) => row.id !== item.id);
+        if ((item.archived || item.lifecycle !== "active") && !showArchived) return list.filter((row) => row.id !== item.id);
         return exists ? list.map((row) => (row.id === item.id ? item : row)) : [item, ...list];
       });
       setTotal((count) => count); // the true count arrives with the next refresh
@@ -223,7 +223,7 @@ export function InventoryScreen() {
         </div>
         <label className="choice">
           <input type="checkbox" checked={showArchived} onChange={(event) => setFilter({ archived: event.target.checked ? "1" : "" })} />
-          Show archived
+          Show archived and retired
         </label>
       </form>
 
@@ -296,7 +296,17 @@ export function InventoryScreen() {
                     <Link href={`/inventory/${item.id}`}>{item.name}</Link>
                     {item.archived && (
                       <span className="chip-status">
-                        <Icon name="archive" size={16} /> <span className="action-text">Archive</span>d
+                        <Icon name="archive" size={16} /> Archived
+                      </span>
+                    )}
+                    {item.lifecycle !== "active" && (
+                      <span className="chip-status">
+                        <Icon name="info" size={16} /> {item.lifecycle === "retired" ? "Retired" : "Disposed of"}
+                      </span>
+                    )}
+                    {item.inTransit && (
+                      <span className="chip-status" data-tone="info">
+                        <Icon name="move" size={16} /> In transit
                       </span>
                     )}
                   </th>
@@ -311,7 +321,7 @@ export function InventoryScreen() {
                   {canWrite && (
                     <td className="row-actions">
                       {/* Positions are fixed: Edit first, then Archive or Restore. */}
-                      {item.tracking === "stock" && !item.archived && (
+                      {item.tracking === "stock" && !item.archived && item.lifecycle === "active" && (
                         <>
                           <button type="button" className="button small" onClick={() => setStock({ item, mode: "receive" })} aria-label={`Receive stock of ${item.name} ${item.tag}`} title="Receive stock of">
                             <Icon name="plus" size={16} /> <span className="action-text">Receive</span>
@@ -325,7 +335,7 @@ export function InventoryScreen() {
                         <Icon name="pencil" size={16} /> <span className="action-text">Edit</span>
                       </button>
                       {summary.labs.length > 1 && (
-                        <button type="button" className="button small" onClick={() => setMoving(item)} disabled={item.archived} aria-label={`Transfer ${item.name} ${item.tag}`} title="Transfer">
+                        <button type="button" className="button small" onClick={() => setMoving(item)} disabled={item.archived || item.inTransit || item.lifecycle !== "active"} aria-label={`Transfer ${item.name} ${item.tag}`} title="Transfer">
                           <Icon name="move" size={16} /> <span className="action-text">Transfer</span>
                         </button>
                       )}
@@ -334,7 +344,7 @@ export function InventoryScreen() {
                           <Icon name="undo" size={16} /> <span className="action-text">Restore</span>
                         </button>
                       ) : (
-                        <button type="button" className="button small" onClick={() => void setArchived(item, true)} aria-label={`Archive ${item.name} ${item.tag}`} title="Archive">
+                        <button type="button" className="button small" onClick={() => void setArchived(item, true)} disabled={item.inTransit} aria-label={`Archive ${item.name} ${item.tag}`} title="Archive">
                           <Icon name="archive" size={16} /> <span className="action-text">Archive</span>
                         </button>
                       )}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, read } from "@/lib/client/api";
+import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { ItemDetail } from "@/lib/client/types";
 import type { Movement } from "@/lib/server/stock";
@@ -17,6 +17,10 @@ const HISTORY_LABEL: Record<string, string> = {
   "item.update": "Details changed",
   "item.archive": "Archived",
   "item.restore": "Restored",
+  "item.retire": "Lifecycle changed",
+  "stock.dispose": "Stock disposed of",
+  "stock.transfer_out": "Stock sent on a transfer",
+  "stock.transfer_in": "Stock received from a transfer",
   "item.transfer": "Moved to this lab",
   "item.transferOut": "Moved to another lab",
   "stock.receive": "Stock received",
@@ -25,7 +29,9 @@ const HISTORY_LABEL: Record<string, string> = {
 };
 
 export function ItemDetailScreen({ id }: { id: string }) {
-  const { summary } = useShell();
+  const shell = useShell();
+  const { summary } = shell;
+  const [retiring, setRetiring] = useState(false);
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -97,11 +103,45 @@ export function ItemDetailScreen({ id }: { id: string }) {
           )}
         </div>
         {summary.canAddItems && !item.archived && (
-          <button type="button" className="button" onClick={() => setEditing(true)}>
-            <Icon name="pencil" /> Edit
-          </button>
+          <div className="actions">
+            <button type="button" className="button" onClick={() => setEditing(true)}>
+              <Icon name="pencil" /> Edit
+            </button>
+            {item.lifecycle === "active" ? (
+              <button type="button" className="button" onClick={() => setRetiring(!retiring)} aria-expanded={retiring} disabled={item.inTransit}>
+                Retire or dispose
+              </button>
+            ) : (
+              shell.user.role === "administrator" && (
+                <button type="button" className="button" onClick={() => setRetiring(!retiring)} aria-expanded={retiring}>
+                  Bring back into use
+                </button>
+              )
+            )}
+          </div>
         )}
       </header>
+
+      {item.lifecycle !== "active" && (
+        <p className="notice plain" data-testid="lifecycle-note">
+          <Icon name="info" /> {item.lifecycle === "retired" ? "Retired" : "Disposed of"}
+          {item.retireReason ? `: ${item.retireReason}` : ""}. The record, its tag and its history are kept.
+        </p>
+      )}
+      {item.inTransit && (
+        <p className="notice plain">
+          <Icon name="move" /> In transit on a transfer. It stays on this lab's records until the other lab receives it.
+        </p>
+      )}
+      {retiring && (
+        <RetireForm
+          item={item}
+          onDone={() => {
+            setRetiring(false);
+            void load();
+          }}
+        />
+      )}
 
       <div className="tabs" role="tablist" aria-label="Item sections">
         {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : []), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
@@ -184,5 +224,61 @@ export function ItemDetailScreen({ id }: { id: string }) {
 
       {editing && <ItemEditPanel itemId={item.id} onClose={() => setEditing(false)} onSaved={() => void load()} />}
     </div>
+  );
+}
+
+function RetireForm({ item, onDone }: { item: ItemDetail; onDone: () => void }) {
+  const shell = useShell();
+  const restoring = item.lifecycle !== "active";
+  const [lifecycle, setLifecycle] = useState<"retired" | "disposed">("retired");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await write("item.retire", { id: item.id, lifecycle: restoring ? "active" : lifecycle, reason }, newRequestId());
+      shell.toast({ message: restoring ? `${item.name} ${item.tag} is back in use.` : `${item.name} ${item.tag} is now ${lifecycle === "retired" ? "retired" : "disposed of"}.` });
+      onDone();
+    } catch (failure) {
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the LabReport host. Nothing was changed.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="card stack" noValidate>
+      <h2>{restoring ? "Bring back into use" : "Retire or dispose"}</h2>
+      {!restoring && (
+        <fieldset className="segmented">
+          <legend className="label">What happened to it?</legend>
+          <label>
+            <input type="radio" name="lifecycle" checked={lifecycle === "retired"} onChange={() => setLifecycle("retired")} />
+            <span>Retired: kept but no longer used</span>
+          </label>
+          <label>
+            <input type="radio" name="lifecycle" checked={lifecycle === "disposed"} onChange={() => setLifecycle("disposed")} />
+            <span>Disposed of: no longer here</span>
+          </label>
+        </fieldset>
+      )}
+      <div className="field">
+        <label className="label" htmlFor="retire-reason">
+          Reason
+        </label>
+        <input id="retire-reason" type="text" value={reason} onChange={(event) => setReason(event.target.value)} autoComplete="off" aria-invalid={Boolean(error)} aria-describedby="retire-note" />
+        <span id="retire-note" className={error ? "field-error" : "hint"}>
+          {error ?? (restoring ? "For example Retired by mistake." : "For example Beyond repair, or Sent for e-waste. This is not for records made by mistake: archive those instead.")}
+        </span>
+      </div>
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={busy}>
+          {busy ? "Saving…" : restoring ? "Bring back into use" : "Save"}
+        </button>
+      </div>
+    </form>
   );
 }

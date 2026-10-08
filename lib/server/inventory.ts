@@ -21,6 +21,10 @@ export type ItemRow = {
   location: string | null;
   serial: string | null;
   archived: boolean;
+  /** active, retired or disposed. */
+  lifecycle: "active" | "retired" | "disposed";
+  /** Listed on a transfer that has been dispatched and not yet received. */
+  inTransit: boolean;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -31,7 +35,7 @@ const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-
 const itemColumns = sql`
   i.id, i.tag, n.name, i.lab_id as "labId", l.code as "labCode", l.name as "labName",
   i.kind, i.tracking, i.quantity, i.stock_unit as "stockUnit", i.model, i.location, i.serial,
-  (i.archived_at is not null) as archived, i.version,
+  (i.archived_at is not null) as archived, i.lifecycle, (i.transit_order_id is not null) as "inTransit", i.version,
   ${iso(sql`i.created_at`)} as "createdAt", ${iso(sql`i.updated_at`)} as "updatedAt"`;
 const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id`;
 
@@ -78,7 +82,7 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery)
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 100);
   const offset = Math.max(0, Number.parseInt(query.cursor ?? "0", 10) || 0);
   const filters: SQL[] = [sql`i.lab_id in (${sql.join(scope.map((id) => sql`${id}::uuid`), sql`, `)})`];
-  if (!query.archived) filters.push(sql`i.archived_at is null`);
+  if (!query.archived) filters.push(sql`i.archived_at is null and i.lifecycle = 'active'`);
   if (query.kind) filters.push(sql`i.kind = ${query.kind}`);
   const q = query.q?.trim();
   if (q) {
@@ -128,6 +132,7 @@ export type ItemDetail = ItemRow & {
   ipAddress: string | null;
   anydeskId: string | null;
   specs: Record<string, string> | null;
+  retireReason: string | null;
   createdBy: string;
   history: { at: string; action: string; actor: string; detail: Record<string, unknown> | null }[];
 };
@@ -143,7 +148,7 @@ export async function getItemDetail(db: Db, actor: Actor, id: string): Promise<I
   const found = rows<Omit<ItemDetail, "history">>(
     await db.execute(sql`
       select ${itemColumns}, to_char(i.purchase_date, 'YYYY-MM-DD') as "purchaseDate", i.notes, i.teaching_use as "teachingUse",
-        i.core_role as "coreRole", i.ip_address as "ipAddress", i.anydesk_id as "anydeskId", i.specs, u.name as "createdBy"
+        i.core_role as "coreRole", i.ip_address as "ipAddress", i.anydesk_id as "anydeskId", i.specs, i.retire_reason as "retireReason", u.name as "createdBy"
       ${itemJoins} join users u on u.id = i.created_by where i.id = ${id}`),
   )[0];
   if (!found) throw notFound("That item no longer exists.");

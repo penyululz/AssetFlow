@@ -25,7 +25,7 @@ export async function listLabs(db: Db, actor: Actor): Promise<LabRow[]> {
   const found = rows<Omit<LabRow, "itemCount"> & { itemCount: string }>(
     await db.execute(sql`
       select l.id, l.code, l.name, l.location, l.capacity, l.version, l.archived_at is not null as archived,
-        (select count(*) from items i where i.lab_id = l.id and i.archived_at is null) as "itemCount",
+        (select count(*) from items i where i.lab_id = l.id and i.archived_at is null and i.lifecycle = 'active') as "itemCount",
         coalesce((select array_agg(u.name order by u.name) from lab_assignments a join users u on u.id = a.user_id
                   where a.lab_id = l.id and u.active and u.role = 'technician'), '{}') as technicians
       from labs l ${scope} order by l.archived_at is not null, l.number`),

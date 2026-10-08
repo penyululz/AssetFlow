@@ -197,6 +197,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const nav: { href: string; label: string; icon: IconName }[] = [
     { href: "/", label: "Home", icon: "home" },
     { href: "/inventory", label: "Inventory", icon: "box" },
+    { href: "/transfers", label: "Transfers", icon: "move" },
     { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask" },
     ...(user.role === "administrator" ? [{ href: "/users", label: "Users", icon: "people" as const }] : []),
   ];

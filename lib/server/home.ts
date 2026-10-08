@@ -44,7 +44,7 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
   const page = await listInventory(db, actor, { limit: 5 });
   const counts = labs.length
     ? rows<{ lab_id: string; n: string }>(
-        await db.execute(sql`select lab_id, count(*) as n from items where archived_at is null and lab_id in (${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)}) group by lab_id`),
+        await db.execute(sql`select lab_id, count(*) as n from items where archived_at is null and lifecycle = 'active' and lab_id in (${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)}) group by lab_id`),
       )
     : [];
   const last = rows<{ labId: string; kind: Kind }>(
@@ -52,7 +52,7 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
   )[0];
   const labList = labs.length ? sql`(${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)})` : null;
   const kinds = labList
-    ? rows<{ kind: Kind; n: string }>(await db.execute(sql`select kind, count(*) as n from items where archived_at is null and lab_id in ${labList} group by kind`))
+    ? rows<{ kind: Kind; n: string }>(await db.execute(sql`select kind, count(*) as n from items where archived_at is null and lifecycle = 'active' and lab_id in ${labList} group by kind`))
     : [];
   const countOf = (kind: Kind) => Number(kinds.find((row) => row.kind === kind)?.n ?? 0);
   const staff =

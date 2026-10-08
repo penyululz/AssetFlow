@@ -5,7 +5,7 @@ import { tidyName } from "@/lib/domain/names";
 import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
-import { conflict, notFound, validation, type Issue } from "../errors";
+import { AppError, conflict, notFound, validation, type Issue } from "../errors";
 import { getItemRow, type ItemRow } from "../inventory";
 import { detailFields, duplicateTag, fieldIssues, resolveName, tagOwner } from "./item-create";
 
@@ -32,11 +32,13 @@ export function parseItemUpdate(payload: unknown): ItemUpdateInput {
   return data;
 }
 
-type Current = { id: string; lab_id: string; tracking: string; quantity: number; tag: string; version: number; archived: boolean };
+type Current = { id: string; lab_id: string; tracking: string; quantity: number; tag: string; version: number; archived: boolean; in_transit: boolean; lifecycle: string };
+
+export const inTransit = () => conflict("IN_TRANSIT", "This item is on a transfer that has not been received yet. Receive or cancel the transfer first.");
 
 async function lockItem(tx: Tx, id: string): Promise<Current> {
   const found = rows<Current>(
-    await tx.execute(sql`select id, lab_id, tracking, quantity, tag, version, archived_at is not null as archived from items where id = ${id} for update`),
+    await tx.execute(sql`select id, lab_id, tracking, quantity, tag, version, archived_at is not null as archived, transit_order_id is not null as in_transit, lifecycle from items where id = ${id} for update`),
   )[0];
   if (!found) throw notFound("That item no longer exists.");
   return found;
@@ -82,6 +84,7 @@ export function parseItemId(payload: unknown): ItemIdInput {
 async function setArchived(tx: Tx, actor: Actor, id: string, archived: boolean): Promise<{ item: ItemRow }> {
   const current = await lockItem(tx, id);
   await requireLabWrite(tx, actor, current.lab_id);
+  if (archived && current.in_transit) throw inTransit();
   if (current.archived !== archived) {
     await tx.execute(sql`update items set archived_at = ${archived ? sql`now()` : sql`null`} where id = ${id}`);
     await tx.execute(sql`
@@ -118,6 +121,8 @@ export async function runItemTransfer(tx: Tx, actor: Actor, input: ItemTransferI
   await requireLabWrite(tx, actor, input.toLabId);
   if (current.version !== input.expectedVersion) throw versionConflict("item");
   if (current.archived) throw conflict("ARCHIVED", "This item is archived. Restore it before moving it.");
+  if (current.in_transit) throw inTransit();
+  if (current.lifecycle !== "active") throw conflict("NOT_ACTIVE", "This item is retired or disposed of and cannot be moved.");
 
   await tx.execute(sql`update items set lab_id = ${input.toLabId} where id = ${input.id}`);
   await tx.execute(sql`
@@ -130,5 +135,42 @@ export async function runItemTransfer(tx: Tx, actor: Actor, input: ItemTransferI
       values (${actor.id}, ${labId === input.toLabId ? "item.transfer" : "item.transferOut"}, 'item', ${input.id}, ${labId},
         ${JSON.stringify({ tag: current.tag, from: current.lab_id, to: input.toLabId, note: input.note ?? null })}::jsonb)`);
   }
+  return { item: (await getItemRow(tx, input.id))! };
+}
+
+// ---- item.retire ------------------------------------------------------------
+
+const retireShape = z.object({
+  id: z.uuid("That item no longer exists."),
+  lifecycle: z.enum(["active", "retired", "disposed"], "Choose retired, disposed or back in use."),
+  reason: z.preprocess((value) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") : value), z.string("Say why, for example Beyond repair.").min(1, "Say why, for example Beyond repair.").max(300, "Use 300 characters or fewer.")),
+});
+export type ItemRetireInput = z.infer<typeof retireShape>;
+export function parseItemRetire(payload: unknown): ItemRetireInput {
+  const parsed = retireShape.safeParse(payload);
+  if (!parsed.success) throw validation(fieldIssues(parsed.error));
+  return parsed.data;
+}
+
+/**
+ * Retires or disposes of an item: a recorded end of its working life. The record, its tag and its
+ * history stay. Bringing an item back into use is an administrator's correction.
+ */
+export async function runItemRetire(tx: Tx, actor: Actor, input: ItemRetireInput): Promise<{ item: ItemRow }> {
+  const current = await lockItem(tx, input.id);
+  await requireLabWrite(tx, actor, current.lab_id);
+  if (input.lifecycle === "active" && actor.role !== "administrator") {
+    throw new AppError(403, "FORBIDDEN", "Only an administrator can bring a retired item back into use.");
+  }
+  if (current.in_transit) throw inTransit();
+  if (current.tracking === "stock" && input.lifecycle !== "active" && current.quantity > 0) {
+    throw conflict("HAS_STOCK", "This supply still has stock. Record its disposal as a stock movement first.");
+  }
+  await tx.execute(sql`
+    update items set lifecycle = ${input.lifecycle}, retire_reason = ${input.lifecycle === "active" ? null : input.reason},
+      retired_at = ${input.lifecycle === "active" ? sql`null` : sql`now()`} where id = ${input.id}`);
+  await tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+    values (${actor.id}, 'item.retire', 'item', ${input.id}, ${current.lab_id}, ${JSON.stringify({ tag: current.tag, lifecycle: input.lifecycle, reason: input.reason })}::jsonb)`);
   return { item: (await getItemRow(tx, input.id))! };
 }

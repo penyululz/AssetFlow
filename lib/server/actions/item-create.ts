@@ -158,7 +158,7 @@ export async function resolveName(tx: Tx, actor: Actor, name: string): Promise<s
   throw new Error(`Could not resolve item name ${normalized}`);
 }
 
-async function allocateTag(tx: Tx, labId: string, labCode: string, kind: Kind): Promise<string> {
+export async function allocateTag(tx: Tx, labId: string, labCode: string, kind: Kind): Promise<string> {
   for (let attempt = 0; attempt < 500; attempt++) {
     // The counter row stays locked until commit, so two saves can never draw the same number.
     const next = rows<{ n: number }>(
