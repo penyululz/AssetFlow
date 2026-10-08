@@ -10,6 +10,7 @@
  *   whatever is not received stays unresolved until someone records, with a reason, that it was
  *   returned, never dispatched, received later, or (by an administrator) written off as lost.
  */
+import { requireDetached } from "./parts";
 import { requireNotCheckedOut } from "../checkouts";
 import { sql } from "drizzle-orm";
 import { requireLabWrite } from "../access";
@@ -108,6 +109,8 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
     if (item.tracking === "stock" && line.quantity! > item.quantity) throw insufficient(item.quantity, item.stock_unit ?? "units", line.quantity!, "send");
     // Units in someone's hands cannot be sent to another lab.
     if (item.tracking !== "stock") await requireNotCheckedOut(tx, item, item.tracking === "individual" ? 1 : (line.quantity ?? item.quantity));
+    // A fitted item travels with what it is fitted in; it is not sent as a line of its own.
+    await requireDetached(tx, item.id, "sent");
     if (item.tracking === "group" && (line.quantity ?? item.quantity) > item.quantity) {
       throw conflict("INSUFFICIENT_QUANTITY", `${item.tag} has ${item.quantity} units. You cannot send ${line.quantity}.`, [
         { path: "quantity", message: `Only ${item.quantity} units are in this group.` },

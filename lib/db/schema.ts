@@ -132,6 +132,8 @@ export const items = pgTable(
   {
     // Goes up every time the number of units in the record changes, so an assessment can tell whether it still describes the same pool.
     poolRevision: integer("pool_revision").notNull().default(1),
+    // The item this one is fitted in or attached to (a memory module in a PC, a lens on a camera). It goes where its parent goes.
+    parentId: uuid("parent_id"),
     id: id(),
     labId: uuid("lab_id")
       .notNull()

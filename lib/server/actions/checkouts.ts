@@ -1,4 +1,5 @@
 /** Handing equipment out, taking it back, the recipient's acceptance, and requests. */
+import { requireDetached } from "./parts";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { isDate, todayIn } from "@/lib/domain/weeks";
@@ -85,6 +86,7 @@ export async function runCheckoutCreate(tx: Tx, actor: Actor, input: CheckoutInp
   if (!item.usable) throw conflict("NOT_ACTIVE", `${item.tag} is archived or no longer in service and cannot be handed out.`);
   if (item.in_transit) throw conflict("IN_TRANSIT", `${item.tag} is on a transfer that has not been received yet.`);
   if (item.tracking === "individual" && input.quantity !== 1) throw validation([{ path: "quantity", message: "This is one individual asset." }]);
+  await requireDetached(tx, item.id, "handed out");
   if (input.dueDate && input.dueDate < todayIn()) throw validation([{ path: "dueDate", message: "The due date cannot be in the past." }]);
 
   const out = await checkedOutUnits(tx, item.id);

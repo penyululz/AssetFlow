@@ -6,6 +6,7 @@ import {
 } from "./actions/admin";
 import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
+import { parseAttach, parseDetach, runAttach, runDetach } from "./actions/parts";
 import {
   parseLicenceCreate, parseLicenceRef, parseLicenceUpdate, parseSeatAssign, parseSeatRelease,
   runLicenceArchive, runLicenceCreate, runLicenceRestore, runLicenceUpdate, runSeatAssign, runSeatRelease,
@@ -73,6 +74,8 @@ const handlers: Record<string, Handler<unknown>> = {
   "licence.restore": define({ parse: parseLicenceRef, run: runLicenceRestore }),
   "seat.assign": define({ parse: parseSeatAssign, run: runSeatAssign }),
   "seat.release": define({ parse: parseSeatRelease, run: runSeatRelease }),
+  "item.attach": define({ parse: parseAttach, run: runAttach }),
+  "item.detach": define({ parse: parseDetach, run: runDetach }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
   "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
   "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),

@@ -9,6 +9,7 @@ import type { Movement } from "@/lib/server/stock";
 import { ActionsScreen } from "./ActionsScreen";
 import { AssessmentsPanel } from "./AssessmentsPanel";
 import { CheckoutsScreen } from "./CheckoutsScreen";
+import { PartsPanel } from "./PartsPanel";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { ItemEditPanel } from "./ItemEditPanel";
@@ -298,6 +299,10 @@ export function ItemDetailScreen({ id }: { id: string }) {
           </ol>
         </section>
       </div>
+
+      {tab === "details" && item.tracking !== "stock" && (
+        <PartsPanel item={{ id: item.id, name: item.name, tag: item.tag, labId: item.labId, version: item.version, tracking: item.tracking }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />
+      )}
 
       {editing && <ItemEditPanel itemId={item.id} onClose={() => setEditing(false)} onSaved={() => void load()} />}
     </div>

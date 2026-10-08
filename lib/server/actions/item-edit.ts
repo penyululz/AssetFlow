@@ -1,3 +1,4 @@
+import { requireDetached, requireNoParts } from "./parts";
 import { requireNotCheckedOut } from "../checkouts";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -98,6 +99,8 @@ async function setArchived(tx: Tx, actor: Actor, id: string, archived: boolean):
   await requireLabWrite(tx, actor, current.lab_id);
   if (archived && current.in_transit) throw inTransit();
   if (archived) await requireNotCheckedOut(tx, current);
+  if (archived) await requireDetached(tx, current.id, "archived");
+  if (archived) await requireNoParts(tx, current.id);
   if (current.archived !== archived) {
     await tx.execute(sql`update items set archived_at = ${archived ? sql`now()` : sql`null`} where id = ${id}`);
     await tx.execute(sql`
@@ -136,6 +139,7 @@ export async function runItemTransfer(tx: Tx, actor: Actor, input: ItemTransferI
   if (current.archived) throw conflict("ARCHIVED", "This item is archived. Restore it before moving it.");
   if (current.in_transit) throw inTransit();
   await requireNotCheckedOut(tx, current);
+  await requireDetached(tx, current.id, "moved");
   if (current.lifecycle !== "active") throw conflict("NOT_ACTIVE", "This item is retired or disposed of and cannot be moved.");
 
   await tx.execute(sql`update items set lab_id = ${input.toLabId} where id = ${input.id}`);
@@ -178,6 +182,8 @@ export async function runItemRetire(tx: Tx, actor: Actor, input: ItemRetireInput
   }
   if (current.in_transit) throw inTransit();
   if (input.lifecycle !== "active") await requireNotCheckedOut(tx, current);
+  if (input.lifecycle !== "active") await requireDetached(tx, current.id, "retired");
+  if (input.lifecycle !== "active") await requireNoParts(tx, current.id);
   if (current.tracking === "stock" && input.lifecycle !== "active" && current.quantity > 0) {
     throw conflict("HAS_STOCK", "This supply still has stock. Record its disposal as a stock movement first.");
   }
