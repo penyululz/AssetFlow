@@ -9,6 +9,7 @@ import { formatDate } from "@/lib/client/format";
 import { deriveAvailability } from "@/lib/domain/availability";
 import type { InventoryPage, ItemRow, RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { BulkArchiveJob } from "./BulkArchive";
 import { BulkBar } from "./BulkBar";
 import { ColumnChooser, MultiFilter, SavedViews, useHiddenColumns } from "./ListTools";
 import { Icon } from "./Icon";
@@ -95,6 +96,9 @@ export function InventoryScreen() {
   const lastQuery = useRef<string | null>(null);
   const freshRef = useRef(fresh);
   freshRef.current = fresh;
+  // The filters as they are in this very render: an answer for other filters is recognised even before the reload starts.
+  const queryRef = useRef(queryString);
+  queryRef.current = queryString;
 
   const load = useCallback(async () => {
     const mine = ++generation.current;
@@ -103,6 +107,9 @@ export function InventoryScreen() {
       lastQuery.current = queryString;
       freshRef.current = new Set();
       setFresh(new Set());
+      // Ticked rows and a half-loaded next page belong to the filters they were made under.
+      setSelected(new Set());
+      setLoadingMore(false);
     }
     try {
       const page = await read<InventoryPage>(`/api/inventory?${queryString}`);
@@ -150,18 +157,22 @@ export function InventoryScreen() {
 
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
+    // A page asked for under one set of filters is thrown away if the filters (or the list) have been reloaded since.
+    const mine = generation.current;
+    const forQuery = queryString;
     setLoadingMore(true);
     try {
       const page = await read<InventoryPage>(`/api/inventory?${queryString}&cursor=${encodeURIComponent(nextCursor)}`);
+      if (mine !== generation.current || forQuery !== queryRef.current) return;
       setItems((current) => {
         const seen = new Set((current ?? []).map((row) => row.id));
         return [...(current ?? []), ...page.items.filter((row) => !seen.has(row.id))];
       });
       setNextCursor(page.nextCursor);
     } catch {
-      setLoadError("Could not load more items.");
+      if (mine === generation.current) setLoadError("Could not load more items.");
     } finally {
-      setLoadingMore(false);
+      if (mine === generation.current) setLoadingMore(false);
     }
   }
 
@@ -175,7 +186,7 @@ export function InventoryScreen() {
 
   async function setArchived(item: ItemRow, archived: boolean, viaUndo = false) {
     try {
-      const result = await write<{ item: ItemRow }>(archived ? "item.archive" : "item.restore", { id: item.id }, newRequestId());
+      const result = await write<{ item: ItemRow }>(archived ? "item.archive" : "item.restore", { id: item.id, expectedVersion: item.version }, newRequestId());
       merge(result.item);
       if (viaUndo) return;
       shell.toast(
@@ -353,6 +364,7 @@ export function InventoryScreen() {
         </p>
       )}
 
+      <BulkArchiveJob userId={shell.user.id} onChanged={load} />
       {items === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading inventory" />
       ) : items.length === 0 ? (

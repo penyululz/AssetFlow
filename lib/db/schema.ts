@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+﻿import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -459,7 +459,7 @@ export const transferResolutions = pgTable(
   ],
 );
 
-// The fields that have a list of choices (condition, priority, licence facets, product hierarchy levels…).
+// The fields that have a list of choices (condition, priority, licence facets, product hierarchy levelsâ€¦).
 export const refFields = pgTable("ref_fields", {
   key: text("key").primaryKey(),
   label: text("label").notNull(),
@@ -1198,6 +1198,8 @@ export const jobs = pgTable(
     error: text("error"),
     fileId: uuid("file_id").references(() => files.id),
     cancelRequested: boolean("cancel_requested").notNull().default(false),
+    // Given afresh each time a worker takes the job. Only the holder of the current one may write to the job.
+    claimToken: uuid("claim_token"),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id),

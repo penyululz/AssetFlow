@@ -9,6 +9,7 @@ import { requireLabWrite, visibleLabs } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict, notFound, pgCode, validation, type Issue } from "./errors";
+import { placesGuard } from "./guards";
 
 export const STORE_ROOM = "location_type.store_room";
 
@@ -71,12 +72,13 @@ async function check(tx: Tx, labId: string, fields: Fields, self?: string) {
   }
   if (fields.parentId) {
     if (fields.parentId === self) throw validation([{ path: "parentId", message: "A place cannot be inside itself." }]);
-    const parent = rows<{ lab_id: string; archived: boolean }>(await tx.execute(sql`select lab_id, archived_at is not null as archived from places where id = ${fields.parentId}`))[0];
+    // Held to the end of the transaction, so it cannot be archived between this check and the write.
+    const parent = rows<{ lab_id: string; archived: boolean }>(await tx.execute(sql`select lab_id, archived_at is not null as archived from places where id = ${fields.parentId} for share`))[0];
     if (!parent || parent.lab_id !== labId || parent.archived) throw validation([{ path: "parentId", message: "Choose a place of the same lab that is in use." }]);
     if (self) {
       const loop = rows<{ id: string }>(
         await tx.execute(sql`
-          with recursive up as (select id, parent_id from places where id = ${fields.parentId} union all select p.id, p.parent_id from places p join up on p.id = up.parent_id)
+          with recursive up as (select id, parent_id from places where id = ${fields.parentId} union select p.id, p.parent_id from places p join up on p.id = up.parent_id)
           select id from up where id = ${self}`),
       )[0];
       if (loop) throw validation([{ path: "parentId", message: "That place is inside this one, so this would go round in a circle." }]);
@@ -98,6 +100,7 @@ export function parsePlaceCreate(payload: unknown): PlaceCreateInput {
   return { labId: source.labId as string, ...fields };
 }
 export async function runPlaceCreate(tx: Tx, actor: Actor, input: PlaceCreateInput) {
+  await placesGuard(tx);
   await requireLabWrite(tx, actor, input.labId);
   await check(tx, input.labId, input);
   try {
@@ -135,6 +138,7 @@ export function parsePlaceUpdate(payload: unknown): PlaceUpdateInput {
   return { id: source.id as string, expectedVersion: source.expectedVersion as number, ...fields };
 }
 export async function runPlaceUpdate(tx: Tx, actor: Actor, input: PlaceUpdateInput) {
+  await placesGuard(tx);
   const place = await lockPlace(tx, actor, input.id, input.expectedVersion);
   await check(tx, place.lab_id, input, place.id);
   try {
@@ -156,6 +160,7 @@ export function parsePlaceRef(payload: unknown): PlaceRefInput {
 }
 /** Takes a place out of use. Refused while items are recorded there or other places are inside it. */
 export async function runPlaceArchive(tx: Tx, actor: Actor, input: PlaceRefInput) {
+  await placesGuard(tx);
   const place = await lockPlace(tx, actor, input.id, input.expectedVersion);
   const inUse = rows<{ items: number; inside: number }>(
     await tx.execute(sql`
@@ -183,12 +188,13 @@ export function parseItemPlace(payload: unknown): ItemPlaceInput {
 }
 /** Records where in its lab an item is kept, or that this is not recorded. */
 export async function runItemPlace(tx: Tx, actor: Actor, input: ItemPlaceInput) {
+  await placesGuard(tx);
   const item = rows<{ id: string; lab_id: string; version: number; place_id: string | null }>(await tx.execute(sql`select id, lab_id, version, place_id from items where id = ${input.id} for update`))[0];
   if (!item) throw notFound("That item no longer exists.");
   await requireLabWrite(tx, actor, item.lab_id);
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
   if (input.placeId) {
-    const place = rows<{ lab_id: string; archived: boolean }>(await tx.execute(sql`select lab_id, archived_at is not null as archived from places where id = ${input.placeId}`))[0];
+    const place = rows<{ lab_id: string; archived: boolean }>(await tx.execute(sql`select lab_id, archived_at is not null as archived from places where id = ${input.placeId} for share`))[0];
     if (!place || place.lab_id !== item.lab_id || place.archived) throw validation([{ path: "placeId", message: "Choose a place of this item's lab that is in use." }]);
   }
   await tx.execute(sql`update items set place_id = ${input.placeId} where id = ${item.id}`);

@@ -86,7 +86,7 @@ export function parseAssessmentAmend(payload: unknown): AmendInput {
   return { id: source.id as string, reason: reason!, ...body };
 }
 
-type Item = { id: string; lab_id: string; quantity: number; tracking: string; kind: string; pool_revision: number };
+type Item = { id: string; lab_id: string; quantity: number; tracking: string; kind: string; pool_revision: number; version: number };
 
 /** Checks the findings against the item and the reference lists, and returns the chosen options with their labels. */
 async function check(tx: Tx, item: Item, input: Omit<AssessmentInput, "itemId" | "inspectionId">, alreadyOn: string[]) {
@@ -128,7 +128,7 @@ async function insertRevision(tx: Tx, actor: Actor, item: Item, input: Omit<Asse
     await tx.execute(sql`
       insert into assessments (id, chain_id, number, revision, item_id, inspection_id, assessed_at, assessor_id, scope, notes, recommendation_id, labels, amend_reason, assessed_quantity, pool_revision)
       select n.id, ${chain ? sql`${chain.chainId}::uuid` : sql`n.id`}, ${chain ? sql`${chain.number}` : sql`nextval('assessments_number_seq')`}, ${chain?.revision ?? 1},
-        ${item.id}, ${input.inspectionId}, ${input.assessedAt ? sql`${input.assessedAt}::timestamptz` : sql`now()`}, ${actor.id}, ${input.scope}, ${input.notes},
+        ${item.id}, ${input.inspectionId}, ${input.assessedAt ? sql`${input.assessedAt}::timestamptz` : sql`clock_timestamp()`}, ${actor.id}, ${input.scope}, ${input.notes},
         ${input.recommendationId}, ${JSON.stringify(labels)}::jsonb, ${chain?.reason ?? null}, ${stamp.quantity}, ${stamp.poolRevision}
       from (select gen_random_uuid() as id) n returning id`),
   )[0]!;
@@ -145,7 +145,7 @@ async function insertRevision(tx: Tx, actor: Actor, item: Item, input: Omit<Asse
 
 async function lockItem(tx: Tx, actor: Actor, itemId: string): Promise<Item> {
   const item = rows<Item & { usable: boolean }>(
-    await tx.execute(sql`select id, lab_id, quantity, tracking, kind, pool_revision, (archived_at is null and lifecycle = 'active') as usable from items where id = ${itemId} for update`),
+    await tx.execute(sql`select id, lab_id, quantity, tracking, kind, pool_revision, version, (archived_at is null and lifecycle = 'active') as usable from items where id = ${itemId} for update`),
   )[0];
   if (!item) throw notFound("That item no longer exists.");
   await requireLabWrite(tx, actor, item.lab_id);
@@ -302,17 +302,22 @@ export async function runAssessmentDetach(tx: Tx, actor: Actor, input: DetachInp
 // ---- the same finding for many items at once ---------------------------------
 
 const MAX_BULK = 200;
-export type BulkInput = Omit<AssessmentInput, "itemId" | "inspectionId" | "groups" | "assessedAt"> & { itemIds: string[]; functionalConditionId: string | null; physicalConditionId: string | null };
+/** Each item with the version and the number of units that were on the screen when the person confirmed. */
+type Reviewed = { id: string; expectedVersion: number; expectedQuantity: number };
+export type BulkInput = Omit<AssessmentInput, "itemId" | "inspectionId" | "groups" | "assessedAt"> & { items: Reviewed[]; functionalConditionId: string | null; physicalConditionId: string | null };
 export function parseAssessmentBulk(payload: unknown): BulkInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: FieldIssue[] = [];
-  const ids = Array.isArray(source.itemIds) && source.itemIds.every(isUuid) ? [...new Set(source.itemIds as string[])] : [];
-  if (ids.length === 0) issues.push({ path: "itemIds", message: "Choose the items that were assessed." });
-  if (ids.length > MAX_BULK) issues.push({ path: "itemIds", message: `Assess ${MAX_BULK} items or fewer at a time.` });
+  const list = Array.isArray(source.items) ? (source.items as Record<string, unknown>[]) : [];
+  const valid = list.every((entry) => entry && isUuid(entry.id) && Number.isInteger(entry.expectedVersion) && Number.isInteger(entry.expectedQuantity) && (entry.expectedQuantity as number) >= 1);
+  const items = valid ? list.map((entry) => ({ id: entry.id as string, expectedVersion: entry.expectedVersion as number, expectedQuantity: entry.expectedQuantity as number })) : [];
+  if (items.length === 0) issues.push({ path: "itemIds", message: valid ? "Choose the items that were assessed." : "The page is out of date. Reload and choose the items again." });
+  if (new Set(items.map((entry) => entry.id)).size !== items.length) issues.push({ path: "itemIds", message: "An item is listed twice." });
+  if (items.length > MAX_BULK) issues.push({ path: "itemIds", message: `Assess ${MAX_BULK} items or fewer at a time.` });
   // The shared parser is given one placeholder group; each item gets its own group of all its units below.
   const { groups: _groups, inspectionId: _inspectionId, assessedAt: _assessedAt, ...body } = parseBody({ ...source, groups: [{ quantity: 1, functionalConditionId: source.functionalConditionId, physicalConditionId: source.physicalConditionId }], inspectionId: null, assessedAt: null }, issues);
   if (issues.length) throw validation(issues);
-  return { ...body, itemIds: ids, functionalConditionId: optional(source.functionalConditionId), physicalConditionId: optional(source.physicalConditionId) };
+  return { ...body, items, functionalConditionId: optional(source.functionalConditionId), physicalConditionId: optional(source.physicalConditionId) };
 }
 
 /**
@@ -324,14 +329,19 @@ export function parseAssessmentBulk(payload: unknown): BulkInput {
 export async function runAssessmentBulk(tx: Tx, actor: Actor, input: BulkInput) {
   const made: string[] = [];
   // Items are locked in a fixed order, so two people assessing overlapping selections cannot deadlock.
-  for (const itemId of [...input.itemIds].sort()) {
+  for (const entry of [...input.items].sort((a, b) => a.id.localeCompare(b.id))) {
+    const itemId = entry.id;
     const tag = rows<{ tag: string }>(await tx.execute(sql`select tag from items where id = ${itemId}`))[0]?.tag ?? "one of the items";
     try {
       const item = await lockItem(tx, actor, itemId);
+      // The finding is recorded for the units the person had in front of them, not for whatever the record holds by now.
+      if (item.version !== entry.expectedVersion || item.quantity !== entry.expectedQuantity) {
+        throw conflict("VERSION_CONFLICT", item.quantity !== entry.expectedQuantity ? `it now holds ${item.quantity} units, not the ${entry.expectedQuantity} you reviewed. Review the selection again.` : "it has changed since you chose it. Review the selection again.");
+      }
       const one = { ...input, inspectionId: null, assessedAt: null, groups: [{ quantity: item.quantity, functionalConditionId: input.functionalConditionId, physicalConditionId: input.physicalConditionId, note: null }] };
       const { labels } = await check(tx, item, one, []);
       const id = await insertRevision(tx, actor, item, one, labels, null, { quantity: item.quantity, poolRevision: item.pool_revision });
-      await audit(tx, actor, "assessment.create", id, item.lab_id, { itemId: item.id, groups: 1, bulk: input.itemIds.length });
+      await audit(tx, actor, "assessment.create", id, item.lab_id, { itemId: item.id, groups: 1, bulk: input.items.length });
       made.push(id);
     } catch (error) {
       if (error instanceof AppError) {

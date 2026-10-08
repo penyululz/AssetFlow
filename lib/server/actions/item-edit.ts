@@ -1,4 +1,5 @@
 import { requireDetached, requireNoParts } from "./parts";
+import { partsGuard, requireNoSeats } from "../guards";
 import { requireNotCheckedOut } from "../checkouts";
 import { resolveCustom } from "../custom-fields";
 import { sql } from "drizzle-orm";
@@ -56,7 +57,10 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
   const nameId = await resolveName(tx, actor, input.name);
   // Not sent means unchanged; an explicit choice is validated; the item's own archived type is still accepted.
   const productTypeId = input.productTypeId === undefined ? current.product_type_id : await resolveProductType(tx, input.productTypeId, current.product_type_id);
-  const custom = await resolveCustom(tx, productTypeId, input.custom, current.custom);
+  // An edit that leaves the answers out keeps them. But if the classification changes, the answers the new one
+  // requires are checked against what is stored, so reclassifying cannot skip a required field.
+  const reclassified = productTypeId !== current.product_type_id;
+  const custom = await resolveCustom(tx, productTypeId, input.custom ?? (reclassified ? (current.custom ?? {}) : undefined), current.custom);
   const tag = input.tag ?? current.tag; // a tag is never blanked: it stays until replaced
   if (tag.toLowerCase() !== current.tag.toLowerCase()) {
     // The item may take back a tag it had before; nobody else's.
@@ -87,7 +91,8 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
   return { item: (await getItemRow(tx, input.id))! };
 }
 
-const idShape = z.object({ id: z.uuid("That item no longer exists.") });
+// `expectedVersion` is the version of the item as the person saw it. When it is sent, a record that has changed since is not archived or restored.
+const idShape = z.object({ id: z.uuid("That item no longer exists."), expectedVersion: z.number("The page is out of date. Reload and try again.").int().optional() });
 export type ItemIdInput = z.infer<typeof idShape>;
 export function parseItemId(payload: unknown): ItemIdInput {
   const parsed = idShape.safeParse(payload);
@@ -96,9 +101,11 @@ export function parseItemId(payload: unknown): ItemIdInput {
 }
 
 /** Archive (also used by Undo after adding) and restore. The tag stays reserved either way. */
-async function setArchived(tx: Tx, actor: Actor, id: string, archived: boolean): Promise<{ item: ItemRow }> {
+async function setArchived(tx: Tx, actor: Actor, id: string, archived: boolean, expectedVersion?: number): Promise<{ item: ItemRow }> {
+  await partsGuard(tx);
   const current = await lockItem(tx, id);
   await requireLabWrite(tx, actor, current.lab_id);
+  if (expectedVersion !== undefined && current.version !== expectedVersion) throw versionConflict("item");
   if (archived && current.in_transit) throw inTransit();
   if (archived) await requireNotCheckedOut(tx, current);
   if (archived) await requireDetached(tx, current.id, "archived");
@@ -111,8 +118,8 @@ async function setArchived(tx: Tx, actor: Actor, id: string, archived: boolean):
   }
   return { item: (await getItemRow(tx, id))! };
 }
-export const runItemArchive = (tx: Tx, actor: Actor, input: ItemIdInput) => setArchived(tx, actor, input.id, true);
-export const runItemRestore = (tx: Tx, actor: Actor, input: ItemIdInput) => setArchived(tx, actor, input.id, false);
+export const runItemArchive = (tx: Tx, actor: Actor, input: ItemIdInput) => setArchived(tx, actor, input.id, true, input.expectedVersion);
+export const runItemRestore = (tx: Tx, actor: Actor, input: ItemIdInput) => setArchived(tx, actor, input.id, false, input.expectedVersion);
 
 // ---- item.transfer ----------------------------------------------------------
 
@@ -131,6 +138,7 @@ export function parseItemTransfer(payload: unknown): ItemTransferInput {
 
 /** Moves an item to another lab. Its tag, identity, history and any open work travel with it. */
 export async function runItemTransfer(tx: Tx, actor: Actor, input: ItemTransferInput): Promise<{ item: ItemRow }> {
+  await partsGuard(tx);
   const current = await lockItem(tx, input.id);
   await requireLabWrite(tx, actor, current.lab_id);
   if (current.lab_id === input.toLabId) throw validation([{ path: "toLabId", message: "The item is already in that lab." }]);
@@ -142,6 +150,7 @@ export async function runItemTransfer(tx: Tx, actor: Actor, input: ItemTransferI
   if (current.in_transit) throw inTransit();
   await requireNotCheckedOut(tx, current);
   await requireDetached(tx, current.id, "moved");
+  await requireNoSeats(tx, current.id);
   if (current.lifecycle !== "active") throw conflict("NOT_ACTIVE", "This item is retired or disposed of and cannot be moved.");
 
   await tx.execute(sql`update items set lab_id = ${input.toLabId} where id = ${input.id}`);

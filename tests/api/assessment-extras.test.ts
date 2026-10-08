@@ -11,7 +11,8 @@ import { requireFileRead, storeFile } from "@/lib/server/files";
 import { buildWeekReport } from "@/lib/server/reports";
 import { addLab, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
-type One = { item: { id: string; tag: string } };
+type One = { item: { id: string; tag: string; version: number; quantity: number } };
+const reviewed = (...made: One[]) => made.map((entry) => ({ id: entry.item.id, expectedVersion: entry.item.version, expectedQuantity: entry.item.quantity }));
 type Saved = { assessment: Assessment };
 let t: TestDb;
 let lab: string;
@@ -99,22 +100,31 @@ test("one finding for many items: every unit of each, all saved or none", async 
   const bulk = (payload: Record<string, unknown>, actor: Actor = tech) => mutate<{ assessed: number }>(t.db, actor, "assessment.bulk", payload);
   const count = async () => (await t.owner.query("select count(*)::int as n from assessments where item_id = any($1::uuid[])", [[chairs.item.id, lamp.item.id, gloves.item.id]])).rows[0].n as number;
 
-  expect((await failure(bulk({ itemIds: [] }))).issues[0]?.path).toBe("itemIds");
-  expect((await failure(bulk({ itemIds: [chairs.item.id, lamp.item.id] }))).issues[0]?.message).toContain("at least one finding"); // nothing is assumed
-  expect((await failure(bulk({ itemIds: [chairs.item.id], functionalConditionId: opt["functional_condition.working"] }, outsider))).status).toBe(403);
+  expect((await failure(bulk({ items: [] }))).issues[0]?.path).toBe("itemIds");
+  expect((await failure(bulk({ items: reviewed(chairs, lamp) }))).issues[0]?.message).toContain("at least one finding"); // nothing is assumed
+  expect((await failure(bulk({ items: reviewed(chairs), functionalConditionId: opt["functional_condition.working"] }, outsider))).status).toBe(403);
   // one item in the selection cannot be assessed: nothing is recorded for any of them, and it is named
-  const mixed = await failure(bulk({ itemIds: [chairs.item.id, gloves.item.id, lamp.item.id], functionalConditionId: opt["functional_condition.working"] }));
+  const mixed = await failure(bulk({ items: reviewed(chairs, gloves, lamp), functionalConditionId: opt["functional_condition.working"] }));
   expect(mixed.message).toContain(gloves.item.tag);
   expect(mixed.message).toContain("Nothing was recorded for any of the items.");
   expect(await count()).toBe(0);
 
-  const done = await bulk({ itemIds: [chairs.item.id, lamp.item.id, chairs.item.id], functionalConditionId: opt["functional_condition.working"], physicalConditionId: opt["physical_condition.good"], notes: "Walk-round, row B" });
+  // G06: the group grew after the person looked at it. Nothing is recorded for any item, and the item is named.
+  await mutate(t.db, t.admin, "item.update", { id: chairs.item.id, expectedVersion: chairs.item.version, name: "Lab stool", quantity: 15 });
+  const stale = await failure(bulk({ items: reviewed(chairs, lamp), functionalConditionId: opt["functional_condition.working"] }));
+  expect(stale.code).toBe("VERSION_CONFLICT");
+  expect(stale.message).toContain("it now holds 15 units, not the 12 you reviewed");
+  expect(await count()).toBe(0);
+  expect((await failure(bulk({ items: reviewed(lamp, lamp), functionalConditionId: opt["functional_condition.working"] }))).issues[0]?.message).toBe("An item is listed twice.");
+  chairs.item.version = (await t.owner.query("select version from items where id = $1", [chairs.item.id])).rows[0].version;
+  chairs.item.quantity = 15;
+  const done = await bulk({ items: reviewed(chairs, lamp), functionalConditionId: opt["functional_condition.working"], physicalConditionId: opt["physical_condition.good"], notes: "Walk-round, row B" });
   expect(done.assessed).toBe(2);
   const stools = (await listAssessments(t.db, tech, chairs.item.id))[0]!;
-  expect(stools).toMatchObject({ assessedQuantity: 12, notes: "Walk-round, row B", assessor: "Evidence Tech" });
-  expect(stools.groups).toEqual([expect.objectContaining({ quantity: 12, functional: "Working", physical: "Good" })]);
+  expect(stools).toMatchObject({ assessedQuantity: 15, notes: "Walk-round, row B", assessor: "Evidence Tech" });
+  expect(stools.groups).toEqual([expect.objectContaining({ quantity: 15, functional: "Working", physical: "Good" })]);
   expect((await listAssessments(t.db, tech, lamp.item.id))[0]!.groups[0]).toMatchObject({ quantity: 1 });
-  expect((await failure(bulk({ itemIds: Array.from({ length: 201 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`), functionalConditionId: opt["functional_condition.working"] }))).issues[0]?.path).toBe("itemIds");
+  expect((await failure(bulk({ items: Array.from({ length: 201 }, (_, index) => ({ id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, expectedVersion: 1, expectedQuantity: 1 })), functionalConditionId: opt["functional_condition.working"] }))).issues[0]?.path).toBe("itemIds");
 });
 
 test("the weekly report shows the assessment that applied at the end of that week, and says when there is none", async () => {

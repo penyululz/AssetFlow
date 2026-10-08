@@ -85,7 +85,7 @@ const itemColumns = sql`
   case when i.place_id is null then null else (
     with recursive up as (
       select id, name, parent_id, type_id, 1 as depth from places where id = i.place_id
-      union all select p.id, p.name, p.parent_id, p.type_id, up.depth + 1 from places p join up on p.id = up.parent_id)
+      union all select p.id, p.name, p.parent_id, p.type_id, up.depth + 1 from places p join up on p.id = up.parent_id where up.depth < 32)
     select jsonb_build_object('id', i.place_id, 'path', string_agg(up.name, ' › ' order by up.depth desc), 'storage', coalesce(bool_or(t.seed_key = 'location_type.store_room'), false))
     from up left join ref_options t on t.id = up.type_id) end as place`;
 const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id

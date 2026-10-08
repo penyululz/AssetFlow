@@ -12,6 +12,7 @@ import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
+import { lockChain, partsGuard, requireChainAtHome } from "../guards";
 import { requireLabRead } from "../inventory";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -77,6 +78,9 @@ export function parseAttach(payload: unknown): AttachInput {
 /** Records that an item is fitted in another item of the same lab. */
 export async function runAttach(tx: Tx, actor: Actor, input: AttachInput) {
   if (input.id === input.parentId) throw validation([{ path: "parentId", message: "An item cannot be fitted in itself." }]);
+  // The guard comes before any row lock: with it held, nobody else can change what is fitted in what, or hand out
+  // or send equipment, so the checks below are still true when the new link is written.
+  await partsGuard(tx);
   const locked = await lockItems(tx, [input.id, input.parentId]);
   const item = locked.get(input.id);
   const parent = locked.get(input.parentId);
@@ -97,10 +101,12 @@ export async function runAttach(tx: Tx, actor: Actor, input: AttachInput) {
     await tx.execute(sql`
       with recursive up as (
         select id, parent_id from items where id = ${parent.id}
-        union all select i.id, i.parent_id from items i join up on i.id = up.parent_id)
+        union select i.id, i.parent_id from items i join up on i.id = up.parent_id)
       select id from up where id = ${item.id}`),
   )[0];
   if (loop) throw validation([{ path: "parentId", message: `${parent.tag} is itself fitted in ${item.tag}, so this would go round in a circle.` }]);
+  // The equipment it is going into, and whatever that is fitted in, must be here: not out on loan, not on a transfer.
+  requireChainAtHome(await lockChain(tx, parent.id));
   await tx.execute(sql`update items set parent_id = ${parent.id} where id = ${item.id}`);
   await audit(tx, actor, "item.attach", item.id, item.lab_id, { parentId: parent.id, parentTag: parent.tag });
   return { itemId: item.id, parentId: parent.id, ...(await getParts(tx, actor, item.id)) };
@@ -120,11 +126,14 @@ export function parseDetach(payload: unknown): DetachInput {
 
 /** Records that an item has been taken out of the item it was fitted in. It stays in the same lab, on its own. */
 export async function runDetach(tx: Tx, actor: Actor, input: DetachInput) {
+  await partsGuard(tx);
   const item = (await lockItems(tx, [input.id])).get(input.id);
   if (!item) throw notFound("That item no longer exists.");
   await requireLabWrite(tx, actor, item.lab_id);
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
   if (!item.parent_id) throw conflict("NOT_ATTACHED", `${item.tag} is not fitted in anything.`);
+  // While its equipment is on loan or on a transfer the part is away with it: it cannot be recorded as taken out here.
+  requireChainAtHome(await lockChain(tx, item.id), item.id);
   await tx.execute(sql`update items set parent_id = null where id = ${item.id}`);
   await audit(tx, actor, "item.detach", item.id, item.lab_id, { parentId: item.parent_id, note: input.note });
   return { itemId: item.id, parentId: null, ...(await getParts(tx, actor, item.id)) };

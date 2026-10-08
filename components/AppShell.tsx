@@ -241,7 +241,22 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
 
   // ---- on a phone, everything that does not fit on the bottom bar is in a menu ----
   const drawerRef = useRef<HTMLDialogElement>(null);
-  const openDrawer = () => drawerRef.current?.showModal();
+  const openDrawer = () => {
+    const drawer = drawerRef.current;
+    // Only on a phone-width screen, where the menu is actually drawn, and never twice.
+    if (drawer && !drawer.open && window.matchMedia("(max-width: 600px)").matches) drawer.showModal();
+  };
+  // The menu is only drawn on a phone-width screen. If the screen becomes wider while it is open (the phone is
+  // turned, the window is resized), it is closed: an open modal that is not drawn would leave the page unusable.
+  useEffect(() => {
+    const phone = window.matchMedia("(max-width: 600px)");
+    const closeOutsidePhone = () => {
+      if (!phone.matches && drawerRef.current?.open) drawerRef.current.close();
+    };
+    closeOutsidePhone();
+    phone.addEventListener("change", closeOutsidePhone);
+    return () => phone.removeEventListener("change", closeOutsidePhone);
+  }, []);
   // Going to another page closes the menu.
   useEffect(() => drawerRef.current?.close(), [pathname]);
 

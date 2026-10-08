@@ -218,6 +218,9 @@ export function parseSeatAssign(payload: unknown): SeatAssignInput {
 
 /** Gives one seat to a person or a piece of equipment. Refused when the licence is not active, has expired, or has no seat free. */
 export async function runSeatAssign(tx: Tx, actor: Actor, input: SeatAssignInput) {
+  // The equipment is locked first (always item, then licence), so it cannot move lab or be archived between the
+  // check below and the seat being written.
+  if (input.itemId) await tx.execute(sql`select id from items where id = ${input.itemId} for update`);
   const licence = await lockLicence(tx, actor, input.licenceId);
   if (licence.archived) throw conflict("ARCHIVED", "This licence is archived. Restore it before giving out seats.");
   const status = rows<{ key: string | null; label: string }>(
@@ -238,7 +241,7 @@ export async function runSeatAssign(tx: Tx, actor: Actor, input: SeatAssignInput
   if (input.itemId) {
     const item = rows<{ name: string; lab_id: string; kind: string; usable: boolean }>(
       await tx.execute(sql`
-        select n.name, i.lab_id, i.kind, (i.archived_at is null and i.lifecycle = 'active') as usable
+        select n.name, i.lab_id, i.kind, (i.archived_at is null and i.lifecycle = 'active' and i.transit_order_id is null) as usable
         from items i join item_names n on n.id = i.name_id where i.id = ${input.itemId}`),
     )[0];
     // A lab's licence goes on that lab's equipment.

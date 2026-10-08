@@ -87,6 +87,10 @@ function clean(field: CustomField, raw: unknown): { value: string | null; proble
  */
 export async function resolveCustom(tx: Tx, productTypeId: string | null, sent: Record<string, unknown> | undefined, stored: Record<string, string> | null): Promise<Record<string, string> | null> {
   if (sent === undefined) return stored;
+  // The definitions are held (in a fixed order) until this item is written, and read again once held: an
+  // administrator cannot take an answer off a list between this check and the item being saved with it.
+  const applicable = (await fieldsFor(tx, productTypeId)).map((field) => field.id).sort();
+  if (applicable.length) await tx.execute(sql`select id from custom_fields where id in (${sql.join(applicable.map((id) => sql`${id}::uuid`), sql`, `)}) order by id for share`);
   const fields = await fieldsFor(tx, productTypeId);
   const next: Record<string, string> = { ...(stored ?? {}) };
   const issues: Issue[] = [];

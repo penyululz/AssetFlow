@@ -1,3 +1,4 @@
+import { partsGuard, requireNoSeats } from "../guards";
 /**
  * Transfers between labs.
  *
@@ -54,7 +55,7 @@ async function audit(tx: Tx, actor: Actor, action: string, order: { id: string; 
 
 // ---- transfer.dispatch ------------------------------------------------------
 
-export type DispatchInput = { fromLabId: string; toLabId: string; note: string | null; lines: { itemId: string; quantity: number | null }[] };
+export type DispatchInput = { fromLabId: string; toLabId: string; note: string | null; lines: { itemId: string; quantity: number | null; expectedVersion: number }[] };
 
 export function parseDispatch(payload: unknown): DispatchInput {
   const source = (payload ?? {}) as Record<string, unknown>;
@@ -72,15 +73,18 @@ export function parseDispatch(payload: unknown): DispatchInput {
     else seen.add(line.itemId);
     const quantity = line.quantity === undefined || line.quantity === null ? null : Number(line.quantity);
     if (quantity !== null && (!Number.isInteger(quantity) || quantity < 1)) issues.push({ path: "quantity", message: "Enter a whole number of 1 or more.", row });
-    return { itemId: String(line.itemId), quantity };
+    // What is sent is what the sender was looking at: a line carries the version of the item as it was shown.
+    if (!Number.isInteger(line.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again.", row });
+    return { itemId: String(line.itemId), quantity, expectedVersion: Number(line.expectedVersion) };
   });
   if (issues.length) throw validation(issues);
   return { fromLabId: source.fromLabId as string, toLabId: source.toLabId as string, note: text(source.note), lines };
 }
 
-type ItemState = { id: string; lab_id: string; tracking: string; quantity: number; stock_unit: string | null; tag: string; archived: boolean; lifecycle: string; in_transit: boolean };
+type ItemState = { version: number; id: string; lab_id: string; tracking: string; quantity: number; stock_unit: string | null; tag: string; archived: boolean; lifecycle: string; in_transit: boolean };
 
 export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): Promise<{ transfer: TransferOrder }> {
+  await partsGuard(tx); // before any item lock: parts travel with what they are fitted in
   await requireLabWrite(tx, actor, input.fromLabId);
   const target = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${input.toLabId}`))[0];
   if (!target || target.archived) throw validation([{ path: "toLabId", message: "Choose a lab that is in use." }]);
@@ -90,7 +94,7 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
   const states = new Map(
     rows<ItemState>(
       await tx.execute(sql`
-        select id, lab_id, tracking, quantity, stock_unit, tag, archived_at is not null as archived, lifecycle, transit_order_id is not null as in_transit
+        select version, id, lab_id, tracking, quantity, stock_unit, tag, archived_at is not null as archived, lifecycle, transit_order_id is not null as in_transit
         from items where id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}) order by id for update`),
     ).map((item) => [item.id, item]),
   );
@@ -102,6 +106,11 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
     else if (item.tracking === "individual" && line.quantity !== null && line.quantity !== 1) issues.push({ path: "quantity", message: "This is one individual asset.", row });
   });
   if (issues.length) throw validation(issues);
+  // Nothing is written unless every item is still exactly as the sender saw it (its count included).
+  for (const line of input.lines) {
+    const item = states.get(line.itemId)!;
+    if (item.version !== line.expectedVersion) throw conflict("VERSION_CONFLICT", `${item.tag} has changed since you chose it. Review the items again before sending.`);
+  }
   for (const line of input.lines) {
     const item = states.get(line.itemId)!;
     if (item.in_transit) throw inTransit();
@@ -111,6 +120,7 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
     if (item.tracking !== "stock") await requireNotCheckedOut(tx, item, item.tracking === "individual" ? 1 : (line.quantity ?? item.quantity));
     // A fitted item travels with what it is fitted in; it is not sent as a line of its own.
     await requireDetached(tx, item.id, "sent");
+    if (item.tracking !== "stock") await requireNoSeats(tx, item.id);
     if (item.tracking === "group" && (line.quantity ?? item.quantity) > item.quantity) {
       throw conflict("INSUFFICIENT_QUANTITY", `${item.tag} has ${item.quantity} units. You cannot send ${line.quantity}.`, [
         { path: "quantity", message: `Only ${item.quantity} units are in this group.` },
@@ -259,6 +269,7 @@ async function destinationGroup(tx: Tx, actor: Actor, line: LineState, order: Or
 }
 
 export async function runReceive(tx: Tx, actor: Actor, input: ReceiveInput): Promise<{ transfer: TransferOrder }> {
+  await partsGuard(tx);
   const order = await lockOrder(tx, input.id, input.expectedVersion);
   await requireLabWrite(tx, actor, order.to_lab_id);
   const all = await lockLines(tx, order.id);

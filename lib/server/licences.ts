@@ -156,10 +156,13 @@ export async function seatsOnItem(tx: Tx, actor: Actor, itemId: string): Promise
   const item = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from items where id = ${itemId}`))[0];
   if (!item) throw notFound("That item no longer exists.");
   await requireLabRead(tx, actor, item.lab_id);
+  // Seeing the item is not enough: a seat is shown only if the person may also see the lab the licence belongs to.
+  const labs = actor.role === "technician" ? await visibleLabs(tx, actor) : null;
+  const scope = labs === null ? sql`true` : labs.length ? sql`c.lab_id in (${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)})` : sql`false`;
   return rows<Seat & { licence: string; licenceRef: string }>(
     await tx.execute(sql`
       select c.name as licence, 'LIC-' || lpad(c.number::text, greatest(5, length(c.number::text)), '0') as "licenceRef", ${seatColumns}
-      join licences c on c.id = s.licence_id where s.item_id = ${itemId} and s.released_at is null order by c.name`),
+      join licences c on c.id = s.licence_id where s.item_id = ${itemId} and s.released_at is null and ${scope} order by c.name`),
   );
 }
 

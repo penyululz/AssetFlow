@@ -7,7 +7,7 @@ export type ErrorBody = { error: string; code: string; refId: string | null; iss
 /** An error the user can understand and act on. Anything else is treated as a server fault. */
 export class AppError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 404 | 409 | 423 | 429,
+    readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 423 | 429,
     readonly code: string,
     message: string,
     readonly issues: Issue[] = [],

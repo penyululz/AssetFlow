@@ -15,7 +15,7 @@ type Preview = {
   fileName: string;
   rooms: { room: string; items: number; suggestedLabId: string | null }[];
   weeks: { sheet: string; weekEnding: string | null; dateNote: string | null; preparedBy: string | null; rows: number; skipped: number }[];
-  items: { room: string; item: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean }[];
+  items: { room: string; item: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null }[];
   problems: { sheet: string; row: number | null; message: string }[];
   problemCount: number;
 };
@@ -273,6 +273,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                 <th scope="col">Register baseline</th>
                 <th scope="col">Most logged in a week</th>
                 <th scope="col">Quantity if a record is made</th>
+                <th scope="col">In the lab since, if a record is made</th>
               </tr>
             </thead>
             <tbody>
@@ -286,6 +287,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                     {item.quantity || "No quantity: no record will be made"}
                     {item.baseline !== null && item.largestWeek > item.baseline ? " (more than the baseline)" : ""}
                   </td>
+                  <td data-label="In the lab since, if a record is made">{item.since ? `${formatDate(item.since)} (from the register)` : "The first imported week that lists it (assumed)"}</td>
                 </tr>
               ))}
             </tbody>

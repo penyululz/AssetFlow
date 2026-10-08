@@ -106,7 +106,8 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
       try {
         const stored = await upload(picked, "assessment");
         fileId = stored.id;
-        form.set({ ...value, fileId, fileName: stored.name });
+        // Merged into the draft as it is NOW: a caption typed while the file was on its way is kept.
+        form.set({ ...(form.raw() ?? value), fileId, fileName: stored.name });
       } catch (failure) {
         setSending(false);
         return setIssue(failure instanceof ApiError ? failure.message : "The file could not be sent. Nothing was attached.");
@@ -115,7 +116,7 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
     }
     await form.save(
       "assessment.attach",
-      { assessmentId: assessment.id, fileId, caption: value.caption },
+      { assessmentId: assessment.id, fileId, caption: (form.raw() ?? value).caption },
       () => {
         shell.toast({ message: `Attached to ${assessment.ref}.` });
         setPicked(null);
@@ -126,7 +127,7 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
       (failure) => {
         setIssue(failure.issues[0]?.message ?? failure.message);
         // The host refused this file outright: the next attempt starts from choosing a file again.
-        if (failure.issues[0]?.path === "fileId") form.set({ ...value, fileId: null, fileName: null });
+        if (failure.issues[0]?.path === "fileId") form.set({ ...(form.raw() ?? value), fileId: null, fileName: null });
       },
     );
   }
@@ -154,7 +155,7 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
               </button>
             </p>
           ) : (
-            <input id={`${id}-file`} ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setPicked(event.target.files?.[0] ?? null)} aria-describedby={`${id}-hint`} aria-invalid={Boolean(issue) || undefined} />
+            <input id={`${id}-file`} ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setPicked(event.target.files?.[0] ?? null)} disabled={sending || form.busy} aria-describedby={`${id}-hint`} aria-invalid={Boolean(issue) || undefined} />
           )}
           <span className="hint" id={`${id}-hint`}>
             JPEG, PNG, WebP or PDF, up to 10 MB. On a phone you can take the photo now.

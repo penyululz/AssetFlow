@@ -1,3 +1,4 @@
+import { partsGuard } from "../guards";
 /** Handing equipment out, taking it back, the recipient's acceptance, and requests. */
 import { notify } from "../attention";
 import { requireDetached } from "./parts";
@@ -81,6 +82,8 @@ export function parseCheckoutCreate(payload: unknown): CheckoutInput {
  * from that locked state, so two people handing out the last unit at the same moment cannot both succeed.
  */
 export async function runCheckoutCreate(tx: Tx, actor: Actor, input: CheckoutInput) {
+  // Handing out equipment takes its parts with it, so nothing may be fitted or taken out while this is decided.
+  await partsGuard(tx);
   const item = await lockItem(tx, input.itemId);
   await requireLabWrite(tx, actor, item.lab_id);
   if (item.kind === "supply") throw validation([{ path: "itemId", message: "Supplies are used up, not lent. Record a stock movement instead." }]);

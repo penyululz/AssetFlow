@@ -18,6 +18,8 @@ export function useForm<T>(key: string, fresh: T) {
   const saver = useSaver(shell.user.id, key);
   return {
     value: kept.value,
+    /** The draft as it is stored at this moment (not as it was when this render began). Undefined when nothing has been entered. */
+    raw: kept.raw,
     set: kept.set,
     dirty: kept.dirty,
     busy: saver.busy,

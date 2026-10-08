@@ -203,7 +203,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
     if (!saved || undoBusy) return;
     setUndoBusy(true);
     try {
-      const result = await write<{ item: ItemRow }>("item.archive", { id: saved.item.id }, newRequestId());
+      const result = await write<{ item: ItemRow }>("item.archive", { id: saved.item.id, expectedVersion: saved.item.version }, newRequestId());
       shell.announceItem(result.item);
       setSaved({ ...saved, undone: true });
       setSavedCount((count) => Math.max(0, count - 1));

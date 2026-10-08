@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { Condition, ObservedGroup, Presence, WeekRow, WeekView } from "@/lib/client/types";
@@ -67,17 +67,24 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const inspectionId = useRef<string | null>(null);
 
+  const loads = useRef(0);
   const load = useCallback(async () => {
+    // Only the newest answer is used: a slow one for another lab or week, or an older one for this week, is dropped.
+    const mine = ++loads.current;
     try {
       const view = await read<WeekView>(`/api/labs/${labId}/week/${friday}`);
+      if (mine !== loads.current) return;
       inspectionId.current = view.inspection?.id ?? null;
       setWeek(view);
       setError(null);
     } catch (failure) {
+      if (mine !== loads.current) return;
       setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the Asset Management host.");
     }
   }, [labId, friday]);
   useEffect(() => void load(), [load]);
+  // A result saved by a form that was closed and opened again while it was saving still shows up here.
+  useSaveSettled(load);
 
   /** The week's inspection record is created the first time something is recorded; no separate "start" step. */
   const ensureInspection = useCallback(async () => {

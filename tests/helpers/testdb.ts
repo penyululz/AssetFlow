@@ -99,6 +99,15 @@ async function asScreen(db: Db, actor: Actor, action: string, payload: unknown):
     p.items = await Promise.all((p.itemIds as string[]).map(async (itemId) => ({ itemId, expectedRevision: await revision(itemId), sourceObservationIds: await shown(itemId) })));
     delete p.itemIds;
   }
+  if (action === "transfer.dispatch" && Array.isArray(p.lines)) {
+    p.lines = await Promise.all(
+      (p.lines as Record<string, unknown>[]).map(async (line) =>
+        line && line.expectedVersion === undefined && typeof line.itemId === "string" && /^[0-9a-f-]{36}$/i.test(line.itemId)
+          ? { ...line, expectedVersion: Number((await one(sql`select version from items where id = ${line.itemId}`))?.version ?? 0) }
+          : line,
+      ),
+    );
+  }
   if (action === "inspection.submit" && p.previewToken === undefined && p.inspectionId) {
     const week = await one(sql`select lab_id, to_char(week_ending, 'YYYY-MM-DD') as week from inspections where id = ${p.inspectionId as string}`);
     if (week) p.previewToken = (await buildWeekReport(db, actor, String(week.lab_id), String(week.week))).token;

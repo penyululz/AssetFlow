@@ -94,3 +94,49 @@ export async function clientIp(): Promise<string> {
   const head = await headers();
   return head.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 }
+
+export type UploadLimits = { maxBodyBytes: number; maxFileBytes: number; maxFiles: number; maxFields: number; maxFieldBytes: number };
+
+/**
+ * Reads a multipart upload without ever holding more than `maxBodyBytes` of it. The body is read piece by
+ * piece and the reading is stopped the moment the limit is passed, whatever length the request claimed;
+ * only then is the bounded body parsed, and the number and size of its parts checked.
+ */
+export async function readLimitedMultipart(request: Request, limits: UploadLimits): Promise<FormData> {
+  const tooLarge = () => new AppError(413, "TOO_LARGE", `That upload is too large. The limit is ${Math.floor(limits.maxFileBytes / 1024 / 1024)} MB.`);
+  const type = request.headers.get("content-type") ?? "";
+  if (!/^multipart\/form-data\s*;/i.test(type)) throw new AppError(400, "VALIDATION", "Choose a file.", [{ path: "file", message: "Choose a file." }]);
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limits.maxBodyBytes) throw tooLarge();
+  if (!request.body) throw new AppError(400, "VALIDATION", "Choose a file.", [{ path: "file", message: "Choose a file." }]);
+  const reader = request.body.getReader();
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limits.maxBodyBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    pieces.push(value);
+  }
+  let form: FormData;
+  try {
+    form = await new Response(Buffer.concat(pieces), { headers: { "content-type": type } }).formData();
+  } catch {
+    throw new AppError(400, "VALIDATION", "The upload could not be read. Choose the file again.", [{ path: "file", message: "The upload could not be read. Choose the file again." }]);
+  }
+  let files = 0;
+  let fields = 0;
+  for (const [, value] of form.entries()) {
+    if (typeof value === "string") {
+      if (++fields > limits.maxFields || Buffer.byteLength(value) > limits.maxFieldBytes) throw new AppError(400, "VALIDATION", "The upload has more in it than a file and what it is for.", [{ path: "file", message: "Send one file at a time." }]);
+    } else {
+      if (++files > limits.maxFiles) throw new AppError(400, "VALIDATION", "Send one file at a time.", [{ path: "file", message: "Send one file at a time." }]);
+      if (value.size > limits.maxFileBytes) throw tooLarge();
+    }
+  }
+  return form;
+}

@@ -1,78 +1,46 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ApiError, newRequestId, read, write } from "@/lib/client/api";
+import { read } from "@/lib/client/api";
 import type { ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { startArchive } from "./BulkArchive";
 import { Icon } from "./Icon";
 import { useForm } from "./useForm";
 
-type Result = { tag: string; name: string; ok: boolean; message: string };
 
 /**
  * Actions on the rows ticked in a list. The scope is always exactly the ticked rows, shown by count and
  * never "everything that matches the filters". Each record is handled on its own and reported on its own,
  * so one refusal does not hide the others' success.
  */
-export function BulkBar({ items, labs, onClear, onDone, merge }: { items: ItemRow[]; labs: { id: string; code: string; name: string }[]; onClear: () => void; onDone: () => void; merge: (item: ItemRow) => void }) {
+export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; labs: { id: string; code: string; name: string }[]; onClear: () => void; onDone: () => void; merge?: (item: ItemRow) => void }) {
   const shell = useShell();
-  const [mode, setMode] = useState<"idle" | "archive" | "send" | "assess">("idle");
-  const [busy, setBusy] = useState(false);
-  const [results, setResults] = useState<Result[] | null>(null);
-  const fromLabs = [...new Set(items.map((item) => item.labId))];
-  const sendable = items.filter((item) => item.tracking !== "stock" && !item.archived && item.lifecycle === "active" && !item.inTransit);
-  const count = `${items.length} ${items.length === 1 ? "item" : "items"}`;
+  const [mode, setModeState] = useState<"idle" | "archive" | "send" | "assess">("idle");
+  // What an action applies to is fixed when its confirmation opens: the rows as they were shown then, with their
+  // versions and counts. Ticking or unticking rows afterwards does not change what is being confirmed.
+  const [batch, setBatch] = useState<ItemRow[]>([]);
+  const setMode = (next: typeof mode) => {
+    setBatch(next === "idle" ? [] : items);
+    setModeState(next);
+  };
+  const chosen = mode === "idle" ? items : batch;
+  const busy = false;
+  const fromLabs = [...new Set(chosen.map((item) => item.labId))];
+  const sendable = chosen.filter((item) => item.tracking !== "stock" && !item.archived && item.lifecycle === "active" && !item.inTransit);
+  const count = `${chosen.length} ${chosen.length === 1 ? "item" : "items"}`;
 
-  async function archiveAll() {
-    setBusy(true);
-    const done: Result[] = [];
-    // One record at a time, each with its own request, so each outcome is known and reported.
-    for (const item of items) {
-      try {
-        const result = await write<{ item: ItemRow }>("item.archive", { id: item.id }, newRequestId());
-        merge(result.item);
-        done.push({ tag: item.tag, name: item.name, ok: true, message: "Archived" });
-      } catch (failure) {
-        done.push({ tag: item.tag, name: item.name, ok: false, message: failure instanceof ApiError ? failure.message : "Could not confirm whether this was archived. Check it before trying again." });
-      }
-    }
-    setResults(done);
-    setBusy(false);
-    setMode("idle");
-  }
-
-  if (results) {
-    const failed = results.filter((result) => !result.ok);
-    return (
-      <div className="card stack" role="status" data-testid="bulk-results">
-        <p>
-          <strong>
-            {results.length - failed.length} of {results.length} archived.
-          </strong>{" "}
-          {failed.length > 0 ? `${failed.length} could not be archived:` : ""}
-        </p>
-        {failed.length > 0 && (
-          <ul className="resolution-list">
-            {failed.map((result) => (
-              <li key={result.tag}>
-                <span className="tag small">{result.tag}</span> {result.name}: {result.message}
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="actions">
-          <button type="button" className="button" onClick={() => { setResults(null); onDone(); }}>
-            Done
-          </button>
-        </div>
-      </div>
-    );
+  function archiveAll() {
+    // The job is kept apart from this bar and this list, so its outcomes are shown whatever the list does next.
+    if (!startArchive(shell.user.id, batch)) shell.toast({ message: "An earlier archive of several items has not finished. Finish it first; it is shown above the list." });
+    else onClear();
+    setModeState("idle");
   }
 
   return (
     <div className="stack" data-testid="bulk-bar">
       <div className="bulk-bar">
-        <strong>{count} selected on this page</strong>
+        <strong>{mode === "idle" ? `${count} selected on this page` : `${count} in this action`}</strong>
         <button type="button" className="button small" onClick={() => setMode("archive")} disabled={busy}>
           <Icon name="archive" size={16} /> Archive selected
         </button>
@@ -92,7 +60,7 @@ export function BulkBar({ items, labs, onClear, onDone, merge }: { items: ItemRo
             <strong>Archive {count}?</strong> Archived items leave the lists and the weekly inspection. They are not deleted and can be restored. Items that are checked out, in transit or have parts fitted will be refused, one by one.
           </p>
           <div className="actions">
-            <button type="button" className="button primary" onClick={() => void archiveAll()} disabled={busy}>
+            <button type="button" className="button primary" onClick={archiveAll} disabled={busy}>
               {busy ? "Archiving…" : `Archive ${count}`}
             </button>
             <button type="button" className="button quiet" onClick={() => setMode("idle")} disabled={busy}>
@@ -102,16 +70,17 @@ export function BulkBar({ items, labs, onClear, onDone, merge }: { items: ItemRo
         </div>
       )}
       {mode === "assess" && (
-        <AssessForm items={items} onCancel={() => setMode("idle")} onSaved={(assessed) => { shell.toast({ message: `Recorded an assessment for ${assessed} ${assessed === 1 ? "item" : "items"}.` }); setMode("idle"); onDone(); }} />
+        <AssessForm items={batch} onCancel={() => setMode("idle")} onSaved={(assessed) => { shell.toast({ message: `Recorded an assessment for ${assessed} ${assessed === 1 ? "item" : "items"}.` }); setMode("idle"); onDone(); }} />
       )}
       {mode === "send" &&
         (fromLabs.length !== 1 ? (
           <p className="notice" role="alert">
             <Icon name="info" /> The selected items are in {fromLabs.length} different labs. One transfer goes from one lab: select items of a single lab.
           </p>
-        ) : sendable.length !== items.length ? (
+        ) : sendable.length !== chosen.length ? (
+
           <p className="notice" role="alert">
-            <Icon name="info" /> {items.length - sendable.length} of the selected items cannot be sent this way (supplies need a quantity; archived, retired or in-transit items cannot be sent). Untick them, or send supplies from the Transfers page.
+            <Icon name="info" /> {chosen.length - sendable.length} of the selected items cannot be sent this way (supplies need a quantity; archived, retired or in-transit items cannot be sent). Close this, untick them, or send supplies from the Transfers page.
           </p>
         ) : (
           <SendForm items={sendable} fromLabId={fromLabs[0]!} labs={labs} onCancel={() => setMode("idle")} onSaved={(ref) => { shell.toast({ message: `Sent ${count} on ${ref}. They are in transit until the other lab receives them.` }); onDone(); }} />
@@ -137,7 +106,7 @@ function SendForm({ items, fromLabId, labs, onCancel, onSaved }: { items: ItemRo
       onSubmit={(event) => {
         event.preventDefault();
         // One transfer with one line per item: whole groups and single assets go as they are.
-        void form.save<{ transfer: { ref: string } }>("transfer.dispatch", { fromLabId, toLabId: form.value.toLabId, note: form.value.note, lines: items.map((item) => ({ itemId: item.id })) }, (result) => onSaved(result.transfer.ref), () => undefined);
+        void form.save<{ transfer: { ref: string } }>("transfer.dispatch", { fromLabId, toLabId: form.value.toLabId, note: form.value.note, lines: items.map((item) => ({ itemId: item.id, quantity: item.tracking === "group" ? item.quantity : 1, expectedVersion: item.version })) }, (result) => onSaved(result.transfer.ref), () => undefined);
       }}
     >
       <h3>
@@ -246,7 +215,7 @@ function AssessForm({ items, onCancel, onSaved }: { items: ItemRow[]; onCancel: 
         setIssue(null);
         void form.save<{ assessed: number }>(
           "assessment.bulk",
-          { itemIds: items.map((item) => item.id), functionalConditionId: value.functionalConditionId || null, physicalConditionId: value.physicalConditionId || null, notes: value.notes, scope: value.scope },
+          { items: items.map((item) => ({ id: item.id, expectedVersion: item.version, expectedQuantity: item.quantity })), functionalConditionId: value.functionalConditionId || null, physicalConditionId: value.physicalConditionId || null, notes: value.notes, scope: value.scope },
           (result) => onSaved(result.assessed),
           () => undefined,
           (failure) => setIssue(failure.issues[0]?.message ?? failure.message),

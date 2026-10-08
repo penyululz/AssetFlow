@@ -38,6 +38,8 @@ beforeAll(async () => {
   lab = (await addLab(t, "Job Lab")).lab.id;
   tech = await addUser(t, "technician", "Job Tech", [lab]);
   other = await addUser(t, "technician", "Other Tech", []);
+  // Background work only runs for someone who has chosen their own password (the screens do not let anyone else start it).
+  await t.owner.query("update users set must_change_password = false where id = any($1::uuid[])", [[tech.id, other.id]]);
   await mutate(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Job PC", tracking: "individual" });
   // A job of five steps that remembers which step is next, as a real import does.
   registerJob<{ steps: number }, { next: number }>("test.steps", {

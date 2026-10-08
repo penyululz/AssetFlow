@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, definitelyRejected, newRequestId, read, write } from "@/lib/client/api";
-import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { ChecklistAnswer, RevisionMeta, WeekReport } from "@/lib/client/types";
 import { useShell } from "./AppShell";
@@ -23,15 +23,20 @@ const ACTIVITY: Record<string, string> = {
 function useReport(labId: string, friday: string) {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loads = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++loads.current;
     try {
-      setData(await read<Loaded>(`/api/labs/${labId}/week/${friday}/report`));
+      const loaded = await read<Loaded>(`/api/labs/${labId}/week/${friday}/report`);
+      if (mine !== loads.current) return;
+      setData(loaded);
       setError(null);
     } catch (failure) {
-      setError(failureText(failure));
+      if (mine === loads.current) setError(failureText(failure));
     }
   }, [labId, friday]);
   useEffect(() => void load(), [load]);
+  useSaveSettled(load);
   return { data, error, load };
 }
 

@@ -37,6 +37,8 @@ export type Job = {
 
 /** Thrown inside a job when the person has asked for it to stop. */
 export class Cancelled extends Error {}
+/** Thrown inside a job when another worker has taken it over (this one went quiet for too long). This worker must write nothing more. */
+export class Superseded extends Error {}
 
 export type JobRun<P, S> = {
   db: Db;
@@ -51,11 +53,19 @@ export type JobRun<P, S> = {
    * has been saved. Throws `Cancelled` if the job has been asked to stop, so the next step is never started.
    */
   progress(update: { done: number; total?: number | null; message?: string; state?: S }): Promise<void>;
+  /**
+   * Call first inside the transaction of every step that writes. It holds the job (so this worker still owns
+   * it until the step commits, and it has not been asked to stop) and returns the person the job runs as, as
+   * they are now. Use that person for the step, not `actor`, which is who they were when the run started.
+   */
+  guard(tx: Tx): Promise<Actor>;
 };
 export type JobKind<P = unknown, S = unknown> = {
   title(payload: P): string;
   /** Checks the request and the person's right to make it, and returns the payload to keep. Runs in the asking transaction. */
   accept(tx: Tx, actor: Actor, payload: unknown): Promise<{ payload: P; labId?: string | null }>;
+  /** Throws unless this person may have this kind of work done for them. Checked again when the job starts and before every step. */
+  allowed?(actor: Actor): void;
   /** Does the work, or carries on with it. Returns what to show when finished. */
   run(job: JobRun<P, S>): Promise<{ result?: unknown; fileId?: string | null; message?: string }>;
 };
@@ -109,8 +119,6 @@ export async function runJobStart(tx: Tx, actor: Actor, input: JobStartInput) {
     await tx.execute(sql`insert into jobs (kind, lab_id, payload, created_by) values (${input.kind}, ${accepted.labId ?? null}, ${JSON.stringify(accepted.payload ?? {})}::jsonb, ${actor.id}) returning id`),
   )[0]!;
   await tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail) values (${actor.id}, 'job.start', 'job', ${created.id}, ${accepted.labId ?? null}, ${JSON.stringify({ kind: input.kind })}::jsonb)`);
-  // The worker is woken once this transaction has had time to commit; anyone looking at the job wakes it too.
-  setTimeout(wake, 150).unref?.();
   return { job: await getJob(tx, actor, created.id) };
 }
 
@@ -136,15 +144,6 @@ export async function runJobCancel(tx: Tx, actor: Actor, input: JobRef) {
 
 let working: Promise<void> | null = null;
 
-/** Wakes the worker without caring whether that works: a job that is not picked up now is picked up by the next look at it. */
-function wake() {
-  try {
-    kick().catch((error: unknown) => console.error("[jobs] the worker stopped", error));
-  } catch {
-    // No database is configured for this process (a test harness that drives the worker itself).
-  }
-}
-
 /** Starts the worker if it is not already going. Safe to call from anywhere, any number of times. */
 export function kick(db: Db = getDb()): Promise<void> {
   working ??= drain(db).finally(() => {
@@ -153,37 +152,69 @@ export function kick(db: Db = getDb()): Promise<void> {
   return working;
 }
 
-type Claimed = { id: string; kind: string; payload: unknown; state: unknown; done: number; created_by: string };
+let timer: ReturnType<typeof setInterval> | null = null;
+/**
+ * Keeps looking for work every 15 seconds for as long as the host runs, whether or not anybody has a page
+ * open. This is what picks up a job whose worker went quiet, and a job queued a moment before a restart.
+ * Called once when the host starts; calling it again does nothing.
+ */
+export function startWorker() {
+  if (timer) return;
+  const look = () => {
+    try {
+      kick().catch((error: unknown) => console.error("[jobs] the worker stopped", error));
+    } catch (error) {
+      console.error("[jobs] the worker could not start", error);
+    }
+  };
+  timer = setInterval(look, 15_000);
+  timer.unref?.();
+  look();
+}
+
+type Claimed = { id: string; kind: string; payload: unknown; state: unknown; done: number; created_by: string; claim_token: string };
 async function drain(db: Db) {
   for (;;) {
-    // A queued job, or a running one whose worker has gone quiet (the host was stopped half way).
+    // A queued job, or a running one whose worker has gone quiet (the host was stopped half way). Each claim
+    // gets a new token; only the holder of the current token may write to the job from then on.
     const job = rows<Claimed>(
       await db.execute(sql`
-        update jobs set status = 'running', started_at = coalesce(started_at, now()), heartbeat_at = now()
+        update jobs set status = 'running', started_at = coalesce(started_at, now()), heartbeat_at = clock_timestamp(), claim_token = gen_random_uuid()
         where id = (
           select id from jobs
           where status = 'queued' or (status = 'running' and (heartbeat_at is null or heartbeat_at < now() - ${STALE}))
           order by created_at limit 1 for update skip locked)
-        returning id, kind, payload, state, done, created_by`),
+        returning id, kind, payload, state, done, created_by, claim_token`),
     )[0];
     if (!job) return;
     await runOne(db, job);
   }
 }
 
+/** The person a job runs as, as they are NOW: still able to sign in, not waiting to change a password, and still allowed this kind of work. */
+async function currentActor(tx: Tx, job: Claimed, kind: JobKind): Promise<Actor> {
+  const actor = await loadActor(tx, job.created_by);
+  if (!actor) throw forbidden("The person who asked for this can no longer sign in, so it was stopped.");
+  if (actor.mustChangePassword) throw forbidden("The person who asked for this must choose a new password before it can continue.");
+  kind.allowed?.(actor);
+  return actor;
+}
+
 async function runOne(db: Db, job: Claimed) {
+  // Every write to the job names the claim. No row back means another worker has taken the job over: this one stops and writes nothing more.
+  const mine = sql`id = ${job.id} and claim_token = ${job.claim_token}::uuid and status = 'running'`;
   const finish = (status: JobStatus, fields: { message?: string | null; error?: string | null; result?: unknown; fileId?: string | null }) =>
     db.execute(sql`
-      update jobs set status = ${status}, finished_at = now(), heartbeat_at = now(),
+      update jobs set status = ${status}, finished_at = now(), heartbeat_at = clock_timestamp(),
         message = coalesce(${fields.message ?? null}, message), error = ${fields.error ?? null},
         result = coalesce(${fields.result === undefined ? null : JSON.stringify(fields.result)}::jsonb, result), file_id = coalesce(${fields.fileId ?? null}, file_id)
-      where id = ${job.id}`);
+      where ${mine}`);
   // While a long step runs, the row keeps saying that someone is still working on it.
-  const beat = setInterval(() => void db.execute(sql`update jobs set heartbeat_at = now() where id = ${job.id} and status = 'running'`).catch(() => undefined), 20_000);
+  const beat = setInterval(() => void db.execute(sql`update jobs set heartbeat_at = clock_timestamp() where ${mine}`).catch(() => undefined), 20_000);
   try {
     const kind = kindOf(job.kind);
-    const actor = await loadActor(db, job.created_by);
-    if (!kind || !actor) throw new AppError(409, "JOB_UNRUNNABLE", !kind ? "This version of Asset Management cannot do this kind of work." : "The person who asked for this no longer has an account.");
+    if (!kind) throw new AppError(409, "JOB_UNRUNNABLE", "This version of Asset Management cannot do this kind of work.");
+    const actor = await currentActor(db, job, kind);
     const outcome = await kind.run({
       db,
       id: job.id,
@@ -195,14 +226,25 @@ async function runOne(db: Db, job: Claimed) {
         const now = rows<{ cancel: boolean }>(
           await db.execute(sql`
             update jobs set done = ${update.done}, total = coalesce(${update.total ?? null}, total), message = coalesce(${update.message ?? null}, message),
-              state = coalesce(${update.state === undefined ? null : JSON.stringify(update.state)}::jsonb, state), heartbeat_at = now()
-            where id = ${job.id} returning cancel_requested as cancel`),
+              state = coalesce(${update.state === undefined ? null : JSON.stringify(update.state)}::jsonb, state), heartbeat_at = clock_timestamp()
+            where ${mine} returning cancel_requested as cancel`),
         )[0];
-        if (!now || now.cancel) throw new Cancelled();
+        if (!now) throw new Superseded();
+        if (now.cancel) throw new Cancelled();
+      },
+      async guard(tx) {
+        // The job row is held until this step's transaction ends, so the claim cannot change hands in the middle of it.
+        const held = rows<{ status: string; token: string | null; cancel: boolean }>(await tx.execute(sql`select status, claim_token::text as token, cancel_requested as cancel from jobs where id = ${job.id} for update`))[0];
+        if (!held || held.status !== "running" || held.token !== job.claim_token) throw new Superseded();
+        if (held.cancel) throw new Cancelled();
+        // The account is held too: a change of role or a deactivation waits for this step, and the next step sees it.
+        await tx.execute(sql`select id from users where id = ${job.created_by} for share`);
+        return currentActor(tx, job, kind);
       },
     });
     await finish("done", { message: outcome.message ?? "Finished.", result: outcome.result, fileId: outcome.fileId });
   } catch (error) {
+    if (error instanceof Superseded) return; // another worker owns the job now; its state is not this worker's to write
     if (error instanceof Cancelled) await finish("cancelled", { message: "Stopped. What had already been saved stays saved." });
     else if (error instanceof AppError) await finish("failed", { error: error.issues[0]?.message ?? error.message });
     else {

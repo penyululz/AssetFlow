@@ -68,7 +68,7 @@ export async function runPurchaseRequest(tx: Tx, actor: Actor, input: PurchaseRe
   let unit = input.unit;
   if (input.itemId) {
     const item = rows<{ lab_id: string; tracking: string; stock_unit: string | null; usable: boolean }>(
-      await tx.execute(sql`select lab_id, tracking, stock_unit, (archived_at is null and lifecycle = 'active') as usable from items where id = ${input.itemId}`),
+      await tx.execute(sql`select lab_id, tracking, stock_unit, (archived_at is null and lifecycle = 'active') as usable from items where id = ${input.itemId} for share`),
     )[0];
     // Deliveries can only be added automatically to a supply, which is counted by stock movements.
     if (!item || item.lab_id !== input.labId || item.tracking !== "stock" || !item.usable) throw validation([{ path: "itemId", message: "Choose a supply that is in use in this lab." }]);
@@ -194,7 +194,12 @@ export async function runPurchaseReceive(tx: Tx, actor: Actor, input: ReceiveInp
   let addedToStock = false;
   if (request.item_id) {
     const supply = await lockSupply(tx, actor, request.item_id);
-    await recordMovement(tx, actor, request.item_id, supply.lab_id, "receive", input.quantity, supply.quantity + input.quantity, `Delivery on purchase request${input.note ? `: ${input.note}` : ""}`);
+    // The request is for one lab. If the supply it names has since moved to another, the delivery is not quietly
+    // added to that other lab's stock: someone must decide where it goes.
+    if (supply.lab_id !== request.lab_id) {
+      throw conflict("SUPPLY_MOVED", "The supply this request names is now in another lab, so the delivery cannot be added to its stock. Cancel this request and raise one for the lab that should receive it, or move the supply back.");
+    }
+    await recordMovement(tx, actor, request.item_id, request.lab_id, "receive", input.quantity, supply.quantity + input.quantity, `Delivery on purchase request${input.note ? `: ${input.note}` : ""}`);
     addedToStock = true;
   }
   await tx.execute(sql`insert into purchase_receipts (request_id, quantity, received_by, note, added_to_stock) values (${request.id}, ${input.quantity}, ${actor.id}, ${input.note}, ${addedToStock})`);

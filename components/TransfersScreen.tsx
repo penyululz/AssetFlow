@@ -513,7 +513,7 @@ function NewTransferPanel({ destinations, onClose, onSent }: { destinations: Lab
     setError(null);
     setIssues([]);
     try {
-      const lines = picked.map((entry) => ({ itemId: entry.item.id, quantity: entry.item.tracking === "individual" ? undefined : entry.quantity }));
+      const lines = picked.map((entry) => ({ itemId: entry.item.id, quantity: entry.item.tracking === "individual" ? undefined : entry.quantity, expectedVersion: entry.item.version }));
       onSent((await write<{ transfer: TransferOrder }>("transfer.dispatch", { fromLabId, toLabId, note, lines }, requestId.current)).transfer);
     } catch (failure) {
       setError(failureText(failure));

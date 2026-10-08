@@ -9,6 +9,7 @@ import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import { parseNotificationRead, runNotificationRead } from "./attention";
 import { parseCustomFieldCreate, parseCustomFieldRef, parseCustomFieldUpdate, runCustomFieldArchive, runCustomFieldCreate, runCustomFieldUpdate } from "./custom-fields";
 import "./job-kinds";
+import { parseEnsureItem, runEnsureItem } from "./actions/import-item";
 import { parseJobRef, parseJobStart, runJobCancel, runJobStart } from "./jobs";
 import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceCreate, runPlaceUpdate } from "./places";
 import { parseSettings, runSettingsUpdate } from "./settings";
@@ -101,6 +102,7 @@ const handlers: Record<string, Handler<unknown>> = {
   "place.update": define({ parse: parsePlaceUpdate, run: runPlaceUpdate }),
   "place.archive": define({ parse: parsePlaceRef, run: runPlaceArchive }),
   "item.place": define({ parse: parseItemPlace, run: runItemPlace }),
+  "import.ensureItem": define({ parse: parseEnsureItem, run: runEnsureItem }),
   "job.start": define({ parse: parseJobStart, run: runJobStart }),
   "job.cancel": define({ parse: parseJobRef, run: runJobCancel }),
   "customField.create": define({ parse: parseCustomFieldCreate, run: runCustomFieldCreate }),
@@ -152,7 +154,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * commit in one transaction. A retry of the same request returns the stored
  * result; a concurrent duplicate waits for the first and then does the same.
  */
-export async function executeMutation(db: Db, actor: Actor, request: MutationRequest): Promise<Record<string, unknown>> {
+/**
+ * `guard`, when given, runs first inside the transaction and returns the person to run the change as. Background
+ * work uses it to hold its job and to re-read the person's account, so a step is only done by the worker that
+ * owns the job, for someone who is still allowed it.
+ */
+export async function executeMutation(db: Db, actor: Actor, request: MutationRequest, guard?: (tx: Tx) => Promise<Actor>): Promise<Record<string, unknown>> {
   const action = typeof request?.action === "string" ? request.action : "";
   const requestId = typeof request?.requestId === "string" ? request.requestId.toLowerCase() : "";
   const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
@@ -165,6 +172,8 @@ export async function executeMutation(db: Db, actor: Actor, request: MutationReq
   for (let attempt = 0; ; attempt++) {
   try {
     return await db.transaction(async (tx) => {
+      const as = guard ? await guard(tx) : actor;
+      if (as.id !== actor.id) throw conflict("MUTATION_CHANGED", "This save changed after it was sent. Start again.");
       const claimed = await tx.execute(sql`
         insert into mutation_requests (actor_id, request_id, action, fingerprint)
         values (${actor.id}, ${requestId}, ${action}, ${print})
@@ -178,7 +187,7 @@ export async function executeMutation(db: Db, actor: Actor, request: MutationReq
         }
         return earlier.result;
       }
-      const result = await handler.run(tx, actor, input);
+      const result = await handler.run(tx, as, input);
       await tx.execute(sql`
         update mutation_requests set result = ${JSON.stringify(result)}::jsonb
         where actor_id = ${actor.id} and request_id = ${requestId}`);

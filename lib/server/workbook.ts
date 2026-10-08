@@ -6,9 +6,10 @@
  * why. Nothing is guessed: a row without a condition is a problem, not a working unit, and a tab whose
  * dates disagree with each other is reported, not resolved.
  */
-import ExcelJS from "exceljs";
 import { isDate, isFriday } from "@/lib/domain/weeks";
+import { validation } from "./errors";
 import type { Condition, Presence } from "./inspections";
+import { loadGrids, type CellValue, type Grid } from "./workbook-load";
 
 export type Problem = { sheet: string; row: number | null; message: string };
 export type RegisterRow = { row: number; room: string; type: string | null; item: string; baseline: number | null; model: string | null; since: string | null; active: boolean };
@@ -43,32 +44,19 @@ export type Workbook = { register: RegisterRow[]; weeks: WeekSheet[]; rooms: str
 
 const MAX_ROWS = 5000;
 
-/** A cell as plain text, a number or a date. Formulas give their last calculated value; a formula with none gives nothing. */
-function plain(value: ExcelJS.CellValue): string | number | Date | null {
+type Cell = CellValue | undefined | null;
+/** A cell's value as it is (text, number or date), or null when the cell holds nothing. */
+const plain = (value: Cell): CellValue | null => value ?? null;
+const words = (value: Cell): string | null => {
   if (value === null || value === undefined) return null;
-  if (value instanceof Date || typeof value === "number") return value;
-  if (typeof value === "string") return value.trim() || null;
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "object") {
-    const cell = value as { result?: ExcelJS.CellValue; richText?: { text: string }[]; text?: string; error?: string; formula?: string; sharedFormula?: string };
-    if (cell.richText) return cell.richText.map((part) => part.text).join("").trim() || null;
-    if (cell.error) return null;
-    if ("result" in cell) return plain(cell.result ?? null);
-    if (cell.formula || cell.sharedFormula) return null;
-    if (typeof cell.text === "string") return cell.text.trim() || null;
-  }
-  return null;
-}
-const words = (value: ExcelJS.CellValue): string | null => {
-  const found = plain(value);
-  return found === null ? null : found instanceof Date ? found.toISOString().slice(0, 10) : String(found).replace(/\s+/g, " ").trim() || null;
+  return typeof value === "object" ? value.date : String(value).replace(/\s+/g, " ").trim() || null;
 };
 const key = (text: string | null) => (text ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** A date cell as YYYY-MM-DD. Text is read as day/month/year, the order used in these workbooks; anything else is not a date. */
-export function dateOf(value: ExcelJS.CellValue): string | null {
+export function dateOf(value: Cell): string | null {
   const found = plain(value);
-  if (found instanceof Date) return Number.isNaN(found.getTime()) ? null : found.toISOString().slice(0, 10);
+  if (found !== null && typeof found === "object") return isDate(found.date) ? found.date : null;
   if (typeof found !== "string") return null;
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(found);
   const dmy = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(found);
@@ -82,12 +70,13 @@ const PRESENCE: Record<string, Presence> = { available: "present", missing: "mis
 const CONDITION: Record<string, Condition> = { working: "working", "needs repair": "needs_repair", "not working": "not_working", "not tested": "not_tested", incomplete: "incomplete" };
 
 type Columns = Record<string, number>;
+type Row = Map<number, CellValue>;
 /** Finds the heading row: the first row among the top 60 that has every wanted heading. */
-function headings(sheet: ExcelJS.Worksheet, wanted: string[]): { row: number; columns: Columns } | null {
-  for (let number = 1; number <= Math.min(60, sheet.rowCount); number++) {
+function headings(sheet: Grid, wanted: string[]): { row: number; columns: Columns } | null {
+  for (let number = 1; number <= Math.min(60, sheet.lastRow); number++) {
     const columns: Columns = {};
-    sheet.getRow(number).eachCell({ includeEmpty: false }, (cell, column) => {
-      const name = key(words(cell.value));
+    sheet.rows.get(number)?.forEach((value, column) => {
+      const name = key(words(value));
       if (name && columns[name] === undefined) columns[name] = column;
     });
     if (wanted.every((name) => columns[name] !== undefined)) return { row: number, columns };
@@ -95,13 +84,16 @@ function headings(sheet: ExcelJS.Worksheet, wanted: string[]): { row: number; co
   return null;
 }
 
-function readRegister(sheet: ExcelJS.Worksheet, problems: Problem[]): RegisterRow[] {
+function readRegister(sheet: Grid, problems: Problem[]): RegisterRow[] {
   const head = headings(sheet, ["room", "equipment item", "baseline quantity"]);
   if (!head) return [];
-  const at = (row: ExcelJS.Row, name: string) => (head.columns[name] ? row.getCell(head.columns[name]!).value : null);
+  // Rows that hold something beyond the supported number are never dropped quietly: the workbook is refused.
+  if (sheet.lastRow > head.row + MAX_ROWS) {
+    throw validation([{ path: "fileId", message: `The tab ${sheet.name} has entries beyond row ${head.row + MAX_ROWS}. Up to ${MAX_ROWS.toLocaleString("en-GB")} rows of entries are supported in one tab: split it before importing.` }]);
+  }  const at = (row: Row, name: string) => (head.columns[name] ? row.get(head.columns[name]!) : null);
   const found: RegisterRow[] = [];
-  for (let number = head.row + 1; number <= Math.min(sheet.rowCount, head.row + MAX_ROWS); number++) {
-    const row = sheet.getRow(number);
+  for (const [number, row] of sheet.rows) {
+    if (number <= head.row) continue;
     const room = words(at(row, "room"));
     const item = words(at(row, "equipment item"));
     if (!room && !item) continue;
@@ -120,27 +112,28 @@ function readRegister(sheet: ExcelJS.Worksheet, problems: Problem[]): RegisterRo
   return found;
 }
 
-function readWeek(sheet: ExcelJS.Worksheet, problems: Problem[]): WeekSheet | null {
+function readWeek(sheet: Grid, problems: Problem[]): WeekSheet | null {
   const head = headings(sheet, ["room", "equipment item", "quantity", "condition"]);
   if (!head) return null;
-  const at = (row: ExcelJS.Row, name: string) => (head.columns[name] ? row.getCell(head.columns[name]!).value : null);
+  // Rows that hold something beyond the supported number are never dropped quietly: the workbook is refused.
+  if (sheet.lastRow > head.row + MAX_ROWS) {
+    throw validation([{ path: "fileId", message: `The tab ${sheet.name} has entries beyond row ${head.row + MAX_ROWS}. Up to ${MAX_ROWS.toLocaleString("en-GB")} rows of entries are supported in one tab: split it before importing.` }]);
+  }  const at = (row: Row, name: string) => (head.columns[name] ? row.get(head.columns[name]!) : null);
   const say = (row: number | null, message: string) => problems.push({ sheet: sheet.name, row, message });
 
   // "Week ending" and "Prepared by" sit above the heading row, each followed by its value.
   let statedDate: string | null = null;
   let preparedBy: string | null = null;
-  for (let number = 1; number < head.row; number++) {
-    const row = sheet.getRow(number);
-    row.eachCell({ includeEmpty: false }, (cell, column) => {
-      if (cell.master !== cell) return;
-      const label = key(words(cell.value));
+  for (const [number, row] of sheet.rows) {
+    if (number >= head.row) continue;
+    row.forEach((cell, column) => {
+      const label = key(words(cell));
       if (label !== "week ending" && label !== "prepared by") return;
       for (let next = column + 1; next <= column + 4; next++) {
-        const value = row.getCell(next);
-        if (value.master !== value && value.master === cell) continue;
-        if (plain(value.value) === null) continue;
-        if (label === "week ending") statedDate ??= dateOf(value.value);
-        else preparedBy ??= words(value.value);
+        const value = row.get(next);
+        if (plain(value) === null) continue;
+        if (label === "week ending") statedDate ??= dateOf(value);
+        else preparedBy ??= words(value);
         break;
       }
     });
@@ -151,8 +144,8 @@ function readWeek(sheet: ExcelJS.Worksheet, problems: Problem[]): WeekSheet | nu
   const rows: EntryRow[] = [];
   let skipped = 0;
   const checked = new Set<string>();
-  for (let number = head.row + 1; number <= Math.min(sheet.rowCount, head.row + MAX_ROWS); number++) {
-    const row = sheet.getRow(number);
+  for (const [number, row] of sheet.rows) {
+    if (number <= head.row) continue;
     const room = words(at(row, "room"));
     const item = words(at(row, "equipment item"));
     if (!room && !item) continue;
@@ -216,10 +209,9 @@ function readWeek(sheet: ExcelJS.Worksheet, problems: Problem[]): WeekSheet | nu
   return { sheet: sheet.name, nameDate, statedDate, checkedDates, weekEnding, dateNote, preparedBy, rows, skipped };
 }
 
-/** Reads a workbook. Throws only if the bytes are not a workbook at all. */
+/** Reads a workbook. Throws if the bytes are not a workbook, or it is too large to read safely, or a tab has more rows than are supported. */
 export async function readWorkbook(bytes: Buffer): Promise<Workbook> {
-  const book = new ExcelJS.Workbook();
-  await book.xlsx.load(bytes as never);
+  const book = { worksheets: await loadGrids(bytes) };
   const problems: Problem[] = [];
   let register: RegisterRow[] = [];
   const weeks: WeekSheet[] = [];
