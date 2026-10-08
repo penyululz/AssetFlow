@@ -1,0 +1,8 @@
+// Shapes the browser receives. Type-only imports keep server code out of the client bundle.
+export type { Actor, Role } from "@/lib/server/auth";
+export type { LabRef } from "@/lib/server/access";
+export type { ItemRow, InventoryPage } from "@/lib/server/inventory";
+export type { HomeSummary } from "@/lib/server/home";
+export type { UserRow } from "@/lib/server/users";
+export type { ChangePage } from "@/lib/server/changes";
+export type { Kind } from "@/lib/domain/tags";

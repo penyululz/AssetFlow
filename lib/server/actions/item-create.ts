@@ -1,0 +1,193 @@
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import { isIpAddress } from "@/lib/domain/ip";
+import { normalizeName, tidyName } from "@/lib/domain/names";
+import { formatTag, KINDS, type Kind } from "@/lib/domain/tags";
+import { requireLabWrite } from "../access";
+import type { Actor } from "../auth";
+import { rows, type Tx } from "../db";
+import { conflict, validation, type Issue } from "../errors";
+import { getItemRow, type ItemRow } from "../inventory";
+
+const text = (max: number) =>
+  z.preprocess(
+    (value) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") || undefined : (value ?? undefined)),
+    z.string().max(max, `Use ${max} characters or fewer.`).optional(),
+  );
+
+const SPEC_FIELDS = ["cpu", "ram", "storage", "gpu", "os", "screen", "network", "other"] as const;
+
+const shape = z.object({
+  labId: z.uuid("Choose a lab."),
+  kind: z.enum(KINDS, "Choose equipment, tool or supply."),
+  name: z.string("Enter the item name."),
+  tracking: z.enum(["individual", "group"], "Choose one individual asset or a grouped quantity.").optional(),
+  quantity: z.number("Enter a whole number.").int("Enter a whole number.").max(1_000_000, "That quantity is too large.").optional(),
+  stockUnit: text(30),
+  tag: text(40),
+  location: text(120),
+  model: text(120),
+  serial: text(120),
+  purchaseDate: z.preprocess(
+    (value) => (value === "" ? undefined : (value ?? undefined)),
+    z.iso.date("Enter the date as year-month-day.").optional(),
+  ),
+  notes: z.preprocess((value) => (typeof value === "string" ? value.trim() || undefined : (value ?? undefined)), z.string().max(2000, "Use 2,000 characters or fewer.").optional()),
+  teachingUse: text(120),
+  coreRole: text(120),
+  ipAddress: text(45),
+  anydeskId: text(40),
+  specs: z.preprocess((value) => value ?? undefined, z.object(Object.fromEntries(SPEC_FIELDS.map((key) => [key, text(200)]))).optional()),
+});
+
+export type ItemCreateInput = Omit<z.infer<typeof shape>, "tracking" | "quantity" | "specs"> & {
+  name: string;
+  tracking: "individual" | "group" | "stock";
+  quantity: number;
+  specs: Record<string, string> | null;
+};
+
+export function parseItemCreate(payload: unknown): ItemCreateInput {
+  const parsed = shape.safeParse(payload);
+  if (!parsed.success) {
+    const seen = new Set<string>();
+    const issues: Issue[] = [];
+    for (const issue of parsed.error.issues) {
+      const path = issue.path.join(".") || "form";
+      if (!seen.has(path)) issues.push({ path, message: issue.message });
+      seen.add(path);
+    }
+    throw validation(issues);
+  }
+  const data = parsed.data;
+  const issues: Issue[] = [];
+  const name = tidyName(data.name);
+  if (!name) issues.push({ path: "name", message: "Enter the item name." });
+  else if (name.length > 120) issues.push({ path: "name", message: "Use 120 characters or fewer." });
+
+  let tracking: ItemCreateInput["tracking"];
+  let quantity: number;
+  if (data.kind === "supply") {
+    tracking = "stock";
+    quantity = data.quantity ?? -1;
+    if (data.quantity === undefined) issues.push({ path: "quantity", message: "Enter the opening quantity. 0 is allowed." });
+    else if (data.quantity < 0) issues.push({ path: "quantity", message: "Opening quantity cannot be below 0." });
+    if (!data.stockUnit) issues.push({ path: "stockUnit", message: "Choose the stock unit, for example boxes or units." });
+  } else if (data.tracking === "group") {
+    tracking = "group";
+    quantity = data.quantity ?? 0;
+    if (quantity < 1) issues.push({ path: "quantity", message: "A grouped quantity must be 1 or more." });
+  } else if (data.tracking === "individual") {
+    tracking = "individual";
+    quantity = 1;
+  } else {
+    tracking = "individual";
+    quantity = 1;
+    issues.push({ path: "tracking", message: "Choose one individual asset or a grouped quantity." });
+  }
+  if (data.ipAddress && !isIpAddress(data.ipAddress)) {
+    issues.push({ path: "ipAddress", message: "IP address must be IPv4 or IPv6." });
+  }
+  if (issues.length) throw validation(issues);
+
+  const specEntries = Object.entries(data.specs ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+  return {
+    ...data,
+    name,
+    tracking,
+    quantity,
+    stockUnit: data.kind === "supply" ? data.stockUnit : undefined,
+    specs: specEntries.length ? Object.fromEntries(specEntries) : null,
+  };
+}
+
+async function tagOwner(tx: Tx, tag: string) {
+  return rows<{ name: string; lab: string; tag: string }>(
+    await tx.execute(sql`
+      select n.name, l.name as lab, i.tag from items i
+      join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
+      where lower(i.tag) = lower(${tag})`),
+  )[0];
+}
+
+export const duplicateTag = (tag: string, owner?: { name: string; lab: string }) =>
+  conflict("DUPLICATE_TAG", `Tag ${tag} is already used. Choose another tag, or leave it blank to get the next one.`, [
+    {
+      path: "tag",
+      message: owner ? `Tag ${tag} is already used by ${owner.name} in ${owner.lab}.` : `Tag ${tag} is already used.`,
+    },
+  ]);
+
+/** Finds the shared name or creates it. Runs inside the item's transaction, so a failed save leaves no name behind. */
+async function resolveName(tx: Tx, actor: Actor, name: string): Promise<string> {
+  const normalized = normalizeName(name);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const existing = rows<{ id: string; name: string; archived: boolean }>(
+      await tx.execute(sql`select id, name, archived_at is not null as archived from item_names where normalized = ${normalized}`),
+    )[0];
+    if (existing?.archived) {
+      throw conflict("NAME_ARCHIVED", `The name “${existing.name}” is archived. Ask an administrator to restore it.`, [
+        { path: "name", message: `“${existing.name}” is archived. Ask an administrator to restore it.` },
+      ]);
+    }
+    if (existing) return existing.id;
+    const created = rows<{ id: string }>(
+      await tx.execute(sql`
+        insert into item_names (name, normalized, created_by) values (${name}, ${normalized}, ${actor.id})
+        on conflict (normalized) do nothing returning id`),
+    )[0];
+    if (created) return created.id;
+  }
+  throw new Error(`Could not resolve item name ${normalized}`);
+}
+
+async function allocateTag(tx: Tx, labId: string, labCode: string, kind: Kind): Promise<string> {
+  for (let attempt = 0; attempt < 500; attempt++) {
+    // The counter row stays locked until commit, so two saves can never draw the same number.
+    const next = rows<{ n: number }>(
+      await tx.execute(sql`
+        insert into tag_counters (lab_id, kind, last_number) values (${labId}, ${kind}, 1)
+        on conflict (lab_id, kind) do update set last_number = tag_counters.last_number + 1
+        returning last_number as n`),
+    )[0]!.n;
+    const candidate = formatTag(labCode, kind, next);
+    if (!(await tagOwner(tx, candidate))) return candidate;
+  }
+  throw new Error(`No free tag found for lab ${labCode} ${kind}`);
+}
+
+export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput): Promise<{ item: ItemRow }> {
+  await requireLabWrite(tx, actor, input.labId);
+  const lab = rows<{ id: string; code: string; archived: boolean }>(
+    await tx.execute(sql`select id, code, archived_at is not null as archived from labs where id = ${input.labId}`),
+  )[0];
+  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a lab." }]);
+
+  const nameId = await resolveName(tx, actor, input.name);
+
+  let tag: string;
+  if (input.tag) {
+    const owner = await tagOwner(tx, input.tag);
+    if (owner) throw duplicateTag(input.tag, owner);
+    tag = input.tag;
+  } else {
+    tag = await allocateTag(tx, lab.id, lab.code, input.kind);
+  }
+
+  const created = rows<{ id: string }>(
+    await tx.execute(sql`
+      insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, location, model, serial,
+        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, created_by)
+      values (${lab.id}, ${nameId}, ${input.kind}, ${input.tracking}, ${input.quantity}, ${input.stockUnit ?? null}, ${tag},
+        ${input.location ?? null}, ${input.model ?? null}, ${input.serial ?? null}, ${input.purchaseDate ?? null},
+        ${input.notes ?? null}, ${input.teachingUse ?? null}, ${input.coreRole ?? null},
+        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${actor.id})
+      returning id`),
+  )[0]!;
+  await tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+    values (${actor.id}, 'item.create', 'item', ${created.id}, ${lab.id}, ${JSON.stringify({ tag, name: input.name, kind: input.kind, quantity: input.quantity })}::jsonb)`);
+  const item = await getItemRow(tx, created.id);
+  if (!item) throw new Error("Created item could not be read back");
+  return { item };
+}

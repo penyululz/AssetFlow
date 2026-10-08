@@ -1,0 +1,231 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+const version = () => integer("version").notNull().default(1);
+const archivedAt = () => timestamp("archived_at", { withTimezone: true });
+
+export const organisation = pgTable("organisation", {
+  id: id(),
+  name: text("name").notNull(),
+  // Stable identity of this installation; kept when the system is moved to another host.
+  systemId: uuid("system_id").notNull().defaultRandom(),
+  createdAt: createdAt(),
+});
+
+export const users = pgTable(
+  "users",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    login: text("login").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    role: text("role").notNull(),
+    mustChangePassword: boolean("must_change_password").notNull().default(false),
+    active: boolean("active").notNull().default(true),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("users_login_lower_uq").on(sql`lower(${t.login})`),
+    check("users_role_ck", sql`${t.role} in ('administrator','technician','approver')`),
+  ],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: id(),
+    tokenHash: text("token_hash").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("sessions_token_hash_uq").on(t.tokenHash), index("sessions_user_idx").on(t.userId)],
+);
+
+export const loginAttempts = pgTable(
+  "login_attempts",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    loginLower: text("login_lower").notNull(),
+    ip: text("ip").notNull(),
+    success: boolean("success").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("login_attempts_lookup_idx").on(t.loginLower, t.at)],
+);
+
+export const labs = pgTable(
+  "labs",
+  {
+    id: id(),
+    number: integer("number").notNull(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    location: text("location"),
+    version: version(),
+    archivedAt: archivedAt(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("labs_number_uq").on(t.number),
+    uniqueIndex("labs_code_lower_uq").on(sql`lower(${t.code})`),
+    uniqueIndex("labs_name_lower_uq").on(sql`lower(${t.name})`),
+  ],
+);
+
+export const labAssignments = pgTable(
+  "lab_assignments",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    labId: uuid("lab_id")
+      .notNull()
+      .references(() => labs.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.labId] }), index("lab_assignments_lab_idx").on(t.labId)],
+);
+
+export const itemNames = pgTable(
+  "item_names",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    // lower-cased, trimmed, inner whitespace collapsed; see lib/domain/names.ts
+    normalized: text("normalized").notNull(),
+    createdBy: uuid("created_by").references(() => users.id),
+    version: version(),
+    archivedAt: archivedAt(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("item_names_normalized_uq").on(t.normalized)],
+);
+
+export const items = pgTable(
+  "items",
+  {
+    id: id(),
+    labId: uuid("lab_id")
+      .notNull()
+      .references(() => labs.id),
+    nameId: uuid("name_id")
+      .notNull()
+      .references(() => itemNames.id),
+    kind: text("kind").notNull(),
+    tracking: text("tracking").notNull(),
+    quantity: integer("quantity").notNull(),
+    stockUnit: text("stock_unit"),
+    tag: text("tag").notNull(),
+    location: text("location"),
+    model: text("model"),
+    serial: text("serial"),
+    purchaseDate: date("purchase_date"),
+    notes: text("notes"),
+    teachingUse: text("teaching_use"),
+    coreRole: text("core_role"),
+    specs: jsonb("specs"),
+    ipAddress: text("ip_address"),
+    anydeskId: text("anydesk_id"),
+    version: version(),
+    archivedAt: archivedAt(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    // Tags are unique across the organisation, archived items included, and never recycled.
+    uniqueIndex("items_tag_lower_uq").on(sql`lower(${t.tag})`),
+    index("items_lab_created_idx").on(t.labId, t.createdAt, t.id),
+    index("items_name_idx").on(t.nameId),
+    check("items_kind_ck", sql`${t.kind} in ('equipment','tool','supply')`),
+    check("items_tracking_ck", sql`${t.tracking} in ('individual','group','stock')`),
+    check("items_quantity_ck", sql`${t.quantity} >= 0`),
+    check("items_individual_ck", sql`${t.tracking} <> 'individual' or ${t.quantity} = 1`),
+    check("items_group_ck", sql`${t.tracking} <> 'group' or ${t.quantity} >= 1`),
+    check("items_supply_ck", sql`(${t.kind} = 'supply') = (${t.tracking} = 'stock')`),
+    check("items_stock_unit_ck", sql`${t.tracking} <> 'stock' or ${t.stockUnit} is not null`),
+  ],
+);
+
+export const tagCounters = pgTable(
+  "tag_counters",
+  {
+    labId: uuid("lab_id")
+      .notNull()
+      .references(() => labs.id),
+    kind: text("kind").notNull(),
+    lastNumber: integer("last_number").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.labId, t.kind] })],
+);
+
+export const mutationRequests = pgTable(
+  "mutation_requests",
+  {
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    requestId: uuid("request_id").notNull(),
+    action: text("action").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    result: jsonb("result"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.actorId, t.requestId] })],
+);
+
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    actorId: uuid("actor_id"),
+    action: text("action").notNull(),
+    entity: text("entity").notNull(),
+    // text, not uuid: singletons such as "campus" are audited too
+    entityId: text("entity_id").notNull(),
+    labId: uuid("lab_id"),
+    detail: jsonb("detail"),
+  },
+  (t) => [index("audit_entity_idx").on(t.entity, t.entityId)],
+);
+
+// Append-only feed behind the cheap change poll (GET /api/changes?since=).
+export const changes = pgTable(
+  "changes",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    entity: text("entity").notNull(),
+    entityId: text("entity_id").notNull(),
+    labId: uuid("lab_id"),
+  },
+  (t) => [index("changes_lab_idx").on(t.labId, t.id)],
+);

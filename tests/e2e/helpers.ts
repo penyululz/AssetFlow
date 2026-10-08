@@ -1,0 +1,74 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import pg from "pg";
+
+const root = path.resolve(import.meta.dirname, "../..");
+const STATE_FILE = path.join(root, "test-results", "e2e-state.json");
+export const SERVER_LOG = path.join(root, "test-results", "e2e-server.log");
+
+export const ADMIN = { name: "Aisyah Admin", login: "admin@labreport.local", password: "correct horse battery 42" };
+export const STAFF_PASSWORD = "staff password number 7";
+const TEMP_PASSWORD = "temporary password 1";
+
+export const unique = (prefix: string) => `${prefix} ${randomBytes(3).toString("hex")}`;
+
+/** Owner connection to the test database: for assertions and fault injection only. */
+export function ownerPool(): pg.Pool {
+  const state = JSON.parse(readFileSync(STATE_FILE, "utf8")) as { ownerUrl: string };
+  return new pg.Pool({ connectionString: state.ownerUrl, max: 1 });
+}
+
+type Requests = { newContext: (options: { baseURL: string }) => Promise<APIRequestContext> };
+
+export async function apiAs(requests: Requests, baseURL: string, login: string, password: string): Promise<APIRequestContext> {
+  const api = await requests.newContext({ baseURL });
+  const response = await api.post("/api/auth/sign-in", { data: { login, password } });
+  expect(response.status(), await response.text()).toBe(200);
+  return api;
+}
+
+export async function mutate<T>(api: APIRequestContext, action: string, payload: unknown): Promise<T> {
+  const response = await api.post("/api/mutate", { data: { action, requestId: randomUUID(), payload } });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()) as T;
+}
+
+export type Lab = { id: string; code: string; name: string };
+
+export async function createLab(admin: APIRequestContext, name = unique("Lab")): Promise<Lab> {
+  return (await mutate<{ lab: Lab }>(admin, "lab.create", { name })).lab;
+}
+
+/** Creates a staff account that has already replaced its temporary password. */
+export async function createStaff(
+  requests: Requests,
+  baseURL: string,
+  admin: APIRequestContext,
+  role: "technician" | "approver",
+  labIds: string[] = [],
+) {
+  const name = unique(role === "technician" ? "Tariq Tech" : "Aaron Approver");
+  const login = `${name.toLowerCase().replace(/\s+/g, ".")}@labreport.local`;
+  const created = await mutate<{ user: { id: string } }>(admin, "user.create", { name, login, role, temporaryPassword: TEMP_PASSWORD });
+  if (labIds.length) await mutate(admin, "assignment.set", { userId: created.user.id, labIds });
+  const own = await apiAs(requests, baseURL, login, TEMP_PASSWORD);
+  const changed = await own.post("/api/auth/password", { data: { current: TEMP_PASSWORD, next: STAFF_PASSWORD } });
+  expect(changed.status(), await changed.text()).toBe(200);
+  await own.dispose();
+  return { id: created.user.id, name, login, password: STAFF_PASSWORD };
+}
+
+export async function signIn(page: Page, login: string, password: string) {
+  await page.goto("/sign-in");
+  await page.getByLabel("Login").fill(login);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /Welcome/ })).toBeVisible();
+}
+
+export async function expectNoSidewaysScroll(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, "page must not scroll sideways").toBeLessThanOrEqual(0);
+}

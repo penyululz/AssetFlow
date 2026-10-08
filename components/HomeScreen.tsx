@@ -1,0 +1,111 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import type { ItemRow } from "@/lib/client/types";
+import { useShell } from "./AppShell";
+import { Icon } from "./Icon";
+
+/** Friday that ends the current reporting week, in Malaysia time. */
+function weekEnding(): string {
+  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kuala_Lumpur" }));
+  now.setDate(now.getDate() + ((5 - now.getDay() + 7) % 7));
+  const month = now.toLocaleString("en-GB", { month: "short" });
+  return `Fri ${String(now.getDate()).padStart(2, "0")}-${month}-${now.getFullYear()}`;
+}
+
+export function HomeScreen() {
+  const shell = useShell();
+  const { user, summary } = shell;
+  const [recent, setRecent] = useState<ItemRow[]>(summary.recentItems);
+  const [week, setWeek] = useState("");
+
+  useEffect(() => setWeek(weekEnding()), []);
+  useEffect(() => shell.onItemSaved((item) => setRecent((current) => [item, ...current.filter((row) => row.id !== item.id)].slice(0, 5))), [shell]);
+
+  const admins = summary.administrators.length ? summary.administrators.join(", ") : "An administrator";
+  const isAdmin = user.role === "administrator";
+
+  return (
+    <div className="stack-lg">
+      <header>
+        <h1>Welcome, {user.name.split(" ")[0]}</h1>
+        <p className="muted">{week ? `Week ending ${week}` : " "}</p>
+      </header>
+
+      <section className="primary-actions" aria-label="Start here">
+        <button type="button" className="button primary large" onClick={shell.openAddItem} data-open-add-item="" disabled={!summary.canAddItems} aria-describedby={summary.canAddItems ? undefined : "add-item-why"}>
+          <Icon name="plus" /> Add item
+        </button>
+        <Link className="button large" href="/inventory">
+          <Icon name="box" /> Open inventory
+        </Link>
+        {!summary.canAddItems && (
+          <p className="notice" id="add-item-why" data-testid="add-item-why">
+            <Icon name="info" />
+            {summary.addItemBlock === "approver-read-only"
+              ? `Inventory is read-only for your role. ${admins} can add items.`
+              : `You have no lab assigned. ${admins} can assign you.`}
+          </p>
+        )}
+      </section>
+
+      {isAdmin && (summary.labs.length === 0 || summary.techniciansWithoutLabs.length > 0) && (
+        <section className="card" aria-labelledby="setup-title">
+          <h2 id="setup-title">Setup checklist</h2>
+          <ul className="checklist">
+            <li data-done={summary.labs.length > 0}>
+              <Icon name={summary.labs.length > 0 ? "check" : "info"} />
+              {summary.labs.length > 0 ? "First lab created" : "Create your first lab. Add item does this for you."}
+            </li>
+            {summary.techniciansWithoutLabs.length > 0 && (
+              <li data-testid="no-labs-flag">
+                <Icon name="warning" />
+                <span>
+                  {summary.techniciansWithoutLabs.length === 1
+                    ? `1 technician has no labs: ${summary.techniciansWithoutLabs[0]!.name}.`
+                    : `${summary.techniciansWithoutLabs.length} technicians have no labs: ${summary.techniciansWithoutLabs.map((u) => u.name).join(", ")}.`}{" "}
+                  They cannot add items yet. <Link href="/users">Assign labs</Link>
+                </span>
+              </li>
+            )}
+          </ul>
+        </section>
+      )}
+
+      <section aria-labelledby="labs-title">
+        <h2 id="labs-title">{user.role === "technician" ? "My labs" : "Labs"}</h2>
+        {summary.labs.length === 0 ? (
+          <p className="muted">{isAdmin ? "No labs yet. Add item creates the first one." : "No labs to show yet."}</p>
+        ) : (
+          <ul className="lab-list">
+            {summary.labs.map((lab) => (
+              <li key={lab.id}>
+                <span className="tag plain">{lab.code}</span>
+                <span>{lab.name}</span>
+                <Link href={`/inventory?lab=${lab.id}`}>Open inventory</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="recent-title">
+        <h2 id="recent-title">Recently added</h2>
+        {recent.length === 0 ? (
+          <p className="muted">Nothing yet. The items you add appear here.</p>
+        ) : (
+          <ul className="recent-list" data-testid="recent-list">
+            {recent.map((item) => (
+              <li key={item.id}>
+                <span className="tag">{item.tag}</span>
+                <Link href={`/inventory?highlight=${item.id}`}>{item.name}</Link>
+                <span className="muted">{item.labName}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

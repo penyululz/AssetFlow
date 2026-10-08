@@ -1,0 +1,83 @@
+import { sql } from "drizzle-orm";
+import { fingerprint } from "@/lib/domain/fingerprint";
+import { parseAssignmentSet, parseLabCreate, parseUserCreate, runAssignmentSet, runLabCreate, runUserCreate } from "./actions/admin";
+import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
+import type { Actor } from "./auth";
+import { rows, type Db, type Tx } from "./db";
+import { AppError, conflict, pgCode, validation } from "./errors";
+
+type Handler<I> = {
+  parse: (payload: unknown) => I;
+  run: (tx: Tx, actor: Actor, input: I) => Promise<Record<string, unknown>>;
+};
+const define = <I>(handler: Handler<I>) => handler as Handler<unknown>;
+
+/** Every write the application can perform. Adding an action here is the only way to add a write. */
+const handlers: Record<string, Handler<unknown>> = {
+  "item.create": define({ parse: parseItemCreate, run: runItemCreate }),
+  "lab.create": define({ parse: parseLabCreate, run: runLabCreate }),
+  "user.create": define({ parse: parseUserCreate, run: runUserCreate }),
+  "assignment.set": define({ parse: parseAssignmentSet, run: runAssignmentSet }),
+};
+
+export type MutationRequest = { action: string; requestId: string; payload: unknown };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Runs one write exactly once per (user, request ID).
+ *
+ * The request row, the change itself, its audit event and the stored result all
+ * commit in one transaction. A retry of the same request returns the stored
+ * result; a concurrent duplicate waits for the first and then does the same.
+ */
+export async function executeMutation(db: Db, actor: Actor, request: MutationRequest): Promise<Record<string, unknown>> {
+  const action = typeof request?.action === "string" ? request.action : "";
+  const requestId = typeof request?.requestId === "string" ? request.requestId.toLowerCase() : "";
+  const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
+  if (!handler) throw validation([{ path: "action", message: "This kind of save is not supported." }]);
+  if (!UUID.test(requestId)) throw validation([{ path: "requestId", message: "The save was sent without a request ID." }]);
+
+  const print = fingerprint(action, request.payload);
+  const input = handler.parse(request.payload);
+
+  try {
+    return await db.transaction(async (tx) => {
+      const claimed = await tx.execute(sql`
+        insert into mutation_requests (actor_id, request_id, action, fingerprint)
+        values (${actor.id}, ${requestId}, ${action}, ${print})
+        on conflict (actor_id, request_id) do nothing returning 1`);
+      if (claimed.rows.length === 0) {
+        const earlier = rows<{ fingerprint: string; result: Record<string, unknown> | null }>(
+          await tx.execute(sql`select fingerprint, result from mutation_requests where actor_id = ${actor.id} and request_id = ${requestId}`),
+        )[0];
+        if (!earlier || earlier.fingerprint !== print || !earlier.result) {
+          throw conflict("MUTATION_CHANGED", "This save changed after it was sent. Start again.");
+        }
+        return earlier.result;
+      }
+      const result = await handler.run(tx, actor, input);
+      await tx.execute(sql`
+        update mutation_requests set result = ${JSON.stringify(result)}::jsonb
+        where actor_id = ${actor.id} and request_id = ${requestId}`);
+      return result;
+    });
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    const pg = pgCode(error);
+    // Two people typed the same manual tag at the same moment: the unique index decides.
+    if (pg.code === "23505" && pg.constraint === "items_tag_lower_uq") {
+      throw duplicateTag((input as { tag?: string }).tag ?? "");
+    }
+    throw error;
+  }
+}
+
+/** Lets the sender ask "did my save go through?" after a timeout. Null means it did not. */
+export async function lookupMutation(db: Db, actor: Actor, requestId: string): Promise<{ action: string; result: Record<string, unknown> } | null> {
+  if (!UUID.test(requestId)) return null;
+  const found = rows<{ action: string; result: Record<string, unknown> | null }>(
+    await db.execute(sql`select action, result from mutation_requests where actor_id = ${actor.id} and request_id = ${requestId.toLowerCase()}`),
+  )[0];
+  return found?.result ? { action: found.action, result: found.result } : null;
+}
