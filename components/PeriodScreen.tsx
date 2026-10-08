@@ -171,7 +171,7 @@ export function PeriodScreen({ lab, from, to }: { lab?: string; from?: string; t
           </button>
         </p>
       )}
-      {!report && !error && <div className="skeleton" aria-busy="true" aria-label="Loading the period report" />}
+      {!report && !error && <div className="skeleton" role="status" aria-busy="true" aria-label="Loading the period report" />}
       {report && <PeriodView report={report} />}
     </div>
   );

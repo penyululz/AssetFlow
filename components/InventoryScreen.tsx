@@ -367,7 +367,7 @@ export function InventoryScreen() {
       )}
 
       {items === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading inventory" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading inventory" />
       ) : items.length === 0 ? (
         <div className="empty">
           <Icon name="box" size={32} />
@@ -408,8 +408,7 @@ export function InventoryScreen() {
                 <th scope="col">Tag</th>
                 <th scope="col">Name</th>
                 <th scope="col">Lab</th>
-                <th scope="col">Category</th>
-                <th scope="col">Model and location</th>
+                <th scope="col">Kind, model and location</th>
                 <th scope="col">Condition</th>
                 <th scope="col" className="num">
                   Quantity
@@ -445,8 +444,7 @@ export function InventoryScreen() {
                   <td data-label="Lab">
                     {item.labCode} – {item.labName}
                   </td>
-                  <td data-label="Category">{KIND_LABEL[item.kind]}</td>
-                  <td data-label="Model and location">{[item.model, item.location].filter(Boolean).join(", ") || "Not recorded"}</td>
+                  <td data-label="Kind, model and location">{[KIND_LABEL[item.kind], item.model, item.location].filter(Boolean).join(", ")}</td>
                   <td data-label="Condition">
                     {item.tracking === "stock" ? (
                       <span className="muted">Not applicable</span>

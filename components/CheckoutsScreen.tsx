@@ -140,7 +140,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
           <HandoutForm item={item} free={free} people={data.people} request={openRequests.find((entry) => entry.id === open.requestId)} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Handed ${saved.quantity > 1 ? `${units(saved.quantity)} of ` : ""}${item.tag} to ${saved.recipient}.`)} />
         )}
         {data === null ? (
-          <div className="skeleton" aria-busy="true" aria-label="Loading checkouts" />
+          <div className="skeleton" role="status" aria-busy="true" aria-label="Loading checkouts" />
         ) : data.checkouts.length === 0 ? (
           <p className="muted">{item ? "This item has never been checked out." : "Nothing is checked out."}</p>
         ) : (

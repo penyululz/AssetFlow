@@ -44,7 +44,7 @@ function Loading({ error, retry }: { error: string | null; retry: () => void }) 
       </button>
     </p>
   ) : (
-    <div className="skeleton" aria-busy="true" aria-label="Loading" />
+    <div className="skeleton" role="status" aria-busy="true" aria-label="Loading" />
   );
 }
 

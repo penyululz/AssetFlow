@@ -52,7 +52,7 @@ export function UsersScreen() {
       />
 
       {users === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading staff" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading staff" />
       ) : (
         <ul className="user-list" data-testid="users">
           {users.map((user) => (

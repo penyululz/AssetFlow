@@ -122,7 +122,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
       </div>
     );
   }
-  if (!week) return <div className="skeleton" aria-busy="true" aria-label="Loading the week" />;
+  if (!week) return <div className="skeleton" role="status" aria-busy="true" aria-label="Loading the week" />;
 
   const locked = week.inspection !== null && week.inspection.status !== "draft" && week.inspection.status !== "returned";
   const editable = canWrite && !locked;

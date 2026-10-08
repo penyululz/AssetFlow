@@ -101,7 +101,8 @@ test("last week's results are shown as not checked, then confirmed unchanged in 
 
   // Last week is unchanged by this week's confirmations.
   await page.getByRole("link", { name: "Previous week" }).click();
-  await expect(page.getByTestId("progress")).toContainText("2 of 3 items checked");
+  // The new meter was added this week, so last week's list never included it.
+  await expect(page.getByTestId("progress")).toContainText("2 of 2 items checked");
   const weeks = await owner.query(
     "select to_char(ins.week_ending, 'YYYY-MM-DD') w, count(*)::int n from observations o join inspections ins on ins.id = o.inspection_id where ins.lab_id = $1 and o.superseded_at is null group by 1 order by 1",
     [lab.id],

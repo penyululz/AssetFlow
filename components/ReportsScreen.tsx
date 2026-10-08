@@ -354,7 +354,7 @@ export function ReportsScreen() {
         </p>
       )}
       {data === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading reports" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading reports" />
       ) : (
         <>
           <section className="card stack" aria-labelledby="queue-title">
@@ -440,7 +440,7 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
       </div>
     );
   }
-  if (!data) return <div className="skeleton" aria-busy="true" aria-label="Loading the report" />;
+  if (!data) return <div className="skeleton" role="status" aria-busy="true" aria-label="Loading the report" />;
   const { meta, report } = data;
   const waiting = meta.decision === null && meta.inspectionStatus === "submitted";
   const mayReview = shell.user.role !== "technician";

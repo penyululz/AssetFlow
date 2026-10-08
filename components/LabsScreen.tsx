@@ -99,7 +99,7 @@ export function LabsScreen() {
       )}
 
       {labs === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading labs" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading labs" />
       ) : labs.length === 0 ? (
         <div className="empty">
           <Icon name="flask" size={32} />

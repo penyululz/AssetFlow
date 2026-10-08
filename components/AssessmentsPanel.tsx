@@ -148,7 +148,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
           </p>
         )}
         {list === null ? (
-          <div className="skeleton" aria-busy="true" aria-label="Loading assessments" />
+          <div className="skeleton" role="status" aria-busy="true" aria-label="Loading assessments" />
         ) : !latest ? (
           <p className="muted" data-testid="assessment-latest">Not assessed yet. Until an assessment is recorded, this item&apos;s condition is not known; it is not assumed to be working.</p>
         ) : (

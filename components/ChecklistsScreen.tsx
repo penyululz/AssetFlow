@@ -64,7 +64,7 @@ export function ChecklistsScreen() {
         />
       )}
       {templates === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading checklists" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading checklists" />
       ) : templates.length === 0 ? (
         <div className="empty">
           <Icon name="check" size={32} />

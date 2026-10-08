@@ -188,7 +188,7 @@ export function LicencesScreen() {
       {open?.kind === "new" && lists && <LicenceForm lists={lists} labs={labs} onCancel={() => setOpen(null)} onStale={() => reload()} onSaved={(detail) => saved(detail, `Added ${detail.licence.ref}.`)} />}
 
       {data === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading licences" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading licences" />
       ) : data.licences.length === 0 ? (
         <div className="empty">
           <Icon name="stack" size={32} />

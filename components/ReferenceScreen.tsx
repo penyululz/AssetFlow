@@ -144,7 +144,7 @@ export function ReferenceScreen() {
       {adding && <OptionForm field={field} parents={parents} parentField={parentField} defaultParent={parentFilter} onCancel={() => setAdding(false)} onSaved={(option) => changed(`Added ${option.label}.`)} />}
 
       {options === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading reference data" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading reference data" />
       ) : shown.length === 0 ? (
         <div className="empty">
           <Icon name="stack" size={32} />

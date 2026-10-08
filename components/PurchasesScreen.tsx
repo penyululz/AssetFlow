@@ -111,7 +111,7 @@ export function PurchasesScreen() {
       {open?.kind === "new" && <RequestForm labs={labs} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Requested as ${saved.purchase.ref}.`)} />}
 
       {data === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading purchase requests" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading purchase requests" />
       ) : data.purchases.length === 0 ? (
         <div className="empty">
           <Icon name="box" size={32} />
@@ -226,19 +226,6 @@ export function PurchasesScreen() {
   );
 }
 
-function Buttons({ busy, label, onCancel }: { busy: boolean; label: string; onCancel: () => void }) {
-  return (
-    <div className="actions">
-      <button type="submit" className="button primary" disabled={busy}>
-        {busy ? "Saving…" : label}
-      </button>
-      <button type="button" className="button quiet" disabled={busy} onClick={onCancel}>
-        Cancel
-      </button>
-    </div>
-  );
-}
-
 function RequestForm({ labs, onCancel, onSaved, onStale }: { labs: { id: string; code: string; name: string }[]; onCancel: () => void; onSaved: (saved: Saved) => void; onStale: () => void }) {
   const form = useForm("purchases:new", { labId: labs[0]?.id ?? "", description: "", quantity: 1, unit: "", itemId: "", reason: "", neededBy: "" });
   const value = form.value;
@@ -330,7 +317,14 @@ function RequestForm({ labs, onCancel, onSaved, onStale }: { labs: { id: string;
         <input id="purchase-reason" type="text" value={value.reason} onChange={(event) => set({ reason: event.target.value })} autoComplete="off" />
       </div>
       {form.problem}
-      <Buttons busy={form.busy} label="Send request" onCancel={() => { form.abandon(); onCancel(); }} />
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy}>
+          {form.busy ? "Saving…" : "Send request"}
+        </button>
+        <button type="button" className="button quiet" disabled={form.busy} onClick={() => { form.abandon(); onCancel(); }}>
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }
@@ -373,7 +367,14 @@ function DecideForm({ entry, onCancel, onSaved, onStale }: { entry: Purchase; on
         <input id={`${id}-note`} type="text" value={value.note} onChange={(event) => set({ note: event.target.value })} autoComplete="off" />
       </div>
       {form.problem}
-      <Buttons busy={form.busy} label={value.decision === "approved" ? "Approve" : "Reject"} onCancel={() => { form.abandon(); onCancel(); }} />
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy}>
+          {form.busy ? "Saving…" : value.decision === "approved" ? "Approve" : "Reject"}
+        </button>
+        <button type="button" className="button quiet" disabled={form.busy} onClick={() => { form.abandon(); onCancel(); }}>
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }
@@ -439,7 +440,14 @@ function OrderForm({ entry, people, onCancel, onSaved, onStale }: { entry: Purch
         </div>
       </div>
       {form.problem}
-      <Buttons busy={form.busy} label="Record order" onCancel={() => { form.abandon(); onCancel(); }} />
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy}>
+          {form.busy ? "Saving…" : "Record order"}
+        </button>
+        <button type="button" className="button quiet" disabled={form.busy} onClick={() => { form.abandon(); onCancel(); }}>
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }
@@ -474,7 +482,14 @@ function ReceiveForm({ entry, onCancel, onSaved, onStale }: { entry: Purchase; o
         </span>
       </div>
       {form.problem}
-      <Buttons busy={form.busy} label="Record delivery" onCancel={() => { form.abandon(); onCancel(); }} />
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy}>
+          {form.busy ? "Saving…" : "Record delivery"}
+        </button>
+        <button type="button" className="button quiet" disabled={form.busy} onClick={() => { form.abandon(); onCancel(); }}>
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }
@@ -500,7 +515,14 @@ function CancelForm({ entry, onCancel, onSaved, onStale }: { entry: Purchase; on
         </span>
       </div>
       {form.problem}
-      <Buttons busy={form.busy} label="Cancel the request" onCancel={() => { form.abandon(); onCancel(); }} />
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy}>
+          {form.busy ? "Saving…" : "Cancel the request"}
+        </button>
+        <button type="button" className="button quiet" disabled={form.busy} onClick={() => { form.abandon(); onCancel(); }}>
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }

@@ -171,7 +171,7 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
         </button>
       </header>
       {!values || !detail ? (
-        <div className="panel-body">{message ? <p className="notice">{message}</p> : <div className="skeleton" aria-busy="true" aria-label="Loading item" />}</div>
+        <div className="panel-body">{message ? <p className="notice">{message}</p> : <div className="skeleton" role="status" aria-busy="true" aria-label="Loading item" />}</div>
       ) : (
         <form onSubmit={submit} className="panel-form" noValidate>
           <div className="panel-body stack">

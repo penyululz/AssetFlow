@@ -624,3 +624,5 @@ p.saved-note { align-items: center; }
 .availability-line .assessed-on { display: inline-flex; }
 .key-shown { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .key-shown code { padding: 4px 8px; background: var(--bench); border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }
+/* inventory list: the condition column wraps instead of widening the table */
+.inventory td[data-label="Condition"] { max-width: 220px; overflow-wrap: anywhere; }

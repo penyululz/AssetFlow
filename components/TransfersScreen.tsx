@@ -100,7 +100,7 @@ export function TransfersScreen() {
       )}
 
       {orders === null ? (
-        <div className="skeleton" aria-busy="true" aria-label="Loading transfers" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading transfers" />
       ) : orders.length === 0 ? (
         <div className="empty">
           <Icon name="move" size={32} />

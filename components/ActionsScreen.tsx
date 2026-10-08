@@ -204,7 +204,7 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
           <OrderForm item={item} lists={lists} owners={owners} issues={(issues ?? []).filter((issue) => issue.status === "open")} issueId={open.issueId} onCancel={() => setOpen(null)} onStale={load} onSaved={(order) => done(`Created ${order.ref}.`)} />
         )}
         {orders === null ? (
-          <div className="skeleton" aria-busy="true" aria-label="Loading work orders" />
+          <div className="skeleton" role="status" aria-busy="true" aria-label="Loading work orders" />
         ) : orders.length === 0 ? (
           <p className="muted">{item ? "No work orders for this item." : "No work orders match."}</p>
         ) : (
@@ -294,7 +294,7 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
         </div>
         {open?.kind === "issue" && item && lists && <IssueForm item={item} lists={lists} onCancel={() => setOpen(null)} onStale={load} onSaved={(issue) => done(`Recorded ${issue.ref}.`)} />}
         {issues === null ? (
-          <div className="skeleton" aria-busy="true" aria-label="Loading issues" />
+          <div className="skeleton" role="status" aria-busy="true" aria-label="Loading issues" />
         ) : issues.length === 0 ? (
           <p className="muted">{item ? "No issues recorded for this item." : "No issues match."}</p>
         ) : (

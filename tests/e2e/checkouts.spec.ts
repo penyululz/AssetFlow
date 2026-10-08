@@ -30,7 +30,7 @@ test("units are handed out in parts, a recipient confirms receipt, and returns f
   // Two go to a staff member, who is asked to confirm.
   await page.getByRole("button", { name: "Hand out" }).click();
   await form.getByLabel(/^How many/).fill("2");
-  await form.getByLabel("Staff member").selectOption({ label: teacher.name });
+  await form.getByLabel("Staff member", { exact: true }).selectOption({ label: teacher.name });
   await form.getByLabel("Ask them to confirm they have received it").check();
   await form.getByRole("button", { name: "Hand out" }).click();
   await expect(page.getByTestId("custody-summary")).toContainText("6 of 6 units checked out; 0 free.");

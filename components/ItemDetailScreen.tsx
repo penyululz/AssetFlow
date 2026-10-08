@@ -96,7 +96,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
       </div>
     );
   }
-  if (!item) return <div className="skeleton" aria-busy="true" aria-label="Loading item" />;
+  if (!item) return <div className="skeleton" role="status" aria-busy="true" aria-label="Loading item" />;
 
   const facts: [string, string | null][] = [
     ["Lab", `${item.labCode} – ${item.labName}`],
@@ -220,7 +220,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
         <section className="card" aria-labelledby="stock-title" role="tabpanel" id="panel-stock" hidden={tab !== "stock"}>
           <h2 id="stock-title">Stock movements</h2>
           {movements === null ? (
-            <div className="skeleton" aria-busy="true" aria-label="Loading movements" />
+            <div className="skeleton" role="status" aria-busy="true" aria-label="Loading movements" />
           ) : movementsError ? (
             <p className="notice" role="status">
               <Icon name="info" /> The movements could not be loaded. This does not mean there are none.
