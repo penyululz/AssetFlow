@@ -16,6 +16,7 @@
  */
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
+import { normalizeName } from "@/lib/domain/names";
 import { isDate, isFriday } from "@/lib/domain/weeks";
 import { requireAdministrator } from "./access";
 import type { Actor } from "./auth";
@@ -35,7 +36,7 @@ const pairKey = (room: string, item: string) => JSON.stringify([lower(room), low
 const addDays = (date: string, days: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + days * 86_400_000).toISOString().slice(0, 10);
 
 /** A request identity that is the same every time the same step of the same job is run. */
-function stepId(jobId: string, step: string): string {
+export function stepId(jobId: string, step: string): string {
   const hex = createHash("sha256").update(`${jobId}|${step}`).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
@@ -190,6 +191,10 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     const v2 = (now.v ?? 1) >= 2;
     const itemKey = (room: string, item: string) => (v2 ? JSON.stringify(["item", lower(room), lower(item)]) : `item:${lower(room)}:${lower(item)}`);
     const resultKey = (sheet: string, room: string, item: string) => (v2 ? JSON.stringify(["result", sheet, lower(room), lower(item)]) : `result:${sheet}:${lower(room)}:${lower(item)}`);
+    if (!v2) {
+      const keys = steps.map((step) => (step.kind === "item" ? itemKey(step.room, step.item) : resultKey(step.sheet, step.room, step.item)));
+      if (new Set(keys).size !== keys.length) throw new AppError(409, "IMPORT_REVIEW_REQUIRED", "This import was begun by an earlier version and two of its steps cannot be told apart. It has been stopped. Start a new import of the workbook: what is already recorded is kept and not repeated.");
+    }
     // Every write is one transaction that first holds the job (this worker still owns it, and it has not been asked
     // to stop) and re-reads the person's account, then runs as that person through the ordinary save path.
     const save = (action: string, body: unknown, step: string) => executeMutation(db, actor, { action, requestId: stepId(id, step), payload: body }, guard);
@@ -231,8 +236,18 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
               };
         // Looking and making are one step, in one transaction, behind a guard on this lab and name.
         let ensured: EnsureItemResult | null = null;
+        // A job begun before import.ensureItem existed made its records with item.create under this same identity.
+        // If that save went through, its result is taken as it stands: a different request is never sent under an
+        // identity that has already been used.
+        const prior = v2 ? null : await already(itemKey(step.room, step.item));
         try {
-          ensured = (await save("import.ensureItem", { labId, name: step.item, create }, itemKey(step.room, step.item))) as EnsureItemResult;
+          if (prior && prior.action !== "import.ensureItem") {
+            const made = prior.action === "item.create" ? (prior.result as { item?: { id: string; labId: string; name: string } }).item : undefined;
+            if (!made || made.labId !== labId || normalizeName(made.name) !== normalizeName(step.item)) {
+              throw new AppError(409, "IMPORT_REVIEW_REQUIRED", `This import was begun by an earlier version, and its saved step for ${step.item} in ${step.room} does not match the workbook as it is read now. It has been stopped so nothing is recorded against the wrong item. Start a new import of the workbook: what is already recorded is kept and not repeated.`);
+            }
+            ensured = { itemId: made.id, created: true, matches: 0 };
+          } else ensured = (await save("import.ensureItem", { labId, name: step.item, create }, itemKey(step.room, step.item))) as EnsureItemResult;
         } catch (error) {
           // A name or a value the ordinary add-item rules refuse: this item is left out and the rest carries on.
           if (!(error instanceof AppError) || error.code !== "VALIDATION") throw error;

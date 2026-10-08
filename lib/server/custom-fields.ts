@@ -49,17 +49,23 @@ export async function listCustomFields(tx: Tx, options: { includeArchived?: bool
 }
 
 /** The fields that apply to an item of this product type: those of the type, of its category and of its group. */
-export async function fieldsFor(tx: Tx, productTypeId: string | null): Promise<CustomField[]> {
+/**
+ * With `lockForWrite`, the very rows that are returned are held (in id order) until the transaction ends, in the
+ * same statement that reads them: what an item is validated against cannot be changed, and no definition is
+ * ever used for validation without being held.
+ */
+export async function fieldsFor(tx: Tx, productTypeId: string | null, lockForWrite = false): Promise<CustomField[]> {
   if (!productTypeId) return [];
-  return rows<CustomField>(
+  const found = rows<CustomField>(
     await tx.execute(sql`
       select ${columns} ${joins}
       where f.archived_at is null and f.scope_id in (
         select t.id from ref_options t where t.id = ${productTypeId}
         union select t.parent_id from ref_options t where t.id = ${productTypeId}
         union select c.parent_id from ref_options t join ref_options c on c.id = t.parent_id where t.id = ${productTypeId})
-      ${order}`),
+      ${lockForWrite ? sql`order by f.id for share of f` : order}`),
   );
+  return lockForWrite ? found.sort((a, b) => LEVELS.indexOf(a.scopeLevel) - LEVELS.indexOf(b.scopeLevel) || a.sortOrder - b.sortOrder || a.label.toLowerCase().localeCompare(b.label.toLowerCase())) : found;
 }
 
 /** One answer, tidied and checked. Returns null for "not answered". */
@@ -89,9 +95,7 @@ export async function resolveCustom(tx: Tx, productTypeId: string | null, sent: 
   if (sent === undefined) return stored;
   // The definitions are held (in a fixed order) until this item is written, and read again once held: an
   // administrator cannot take an answer off a list between this check and the item being saved with it.
-  const applicable = (await fieldsFor(tx, productTypeId)).map((field) => field.id).sort();
-  if (applicable.length) await tx.execute(sql`select id from custom_fields where id in (${sql.join(applicable.map((id) => sql`${id}::uuid`), sql`, `)}) order by id for share`);
-  const fields = await fieldsFor(tx, productTypeId);
+  const fields = await fieldsFor(tx, productTypeId, true);
   const next: Record<string, string> = { ...(stored ?? {}) };
   const issues: Issue[] = [];
   for (const field of fields) {

@@ -1,3 +1,4 @@
+import { lockChain, partsGuard } from "../guards";
 /** Licences and their seats. */
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
@@ -218,9 +219,14 @@ export function parseSeatAssign(payload: unknown): SeatAssignInput {
 
 /** Gives one seat to a person or a piece of equipment. Refused when the licence is not active, has expired, or has no seat free. */
 export async function runSeatAssign(tx: Tx, actor: Actor, input: SeatAssignInput) {
-  // The equipment is locked first (always item, then licence), so it cannot move lab or be archived between the
-  // check below and the seat being written.
-  if (input.itemId) await tx.execute(sql`select id from items where id = ${input.itemId} for update`);
+  // The same guard as moving, sending and fitting: with it held, the equipment and everything it is fitted in
+  // cannot start a journey between the check below and the seat being written. Then item rows, then the licence.
+  await partsGuard(tx);
+  if (input.itemId) {
+    // A part travels with what it is fitted in, so the whole chain is looked at, not only the item named.
+    const chain = await lockChain(tx, input.itemId);
+    if (chain.some((member) => member.in_transit)) throw conflict("IN_TRANSIT", "This equipment, or something it is fitted in, is on a transfer that has not been received yet. Give it a seat when it has arrived.");
+  }
   const licence = await lockLicence(tx, actor, input.licenceId);
   if (licence.archived) throw conflict("ARCHIVED", "This licence is archived. Restore it before giving out seats.");
   const status = rows<{ key: string | null; label: string }>(

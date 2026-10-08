@@ -9,7 +9,7 @@
 import { isDate, isFriday } from "@/lib/domain/weeks";
 import { validation } from "./errors";
 import type { Condition, Presence } from "./inspections";
-import { loadGrids, type CellValue, type Grid } from "./workbook-load";
+import { cellKey, loadGrids, type CellValue, type Grid } from "./workbook-load";
 
 export type Problem = { sheet: string; row: number | null; message: string };
 export type RegisterRow = { row: number; room: string; type: string | null; item: string; baseline: number | null; model: string | null; since: string | null; active: boolean };
@@ -127,11 +127,13 @@ function readWeek(sheet: Grid, problems: Problem[]): WeekSheet | null {
   for (const [number, row] of sheet.rows) {
     if (number >= head.row) continue;
     row.forEach((cell, column) => {
+      // A label merged across several cells is read once, at the cell that holds it; the value is the next cell that holds something of its own.
+      if (sheet.aliases.has(cellKey(number, column))) return;
       const label = key(words(cell));
       if (label !== "week ending" && label !== "prepared by") return;
-      for (let next = column + 1; next <= column + 4; next++) {
+      for (let next = column + 1; next <= column + 8; next++) {
         const value = row.get(next);
-        if (plain(value) === null) continue;
+        if (plain(value) === null || (sheet.aliases.has(cellKey(number, next)) && key(words(value)) === label)) continue;
         if (label === "week ending") statedDate ??= dateOf(value);
         else preparedBy ??= words(value);
         break;

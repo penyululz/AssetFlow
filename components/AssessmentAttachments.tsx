@@ -1,8 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, upload } from "@/lib/client/api";
+import { onDrafts } from "@/lib/client/drafts";
 import { formatDateTime } from "@/lib/client/format";
+import { beginUpload, completeUpload, failUpload, pendingUpload, releaseUpload } from "@/lib/client/uploads";
 import type { Assessment } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -85,37 +87,30 @@ function RemoveForm({ attachment, onCancel, onDone }: { attachment: Attachment; 
 /**
  * Attaches a photo or a PDF to an assessment. The file is sent to the host first; nothing is attached until
  * the save that names it succeeds, and that save keeps one identity however often it is retried.
+ *
+ * Which upload is going is kept beside the form's draft (see lib/client/uploads.ts), not in this component:
+ * a copy of the form opened while a file is on its way shows that upload and cannot start another, and an
+ * upload only touches the draft, or attaches anything, while it still owns the form.
  */
+type AttachDraft = { caption: string; fileId: string | null; fileName: string | null };
+
 export function AttachForm({ assessment, onChanged }: { assessment: Assessment; onChanged: () => void }) {
   const shell = useShell();
-  // What is kept is the caption and, once the file has been sent, the host's ID for it: a retry never sends another file under the same save.
-  const form = useForm<{ caption: string; fileId: string | null; fileName: string | null }>(`assess:attach:${assessment.chainId}`, { caption: "", fileId: null, fileName: null });
+  const userId = shell.user.id;
+  const formKey = `assess:attach:${assessment.chainId}`;
+  const form = useForm<AttachDraft>(formKey, { caption: "", fileId: null, fileName: null });
+  const pending = useSyncExternalStore(onDrafts, () => pendingUpload(userId, formKey), () => undefined);
   const input = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<File | null>(null);
-  const [sending, setSending] = useState(false);
   const [issue, setIssue] = useState<string | null>(null);
   const value = form.value;
+  const sending = pending?.phase === "sending";
   const id = `attach-${assessment.chainId}`;
 
-  async function submit() {
-    setIssue(null);
-    let fileId = value.fileId;
-    if (!fileId) {
-      if (!picked) return setIssue("Choose a photo or a PDF.");
-      setSending(true);
-      try {
-        const stored = await upload(picked, "assessment");
-        fileId = stored.id;
-        // Merged into the draft as it is NOW: a caption typed while the file was on its way is kept.
-        form.set({ ...(form.raw() ?? value), fileId, fileName: stored.name });
-      } catch (failure) {
-        setSending(false);
-        return setIssue(failure instanceof ApiError ? failure.message : "The file could not be sent. Nothing was attached.");
-      }
-      setSending(false);
-    }
-    await form.save(
+  function attach(fileId: string) {
+    return form.save(
       "assessment.attach",
+      // The caption as it stands at this moment, whichever copy of the form it was typed into.
       { assessmentId: assessment.id, fileId, caption: (form.raw() ?? value).caption },
       () => {
         shell.toast({ message: `Attached to ${assessment.ref}.` });
@@ -130,6 +125,28 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
         if (failure.issues[0]?.path === "fileId") form.set({ ...(form.raw() ?? value), fileId: null, fileName: null });
       },
     );
+  }
+
+  async function submit() {
+    setIssue(null);
+    const ready = (form.raw() ?? value).fileId;
+    if (ready) return void (await attach(ready));
+    if (!picked) return setIssue("Choose a photo or a PDF.");
+    // The form is claimed for this one upload before anything is sent.
+    const token = beginUpload(userId, formKey, picked);
+    if (!token) return setIssue("A file is already being sent from this form. Wait for it to finish.");
+    let stored: { id: string; name: string };
+    try {
+      stored = await upload(picked, "assessment");
+    } catch (failure) {
+      failUpload(userId, formKey, token, failure instanceof ApiError ? failure.message : "The file could not be sent. Nothing was attached.");
+      return;
+    }
+    // Only the upload that still owns the form may put its file into the draft and attach it. One that was
+    // given up on ends here: its file stays on the host, attached to nothing.
+    const owned = completeUpload<AttachDraft>(userId, formKey, token, (current) => ({ caption: current?.caption ?? "", fileId: stored.id, fileName: stored.name }));
+    if (!owned) return;
+    await attach(stored.id);
   }
 
   return (
@@ -147,7 +164,11 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
           <label className="label" htmlFor={`${id}-file`}>
             Photo or PDF
           </label>
-          {value.fileId ? (
+          {sending ? (
+            <p id={`${id}-file`} role="status">
+              Sending {pending.fileName}…
+            </p>
+          ) : value.fileId ? (
             <p id={`${id}-file`}>
               {value.fileName} has been sent and is waiting to be attached.{" "}
               <button type="button" className="button small quiet" onClick={() => form.set({ ...value, fileId: null, fileName: null })} disabled={form.busy}>
@@ -155,18 +176,31 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
               </button>
             </p>
           ) : (
-            <input id={`${id}-file`} ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setPicked(event.target.files?.[0] ?? null)} disabled={sending || form.busy} aria-describedby={`${id}-hint`} aria-invalid={Boolean(issue) || undefined} />
+            <input
+              id={`${id}-file`}
+              ref={input}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              onChange={(event) => {
+                setPicked(event.target.files?.[0] ?? null);
+                if (pending?.phase === "failed") releaseUpload(userId, formKey);
+              }}
+              disabled={form.busy}
+              aria-describedby={`${id}-hint`}
+              aria-invalid={Boolean(issue || pending?.phase === "failed") || undefined}
+            />
           )}
           <span className="hint" id={`${id}-hint`}>
             JPEG, PNG, WebP or PDF, up to 10 MB. On a phone you can take the photo now.
           </span>
+          {pending?.phase === "failed" && <span className="error-text" role="alert">{pending.fileName}: {pending.message}</span>}
           {issue && <span className="error-text" role="alert">{issue}</span>}
         </div>
         <div className="field">
           <label className="label" htmlFor={`${id}-caption`}>
             What it shows (optional)
           </label>
-          <input id={`${id}-caption`} type="text" value={value.caption} onChange={(event) => form.set({ ...value, caption: event.target.value })} maxLength={200} />
+          <input id={`${id}-caption`} type="text" value={value.caption} onChange={(event) => form.set({ ...(form.raw() ?? value), caption: event.target.value })} maxLength={200} />
         </div>
       </div>
       {form.problem}
@@ -174,6 +208,11 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
         <button type="submit" className="button small" disabled={form.busy || sending}>
           <Icon name="plus" size={16} /> {sending ? "Sending the file…" : form.busy ? "Attaching…" : "Attach"}
         </button>
+        {sending && (
+          <button type="button" className="button small quiet" onClick={() => releaseUpload(userId, formKey)}>
+            Stop waiting and choose again
+          </button>
+        )}
       </div>
     </form>
   );
