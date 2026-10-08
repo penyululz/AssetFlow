@@ -1,15 +1,22 @@
 import { sql } from "drizzle-orm";
-import { weekLabel } from "@/lib/domain/weeks";
-import type { LabRef } from "./access";
+import { isDate, weekLabel } from "@/lib/domain/weeks";
+import { requireAdministrator, type LabRef } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
 import { getWeek, type WeekView } from "./inspections";
 import { requireLabRead } from "./inventory";
-import { listIssues, listWorkOrders } from "./issues";
+import { activityBetween, addDays, issuesOpenAsOf, workOrdersOpenAsOf, type ActivityLine, type OpenIssue, type OpenOrder } from "./asof";
 
 export type ChecklistItem = { key: string; text: string; required: boolean };
-export type ChecklistAnswer = ChecklistItem & { result: "pass" | "fail" | "na" | null; note: string | null; checkedBy: string | null; checkedAt: string | null };
+export type ChecklistAnswer = ChecklistItem & {
+  result: "pass" | "fail" | "na" | null;
+  note: string | null;
+  checkedBy: string | null;
+  checkedAt: string | null;
+  /** 0 until answered; sent back with a change so a stale screen cannot overwrite a newer answer. Absent in reports stored earlier. */
+  version?: number;
+};
 
 export type Gap = { step: 1 | 2 | 3; message: string; itemId?: string; key?: string };
 
@@ -29,9 +36,14 @@ export type WeekReport = {
    */
   availability: { workingUnits: number; eligibleUnits: number; percent: number | null; checkedUnits: number; coveragePercent: number | null; unknownUnits: number };
   /** Issues open on the week-ending date, with their age on that date. */
-  issues: { ref: string; tag: string; itemName: string; summary: string; types: string[]; firstIdentified: string; ageDays: number; affected: number; outstanding: number }[];
-  /** Work orders that are not finished. `overdue` is judged on the week-ending date. */
-  workOrders: { ref: string; title: string; tag: string; itemName: string; priority: string; status: string; owner: string | null; dueDate: string | null; overdue: boolean; holdReason: string | null }[];
+  issues: OpenIssue[];
+  /** Work orders that existed and were not finished on the week-ending date, with the status they had then. `overdue` is judged on that date. */
+  workOrders: OpenOrder[];
+  /**
+   * What happened during the week (Saturday to the week-ending Friday): issues raised, resolved and
+   * reopened, and work-order steps including completions. Reports stored before this was added have none.
+   */
+  activity?: ActivityLine[];
   noIncidentsDeclared: boolean;
   checklist: { templateId: string; name: string; version: number; items: ChecklistAnswer[] } | null;
   summary: { status: "GOOD" | "WATCH" | "CRITICAL" | "UNAVAILABLE"; headline: string; attention: string[] };
@@ -54,6 +66,19 @@ export async function activeTemplate(tx: Tx, labId: string): Promise<{ id: strin
   );
 }
 
+export type ChecklistTemplate = { id: string; name: string; labId: string | null; lab: string | null; version: number; items: ChecklistItem[] };
+
+/** Every checklist in use, for checklist administration. Administrators only: it covers all labs. */
+export async function listChecklistTemplates(tx: Tx, actor: Actor): Promise<ChecklistTemplate[]> {
+  // Everyone else gets their own lab's checklist through the weekly report, which is checked against their labs.
+  requireAdministrator(actor, "view checklist administration");
+  return rows<ChecklistTemplate>(
+    await tx.execute(sql`
+      select t.id, t.name, t.lab_id as "labId", l.code || ' – ' || l.name as lab, t.version, t.items
+      from checklist_templates t left join labs l on l.id = t.lab_id where t.active order by (t.lab_id is not null), l.number`),
+  );
+}
+
 export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekEnding: string): Promise<WeekReport> {
   // getWeek checks the date and that the person may see this lab.
   const week = await getWeek(tx as never, actor, labId, weekEnding);
@@ -63,8 +88,11 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
       )[0]!
     : { revision: 0, no_incidents_declared: false, checklist_template_id: null };
 
-  const openIssues = await listIssues(tx, actor, { labId, asOf: weekEnding });
-  const orders = await listWorkOrders(tx, actor, { labId, open: true });
+  // Open at the end of the week, and what happened during it: both rebuilt for the report date, not read from today's rows.
+  const openIssues = await issuesOpenAsOf(tx, labId, weekEnding);
+  const workOrders = await workOrdersOpenAsOf(tx, labId, weekEnding);
+  const activity = await activityBetween(tx, labId, addDays(weekEnding, -6), weekEnding);
+  const nothingToReport = openIssues.length === 0 && workOrders.length === 0 && activity.length === 0;
 
   // Checklist: the version pinned to this week if there is one, otherwise the lab's current version.
   const template = state.checklist_template_id
@@ -72,9 +100,9 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     : await activeTemplate(tx, labId);
   const responses =
     week.inspection && template
-      ? rows<{ itemKey: string; result: "pass" | "fail" | "na"; note: string | null; checkedBy: string; checkedAt: string }>(
+      ? rows<{ itemKey: string; result: "pass" | "fail" | "na"; note: string | null; checkedBy: string; checkedAt: string; version: number }>(
           await tx.execute(sql`
-            select r.item_key as "itemKey", r.result, r.note, u.name as "checkedBy", to_char(r.checked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "checkedAt"
+            select r.item_key as "itemKey", r.result, r.note, r.version, u.name as "checkedBy", to_char(r.checked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "checkedAt"
             from checklist_responses r join users u on u.id = r.checked_by where r.inspection_id = ${week.inspection.id} and r.template_id = ${template.id}`),
         )
       : [];
@@ -85,14 +113,17 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
         version: template.version,
         items: template.items.map((item): ChecklistAnswer => {
           const answer = responses.find((entry) => entry.itemKey === item.key);
-          return { ...item, result: answer?.result ?? null, note: answer?.note ?? null, checkedBy: answer?.checkedBy ?? null, checkedAt: answer?.checkedAt ?? null };
+          return { ...item, result: answer?.result ?? null, note: answer?.note ?? null, checkedBy: answer?.checkedBy ?? null, checkedAt: answer?.checkedAt ?? null, version: answer?.version ?? 0 };
         }),
       }
     : null;
 
   // Availability counts only what was actually checked this week and found present and working.
   let workingUnits = 0;
-  for (const row of week.rows) for (const group of row.current?.groups ?? []) if (group.presence === "present" && group.condition === "working") workingUnits += group.quantity;
+  for (const row of week.rows) {
+    if (row.departed) continue; // listed in the report, but no longer part of this lab's registered units
+    for (const group of row.current?.groups ?? []) if (group.presence === "present" && group.condition === "working") workingUnits += group.quantity;
+  }
   const eligible = week.progress.units;
   const checked = week.progress.checkedUnits;
   const percent = eligible > 0 && checked > 0 ? round((workingUnits / eligible) * 100) : null;
@@ -101,13 +132,22 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
   const blockers: Gap[] = [];
   const warnings: Gap[] = [];
   for (const row of week.rows) {
+    if (row.departed) {
+      warnings.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name} was checked this week and ${row.departed} since. Its result is kept in this report but is not counted in the figures.` });
+      continue;
+    }
+    if (row.overQuantity > 0) {
+      // The record now holds fewer units than were checked (part of it was moved, split or written off after the check).
+      // Counting the old result would overstate the lab, so the week cannot be submitted until it is recorded again.
+      blockers.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name}: ${row.item.quantity + row.overQuantity} units were recorded, but the record now holds ${row.item.quantity}. Record what is there now.` });
+    }
     if (row.uncheckedQuantity > 0) {
       blockers.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name}: ${row.uncheckedQuantity === row.item.quantity ? "not checked this week" : `${row.uncheckedQuantity} of ${row.item.quantity} units not checked`}.` });
     }
     const missing = (row.current?.groups ?? []).filter((group) => group.presence === "missing").reduce((sum, group) => sum + group.quantity, 0);
     if (missing > 0) warnings.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name}: ${missing} missing. This is reported as a discrepancy to follow up, not as a loss.` });
   }
-  if (!state.no_incidents_declared && openIssues.length === 0 && orders.length === 0) {
+  if (!state.no_incidents_declared && nothingToReport) {
     blockers.push({ step: 2, message: "Record this week's maintenance or incidents, or confirm that there were none." });
   }
   for (const item of checklist?.items ?? []) {
@@ -115,10 +155,6 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     if ((item.result === "fail" || item.result === "na") && !item.note) blockers.push({ step: 3, key: item.key, message: `Checklist: “${item.text}” needs a note explaining the answer.` });
     if (item.result === "fail") warnings.push({ step: 3, key: item.key, message: `Checklist failed: ${item.text}. ${item.note ?? ""}`.trim() });
   }
-  const workOrders = orders.map((order) => ({
-    ref: order.ref, title: order.title, tag: order.tag, itemName: order.itemName, priority: order.priority, status: order.status,
-    owner: order.owner, dueDate: order.dueDate, overdue: order.dueDate !== null && order.dueDate < weekEnding, holdReason: order.holdReason,
-  }));
   for (const order of workOrders) {
     if (order.overdue) warnings.push({ step: 2, message: `${order.ref} ${order.title} was due ${order.dueDate} and is ${order.status.toLowerCase()}.` });
     if (!order.owner) warnings.push({ step: 2, message: `${order.ref} ${order.title} has no owner.` });
@@ -146,12 +182,11 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     progress: week.progress,
     totals: week.totals,
     availability,
-    issues: openIssues.map((issue) => ({
-      ref: issue.ref, tag: issue.tag, itemName: issue.itemName, summary: issue.summary, types: issue.issueTypes,
-      firstIdentified: issue.firstIdentified, ageDays: issue.ageDays, affected: issue.affectedQuantity, outstanding: issue.outstandingQuantity,
-    })),
+    issues: openIssues,
     workOrders,
-    noIncidentsDeclared: state.no_incidents_declared,
+    activity,
+    // The declaration only means something while there really is nothing: it lapses as soon as anything is recorded.
+    noIncidentsDeclared: state.no_incidents_declared && nothingToReport,
     checklist,
     summary: { status, headline, attention },
     blockers,
@@ -198,11 +233,15 @@ export async function reviewQueue(tx: Tx, actor: Actor): Promise<RevisionMeta[]>
 }
 
 /** Every submitted revision of the weeks a person may see, newest first. */
-export async function reportHistory(tx: Tx, actor: Actor, labId?: string): Promise<RevisionMeta[]> {
+export async function reportHistory(tx: Tx, actor: Actor, labId?: string, options: { weekEnding?: string; before?: string; limit?: number } = {}): Promise<RevisionMeta[]> {
   const scope = actor.role === "technician" ? sql`and ins.lab_id in (select lab_id from lab_assignments where user_id = ${actor.id})` : sql``;
   const lab = labId ? sql`and ins.lab_id = ${labId}` : sql``;
+  // One week's revisions are asked for directly, so an old week is never lost behind newer ones.
+  const week = isDate(options.weekEnding) ? sql`and ins.week_ending = ${options.weekEnding}::date` : sql``;
+  const older = isDate(options.before) ? sql`and ins.week_ending < ${options.before}::date` : sql``;
+  const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
   return rows<Omit<RevisionMeta, "ref"> & { labCode: string }>(
-    await tx.execute(sql`select ${metaColumns} where true ${scope} ${lab} order by ins.week_ending desc, r.revision desc limit 200`),
+    await tx.execute(sql`select ${metaColumns} where true ${scope} ${lab} ${week} ${older} order by ins.week_ending desc, l.code, r.revision desc limit ${limit}`),
   ).map(withRef);
 }
 

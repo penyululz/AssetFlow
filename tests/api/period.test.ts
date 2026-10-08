@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppError } from "@/lib/server/errors";
+import ExcelJS from "exceljs";
+import { periodFacts, periodToExcel, periodToPdf } from "@/lib/server/export-period";
 import { buildPeriodReport } from "@/lib/server/period";
 import { buildWeekReport } from "@/lib/server/reports";
 import type { Actor } from "@/lib/server/auth";
@@ -42,7 +44,9 @@ async function submitWeek(week: string, working: number, approve: boolean) {
   const groups = working === 10 ? [{ quantity: 10, presence: "present", condition: "working" }] : [{ quantity: working, presence: "present", condition: "working" }, { quantity: 10 - working, presence: "present", condition: "not_working", note: "No output" }];
   await mutate(t.db, tech, "inspection.observe", { inspectionId: id, itemId: bench, groups });
   await mutate(t.db, tech, "inspection.observe", { inspectionId: id, itemId: scope, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
-  await mutate(t.db, tech, "inspection.declare", { inspectionId: id, noIncidents: true });
+  // These weeks have issues and work recorded in them, so there is nothing to declare (and the host would refuse it).
+  const before = await buildWeekReport(t.db, tech, lab, week);
+  if (before.issues.length + before.workOrders.length + (before.activity ?? []).length === 0) await mutate(t.db, tech, "inspection.declare", { inspectionId: id, noIncidents: true });
   const version = async () => (await buildWeekReport(t.db, tech, lab, week)).inspection!.version;
   await mutate(t.db, tech, "inspection.submit", { inspectionId: id, expectedVersion: await version() });
   if (approve) await mutate(t.db, approver, "inspection.review", { inspectionId: id, expectedVersion: await version(), decision: "approved" });
@@ -128,6 +132,23 @@ describe("weeks and equipment in a period", () => {
     const { equipment } = await september();
     expect(equipment).toMatchObject({ distinctRecords: 2, inspectedRecords: 2, unitInspections: 33, registeredUnits: 11, registeredAsOf: "2026-09-18" });
     expect(equipment.rows.find((row) => row.name === "Bench supply")).toMatchObject({ units: 10, weeksChecked: 3, latestWeek: "2026-09-18", working: 6, notWorking: 4, note: "No output" });
+  });
+
+  test("the Excel and PDF versions carry the same figures as the screen", async () => {
+    const report = await september();
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load((await periodToExcel(report)) as unknown as ArrayBuffer);
+    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Weeks", "Equipment", "Issues", "Work orders"]);
+    const summary = Object.fromEntries(book.getWorksheet("Summary")!.getSheetValues().slice(1).map((row) => [(row as unknown[])[1], (row as unknown[])[2]]));
+    expect(summary["Issues: open at the end"]).toBe(report.issues.closing);
+    expect(summary["Work orders: overdue at the end"]).toBe(1);
+    expect(summary["Unit checks added up over all weeks"]).toBe(33);
+    expect(book.getWorksheet("Weeks")!.rowCount).toBe(1 + 4);
+    expect(book.getWorksheet("Issues")!.rowCount).toBe(1 + report.issues.rows.length);
+    expect(Object.fromEntries(periodFacts(report))["Weeks with no submitted report"]).toBe("25-Sep-2026");
+    const pdf = await periodToPdf(report);
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(pdf.length).toBeGreaterThan(3_000);
   });
 
   test("a period with no weekly reports says so instead of inventing figures", async () => {

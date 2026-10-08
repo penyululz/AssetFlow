@@ -21,6 +21,12 @@ export type WeekRow = {
   /** The most recent earlier result, shown for reference. It does not count as checked this week. */
   previous: { weekEnding: string; checkedAt: string; groups: ObservedGroup[]; canConfirm: boolean } | null;
   uncheckedQuantity: number;
+  /** Units recorded this week beyond what the record now holds. Above zero only if the record shrank after it was checked. */
+  overQuantity: number;
+  /** How many times this item's result has been recorded this week. Sent back with a change, so a stale screen cannot overwrite a newer result. */
+  revision: number;
+  /** Set when the item was checked this week but is no longer in this lab's inspection list, saying why. */
+  departed: string | null;
 };
 
 export type WeekView = {
@@ -60,6 +66,26 @@ export async function getWeek(db: Db, actor: Actor, labId: string, weekEnding: s
       where i.lab_id = ${labId} and i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply'
       order by regexp_replace(lower(i.tag), '[0-9]+$', ''), coalesce(nullif(substring(i.tag from '[0-9]+$'), ''), '0')::numeric, i.id`),
   );
+  // Items checked this week that have since left the list (moved, archived, retired). They stay visible.
+  const departed = inspection
+    ? rows<WeekRow["item"] & { reason: string }>(
+        await db.execute(sql`
+          select i.id, i.tag, n.name, i.kind, i.tracking, i.quantity, i.model, i.location,
+            case when i.lab_id <> ${labId} then 'has moved to another lab' when i.archived_at is not null then 'has been archived'
+                 when i.lifecycle <> 'active' then 'has been marked ' || i.lifecycle else 'has left the inspection list' end as reason
+          from items i join item_names n on n.id = i.name_id
+          where i.id in (select item_id from observations where inspection_id = ${inspection.id} and superseded_at is null)
+            and not (i.lab_id = ${labId} and i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply')
+          order by i.tag`),
+      )
+    : [];
+  const revisions = new Map(
+    inspection
+      ? rows<{ itemId: string; revision: number }>(
+          await db.execute(sql`select item_id as "itemId", count(*)::int as revision from observations where inspection_id = ${inspection.id} group by item_id`),
+        ).map((entry) => [entry.itemId, entry.revision])
+      : [],
+  );
   const current = inspection
     ? rows<ObservationRow>(await db.execute(sql`select ${observationColumns} where o.inspection_id = ${inspection.id} and o.superseded_at is null order by o.created_at, (o.presence <> 'present'), (o.condition <> 'working'), o.quantity desc, o.id`))
     : [];
@@ -86,7 +112,9 @@ export async function getWeek(db: Db, actor: Actor, labId: string, weekEnding: s
   const result: WeekRow[] = items.map((item) => {
     const now = current.filter((entry) => entry.itemId === item.id);
     const before = previous.filter((entry) => entry.itemId === item.id);
-    const seen = Math.min(item.quantity, now.reduce((sum, entry) => sum + entry.quantity, 0));
+    const recorded = now.reduce((sum, entry) => sum + entry.quantity, 0);
+    // Coverage never exceeds the record; anything recorded beyond it is reported separately and blocks submission.
+    const seen = Math.min(item.quantity, recorded);
     checkedUnits += seen;
     if (now.length && seen === item.quantity) itemsChecked++;
     if (now.some((entry) => entry.condition !== "working" || entry.presence !== "present")) withIssues++;
@@ -107,8 +135,23 @@ export async function getWeek(db: Db, actor: Actor, labId: string, weekEnding: s
           }
         : null,
       uncheckedQuantity: item.quantity - seen,
+      overQuantity: Math.max(0, recorded - item.quantity),
+      revision: revisions.get(item.id) ?? 0,
+      departed: null,
     };
   });
+  for (const { reason, ...item } of departed) {
+    const now = current.filter((entry) => entry.itemId === item.id);
+    result.push({
+      item: { ...item, quantity: now.reduce((sum, entry) => sum + entry.quantity, 0) },
+      current: { groups: now.map(group), checkedAt: latest(now), checkedBy: now.at(-1)!.checkedBy, carried: now.every((entry) => entry.carried) },
+      previous: null,
+      uncheckedQuantity: 0,
+      overQuantity: 0,
+      revision: revisions.get(item.id) ?? 0,
+      departed: reason,
+    });
+  }
 
   return {
     lab,

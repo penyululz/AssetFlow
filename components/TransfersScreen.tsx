@@ -40,13 +40,26 @@ export function TransfersScreen() {
   const [orders, setOrders] = useState<TransferOrder[] | null>(null);
   const [destinations, setDestinations] = useState<LabRef[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Every transfer with something outstanding is always loaded. Finished ones come 50 at a time; this is where the next 50 start.
+  const [older, setOlder] = useState<number | null>(null);
+  async function showOlder() {
+    if (!older) return;
+    try {
+      const result = await read<{ transfers: TransferOrder[]; nextCursor: number | null }>(`/api/transfers?before=${older}`);
+      setOrders((current) => [...(current ?? []), ...result.transfers.filter((order) => !(current ?? []).some((shown) => shown.id === order.id))]);
+      setOlder(result.nextCursor);
+    } catch (error) {
+      setLoadError(failureText(error));
+    }
+  }
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<{ id: string; mode: "receive" | "close" | "cancel" | "resolve" } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const result = await read<{ transfers: TransferOrder[]; destinations: LabRef[] }>("/api/transfers");
+      const result = await read<{ transfers: TransferOrder[]; nextCursor: number | null; destinations: LabRef[] }>("/api/transfers");
       setOrders(result.transfers);
+      setOlder(result.nextCursor);
       setDestinations(result.destinations);
       setLoadError(null);
     } catch (error) {
@@ -222,6 +235,11 @@ export function TransfersScreen() {
             );
           })}
         </ul>
+      )}
+      {older && (
+        <button type="button" className="button start" onClick={() => void showOlder()}>
+          Show older finished transfers
+        </button>
       )}
 
       {creating && (

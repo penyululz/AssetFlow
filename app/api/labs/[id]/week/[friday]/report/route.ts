@@ -7,7 +7,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const { id, friday } = await params;
     const labId = /^[0-9a-f-]{36}$/i.test(id) ? id : "00000000-0000-0000-0000-000000000000";
     const report = await buildWeekReport(db, actor, labId, friday);
-    const revisions = (await reportHistory(db, actor, labId)).filter((entry) => entry.weekEnding === friday);
+    const revisions = await reportHistory(db, actor, labId, { weekEnding: friday });
     return { report, revisions };
   });
 }

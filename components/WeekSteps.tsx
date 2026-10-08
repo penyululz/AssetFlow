@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, newRequestId, read, write } from "@/lib/client/api";
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, definitelyRejected, newRequestId, read, write } from "@/lib/client/api";
+import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { ChecklistAnswer, RevisionMeta, WeekReport } from "@/lib/client/types";
 import { useShell } from "./AppShell";
@@ -12,8 +13,11 @@ import { ReportView } from "./ReportsScreen";
 type Loaded = { report: WeekReport; revisions: RevisionMeta[] };
 export type StepProps = { labId: string; friday: string; editable: boolean; ensureInspection: () => Promise<string>; goTo: (step: 1 | 2 | 3 | 4) => void; onChanged: () => void };
 
-const failureText = (error: unknown) =>
-  error instanceof ApiError ? (error.issues[0]?.message ?? error.message) : "Could not confirm whether this was saved. Try again: the same request is sent, so it cannot be applied twice.";
+const failureText = saveFailureText;
+const ACTIVITY: Record<string, string> = {
+  issue_raised: "Issue reported", issue_partly_resolved: "Issue partly resolved", issue_resolved: "Issue resolved", issue_reopened: "Issue reopened",
+  work_created: "Work order created", work_progress: "Work order updated", work_completed: "Work completed", work_cancelled: "Work cancelled", work_reopened: "Work reopened",
+};
 
 /** The week's report as it stands, shared by steps 2 to 4. */
 function useReport(labId: string, friday: string) {
@@ -51,7 +55,9 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
   const [busy, setBusy] = useState(false);
   if (!data) return <Loading error={error} retry={load} />;
   const { report } = data;
-  const nothingOpen = report.issues.length === 0 && report.workOrders.length === 0;
+  const activity = report.activity ?? [];
+  // Work finished or an issue resolved during the week is still something that happened this week.
+  const nothingOpen = report.issues.length === 0 && report.workOrders.length === 0 && activity.length === 0;
 
   async function declare(noIncidents: boolean) {
     setBusy(true);
@@ -80,7 +86,8 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
           </label>
         ) : (
           <p>
-            <strong>{report.issues.length}</strong> open {report.issues.length === 1 ? "issue" : "issues"} and <strong>{report.workOrders.length}</strong> open work {report.workOrders.length === 1 ? "order" : "orders"}.
+            At the end of this week: <strong>{report.issues.length}</strong> open {report.issues.length === 1 ? "issue" : "issues"} and <strong>{report.workOrders.length}</strong> open work {report.workOrders.length === 1 ? "order" : "orders"}.
+            During the week: <strong>{activity.length}</strong> recorded {activity.length === 1 ? "event" : "events"}.
           </p>
         )}
         <div className="actions">
@@ -92,6 +99,24 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
           </button>
         </div>
       </section>
+      {activity.length > 0 && (
+        <section className="card stack" aria-labelledby="step2-activity">
+          <h3 id="step2-activity">During this week</h3>
+          <ul className="resolution-list" data-testid="week-activity">
+            {activity.map((line, index) => (
+              <li key={index}>
+                <strong>
+                  {ACTIVITY[line.kind] ?? line.kind}: {line.ref}
+                </strong>{" "}
+                <span className="muted">
+                  {line.tag} {line.itemName}. {line.text}. {formatDate(line.on)}
+                  {line.by ? `, ${line.by}` : ""}.
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {report.issues.length > 0 && (
         <section className="card stack" aria-labelledby="step2-issues">
           <h3 id="step2-issues">Open issues</h3>
@@ -134,6 +159,7 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
 /** Step 3: the lab's checklist for this week. Each answer is saved on its own. */
 export function ChecklistStep({ labId, friday, editable, ensureInspection, onChanged }: StepProps) {
   const { data, error, load } = useReport(labId, friday);
+  const [replaced, setReplaced] = useState(false);
   if (!data) return <Loading error={error} retry={load} />;
   const checklist = data.report.checklist;
   if (!checklist) {
@@ -151,16 +177,28 @@ export function ChecklistStep({ labId, friday, editable, ensureInspection, onCha
       <p className="muted" data-testid="checklist-progress">
         {checklist.name}, version {checklist.version}. {answered} of {checklist.items.length} answered.
       </p>
+      {replaced && (
+        <p className="notice" role="alert">
+          <Icon name="info" /> The checklist was changed while you had it open. The questions below are the current ones. Your answer to the earlier version was not saved: answer the question shown now.
+        </p>
+      )}
       <ul className="check-list" data-testid="checklist">
         {checklist.items.map((item) => (
           <CheckRow
-            key={item.key}
+            // A different checklist version is a different set of questions, so its rows start afresh.
+            key={`${checklist.templateId}:${item.key}`}
             item={item}
+            templateId={checklist.templateId}
+            draftKey={`check:${labId}:${friday}:${checklist.templateId}:${item.key}`}
             editable={editable}
             ensureInspection={ensureInspection}
             onSaved={async () => {
               await load();
               onChanged();
+            }}
+            onReplaced={async () => {
+              setReplaced(true);
+              await load();
             }}
           />
         ))}
@@ -169,28 +207,43 @@ export function ChecklistStep({ labId, friday, editable, ensureInspection, onCha
   );
 }
 
-function CheckRow({ item, editable, ensureInspection, onSaved }: { item: ChecklistAnswer; editable: boolean; ensureInspection: () => Promise<string>; onSaved: () => Promise<void> }) {
-  const [result, setResult] = useState(item.result);
-  const [note, setNote] = useState(item.note ?? "");
-  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
-  const [message, setMessage] = useState<string | null>(null);
-  const requestId = useRef(newRequestId());
-  const dirty = result !== item.result || note !== (item.note ?? "");
-  const id = `check-${item.key}`;
+const RESULT_LABEL = { pass: "Pass", fail: "Fail", na: "Not applicable" } as const;
+type AnswerDraft = { result: ChecklistAnswer["result"]; note: string; base: number };
 
-  async function save(next = result) {
-    if (!next) return;
-    setState("saving");
-    setMessage(null);
+function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSaved, onReplaced }: { item: ChecklistAnswer; templateId: string; draftKey: string; editable: boolean; ensureInspection: () => Promise<string>; onSaved: () => Promise<void>; onReplaced: () => Promise<void> }) {
+  const shell = useShell();
+  const version = item.version ?? 0;
+  // Unsaved answers are kept under the week, the checklist version and the question, so moving to another step and back does not lose them.
+  const form = useKept<AnswerDraft>(shell.user.id, draftKey, { result: item.result, note: item.note ?? "", base: version });
+  const saver = useSaver(shell.user.id, draftKey);
+  const { result, note } = form.value;
+  const dirty = form.dirty && (result !== item.result || note !== (item.note ?? ""));
+  // Someone else answered after this draft was started. Their answer is shown; nothing is replaced until this person chooses to.
+  const overtaken = dirty && form.value.base !== version;
+  const id = `check-${item.key}`;
+  const change = (next: Partial<AnswerDraft>) => form.set({ result, note, base: form.dirty ? form.value.base : version, ...next });
+
+  async function save(next = result, text = note) {
+    if (!next || saver.busy) return;
+    let inspectionId: string;
     try {
-      await write("inspection.answer", { inspectionId: await ensureInspection(), itemKey: item.key, result: next, note }, requestId.current);
-      requestId.current = newRequestId();
-      setState("idle");
-      await onSaved();
+      inspectionId = await ensureInspection();
     } catch (failure) {
-      setState("failed");
-      setMessage(failureText(failure));
-      if (failure instanceof ApiError) requestId.current = newRequestId();
+      saver.setError(failureText(failure));
+      return;
+    }
+    const outcome = await saver.save("inspection.answer", { inspectionId, templateId, itemKey: item.key, expectedVersion: version, result: next, note: text });
+    if (outcome.ok) {
+      form.clear();
+      await onSaved();
+      return;
+    }
+    const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
+    if (code === "CHECKLIST_CHANGED") {
+      form.clear(); // the question this answered no longer exists
+      await onReplaced();
+    } else if (code === "VERSION_CONFLICT" || code === "EARLIER_SAVE") {
+      await onSaved(); // show what is saved now; the unsaved answer stays in the form
     }
   }
 
@@ -215,12 +268,12 @@ function CheckRow({ item, editable, ensureInspection, onSaved }: { item: Checkli
                 name={id}
                 checked={result === value}
                 onChange={() => {
-                  setResult(value);
+                  change({ result: value });
                   // A pass needs nothing else, so it is saved at once. Fail and Not applicable wait for the note.
                   if (value === "pass") void save("pass");
                 }}
               />
-              <span>{{ pass: "Pass", fail: "Fail", na: "Not applicable" }[value]}</span>
+              <span>{RESULT_LABEL[value]}</span>
             </label>
           ))}
         </fieldset>
@@ -229,21 +282,40 @@ function CheckRow({ item, editable, ensureInspection, onSaved }: { item: Checkli
             <label className="label" htmlFor={`${id}-note`}>
               {result === "fail" ? "What failed" : "Why it does not apply"}
             </label>
-            <input id={`${id}-note`} type="text" value={note} onChange={(event) => setNote(event.target.value)} autoComplete="off" disabled={!editable} />
+            <input id={`${id}-note`} type="text" value={note} onChange={(event) => change({ note: event.target.value })} autoComplete="off" disabled={!editable} />
           </div>
         )}
-        <p className="save-state" data-state={state === "failed" ? "failed" : dirty ? "unsaved" : item.result ? "saved" : undefined} aria-live="polite">
-          {message ?? (state === "saving" ? "Saving…" : dirty ? "Not saved yet" : item.result && item.checkedBy && item.checkedAt ? `Saved. ${item.checkedBy}, ${formatDateTime(item.checkedAt)}` : "Not answered")}
+        {overtaken && (
+          <p className="notice" role="alert">
+            <Icon name="info" /> {item.checkedBy ?? "Someone else"} answered this after you started: {item.result ? RESULT_LABEL[item.result] : "no answer"}
+            {item.note ? ` (${item.note})` : ""}. Your answer here is not saved. Save it to replace theirs, or discard it.
+          </p>
+        )}
+        <p className="save-state" data-state={saver.error ? "failed" : dirty ? "unsaved" : item.result ? "saved" : undefined} aria-live="polite">
+          {saver.error ?? (saver.busy ? "Saving…" : dirty ? "Not saved yet" : item.result && item.checkedBy && item.checkedAt ? `Saved. ${item.checkedBy}, ${formatDateTime(item.checkedAt)}` : "Not answered")}
         </p>
-        {editable && (result === "fail" || result === "na") && (
+        {editable && (dirty || result === "fail" || result === "na") && (
           <div className="actions">
-            <button type="submit" className="button small primary" disabled={state === "saving" || !dirty}>
-              Save answer
+            <button type="submit" className="button small primary" disabled={saver.busy || !dirty}>
+              {overtaken ? "Replace with my answer" : "Save answer"}
             </button>
+            {dirty && (
+              <button
+                type="button"
+                className="button small quiet"
+                onClick={() => {
+                  form.clear();
+                  saver.renew();
+                  saver.setError(null);
+                }}
+              >
+                Discard my change
+              </button>
+            )}
           </div>
         )}
         {/* A pass saves itself, but the form still has a real submit control for keyboards and assistive technology. */}
-        {editable && result !== "fail" && result !== "na" && (
+        {editable && !dirty && result !== "fail" && result !== "na" && (
           <button type="submit" className="visually-hidden" tabIndex={-1} aria-hidden="true">
             Save answer
           </button>
@@ -252,16 +324,18 @@ function CheckRow({ item, editable, ensureInspection, onSaved }: { item: Checkli
     </li>
   );
 }
-
 const STEP_NAME = { 1: "Inspect", 2: "Maintenance and incidents", 3: "Checklists" } as const;
 
 /** Step 4: the report as it would be submitted, everything still missing, and the Submit button. */
 export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, onChanged }: StepProps) {
   const shell = useShell();
   const { data, error, load } = useReport(labId, friday);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const requestId = useRef(newRequestId());
+  const submitKey = `submit:${labId}:${friday}`;
+  // What was sent is kept until the host has answered, so a retry is the same request and cannot be turned into a different one.
+  const sent = useKept<{ inspectionId: string; expectedVersion: number } | null>(shell.user.id, submitKey, null);
+  const saver = useSaver(shell.user.id, submitKey);
+  const busy = saver.busy;
+  const message = saver.error;
   if (!data) return <Loading error={error} retry={load} />;
   const { report, revisions } = data;
   const status = report.inspection?.status ?? "draft";
@@ -270,26 +344,29 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const inspectionId = await ensureInspection();
-      // The version may have moved while answering; read it fresh so an honest retry is not a false conflict.
-      const fresh = await read<Loaded>(`/api/labs/${labId}/week/${friday}/report`);
-      await write("inspection.submit", { inspectionId, expectedVersion: fresh.report.inspection?.version ?? 1 }, requestId.current);
-      requestId.current = newRequestId();
-      shell.toast({ message: `Submitted ${report.ref} for review.` });
-      await load();
-      onChanged();
-    } catch (failure) {
-      setMessage(failureText(failure));
-      if (failure instanceof ApiError) requestId.current = newRequestId();
-      await load();
-    } finally {
-      setBusy(false);
+    let payload = sent.value;
+    if (!payload) {
+      try {
+        const inspectionId = await ensureInspection();
+        // The version may have moved while answering; read it fresh so an honest first attempt is not a false conflict.
+        const fresh = await read<Loaded>(`/api/labs/${labId}/week/${friday}/report`);
+        payload = { inspectionId, expectedVersion: fresh.report.inspection?.version ?? 1 };
+      } catch (failure) {
+        saver.setError(failureText(failure));
+        return;
+      }
+      sent.set(payload);
     }
+    const outcome = await saver.save("inspection.submit", payload);
+    if (outcome.ok) {
+      sent.clear();
+      shell.toast({ message: `Submitted ${report.ref} for review.` });
+    } else if (definitelyRejected(outcome.failure) || (outcome.failure instanceof ApiError && outcome.failure.code === "EARLIER_SAVE")) {
+      sent.clear(); // the host refused it, so the next attempt is a new request with the version as it is then
+    }
+    await load();
+    onChanged();
   }
-
   return (
     <div className="stack-lg">
       {status === "submitted" && latest && (

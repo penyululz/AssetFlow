@@ -38,7 +38,7 @@ function exclusive(chosen: Option[], exclusiveKey: string, path: string) {
 
 type ItemState = { id: string; lab_id: string; quantity: number; tracking: string };
 async function itemFor(tx: Tx, actor: Actor, itemId: string): Promise<ItemState> {
-  const item = rows<ItemState>(await tx.execute(sql`select id, lab_id, quantity, tracking from items where id = ${itemId}`))[0];
+  const item = rows<ItemState>(await tx.execute(sql`select id, lab_id, quantity, tracking from items where id = ${itemId} for update`))[0];
   if (!item) throw notFound("That item no longer exists.");
   await requireLabWrite(tx, actor, item.lab_id);
   return item;
@@ -101,7 +101,7 @@ async function lockIssue(tx: Tx, actor: Actor, id: string, expectedVersion: numb
   const issue = rows<IssueState>(
     await tx.execute(sql`
       select s.id, s.item_id, i.lab_id, s.affected_quantity, s.resolved_quantity, s.status, s.version
-      from issues s join items i on i.id = s.item_id where s.id = ${id} for update of s`),
+      from issues s join items i on i.id = s.item_id where s.id = ${id} for update of i, s`),
   )[0];
   if (!issue) throw notFound("That issue no longer exists.");
   await requireLabWrite(tx, actor, issue.lab_id);
@@ -234,12 +234,16 @@ export async function runWorkOrderCreate(tx: Tx, actor: Actor, input: WorkOrderC
 
 // ---- workorder.transition / workorder.reopen --------------------------------
 
-type OrderState = { id: string; lab_id: string; status_id: string; status_key: string | null; requires_test: boolean; test_result: string | null; version: number };
+type OrderState = {
+  id: string; lab_id: string; status_id: string; status_key: string | null; requires_test: boolean; test_result: string | null;
+  outcome: string | null; completion_note: string | null; completed_by: string | null; completed_at: string | null; version: number;
+};
 async function lockOrder(tx: Tx, actor: Actor, id: string, expectedVersion: number): Promise<OrderState> {
   const order = rows<OrderState>(
     await tx.execute(sql`
-      select w.id, i.lab_id, w.status_id, st.seed_key as status_key, w.requires_test, w.test_result, w.version
-      from work_orders w join items i on i.id = w.item_id join ref_options st on st.id = w.status_id where w.id = ${id} for update of w`),
+      select w.id, i.lab_id, w.status_id, st.seed_key as status_key, w.requires_test, w.test_result, w.outcome, w.completion_note,
+        w.completed_by, to_char(w.completed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as completed_at, w.version
+      from work_orders w join items i on i.id = w.item_id join ref_options st on st.id = w.status_id where w.id = ${id} for update of i, w`),
   )[0];
   if (!order) throw notFound("That work order no longer exists.");
   await requireLabWrite(tx, actor, order.lab_id);
@@ -310,9 +314,18 @@ export async function runWorkOrderReopen(tx: Tx, actor: Actor, input: IssueReope
   const to = order.status_key ? REOPEN_TO[order.status_key] : undefined;
   if (!to) throw conflict("NOT_FINISHED", "Only a completed or cancelled work order can be reopened.");
   const target = rows<{ id: string }>(await tx.execute(sql`select id from ref_options where seed_key = ${to}`))[0]!;
-  await tx.execute(sql`update work_orders set status_id = ${target.id}, hold_reason = null, completed_by = null, completed_at = null where id = ${order.id}`);
+  // What was recorded when it was finished belongs to that cycle. It is kept in the history and the audit
+  // trail, and cleared from the order so it cannot stand in for a new test or a new outcome.
+  const earlier = [order.outcome && `outcome: ${order.outcome}`, order.test_result && `test result: ${order.test_result}`, order.completion_note && `what was done: ${order.completion_note}`].filter(Boolean);
   await tx.execute(sql`
-    insert into work_order_events (work_order_id, from_status_id, to_status_id, note, actor_id) values (${order.id}, ${order.status_id}, ${target.id}, ${`Reopened: ${input.note}`}, ${actor.id})`);
-  await audit(tx, actor, "workorder.reopen", "workorder", order.id, order.lab_id, { note: input.note });
+    update work_orders set status_id = ${target.id}, hold_reason = null, test_result = null, outcome = null, completion_note = null, completed_by = null, completed_at = null
+    where id = ${order.id}`);
+  await tx.execute(sql`
+    insert into work_order_events (work_order_id, from_status_id, to_status_id, note, actor_id)
+    values (${order.id}, ${order.status_id}, ${target.id}, ${`Reopened: ${input.note}${earlier.length ? ` (earlier ${earlier.join("; ")})` : ""}`.slice(0, 4000)}, ${actor.id})`);
+  await audit(tx, actor, "workorder.reopen", "workorder", order.id, order.lab_id, {
+    note: input.note,
+    previous: { outcome: order.outcome, testResult: order.test_result, completionNote: order.completion_note, completedBy: order.completed_by, completedAt: order.completed_at },
+  });
   return oneOrder(tx, actor, order.id);
 }

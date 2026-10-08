@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import pg from "pg";
 import { makeDb, type Db } from "@/lib/server/db";
 import { executeMutation } from "@/lib/server/mutations";
@@ -49,7 +50,35 @@ export async function mutate<T = Record<string, unknown>>(
   payload: unknown,
   requestId: string = randomUUID(),
 ): Promise<T> {
-  return (await executeMutation(db, actor, { action, requestId, payload })) as T;
+  return (await executeMutation(db, actor, { action, requestId, payload: await asScreen(db, action, payload) })) as T;
+}
+
+/**
+ * A screen always sends back the version of what it last read. Tests that are not about stale screens
+ * leave those fields out, and they are filled in here from the database, as a freshly loaded screen would.
+ * Tests about stale screens pass the fields themselves and are sent unchanged.
+ */
+async function asScreen(db: Db, action: string, payload: unknown): Promise<unknown> {
+  const p = { ...((payload ?? {}) as Record<string, unknown>) };
+  const one = async (query: ReturnType<typeof sql>) => ((await db.execute(query)) as unknown as { rows: Record<string, unknown>[] }).rows[0];
+  const revision = async (itemId: unknown) => Number((await one(sql`select count(*)::int as n from observations where inspection_id = ${p.inspectionId as string} and item_id = ${itemId as string}`))?.n ?? 0);
+  if (action === "inspection.observe" && p.expectedRevision === undefined && p.inspectionId && p.itemId) p.expectedRevision = await revision(p.itemId);
+  if (action === "inspection.confirmUnchanged" && Array.isArray(p.itemIds) && p.items === undefined) {
+    p.items = await Promise.all((p.itemIds as string[]).map(async (itemId) => ({ itemId, expectedRevision: await revision(itemId) })));
+    delete p.itemIds;
+  }
+  if (action === "inspection.answer" && p.inspectionId) {
+    if (p.templateId === undefined) {
+      const shown = await one(sql`
+        select coalesce(i.checklist_template_id, (select id from checklist_templates t where t.active and (t.lab_id = i.lab_id or t.lab_id is null) order by (t.lab_id is null), t.version desc limit 1)) as id
+        from inspections i where i.id = ${p.inspectionId as string}`);
+      p.templateId = shown?.id ?? "00000000-0000-0000-0000-000000000000";
+    }
+    if (p.expectedVersion === undefined) {
+      p.expectedVersion = Number((await one(sql`select version from checklist_responses where inspection_id = ${p.inspectionId as string} and item_key = ${String(p.itemKey)}`))?.version ?? 0);
+    }
+  }
+  return p;
 }
 
 export async function addLab(t: TestDb, name: string) {

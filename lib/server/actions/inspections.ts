@@ -47,8 +47,12 @@ export async function runOpen(tx: Tx, actor: Actor, input: OpenInput) {
 
 type InspectionState = { id: string; lab_id: string; status: string };
 
+/**
+ * The row is locked for update, not shared: several handlers go on to update the inspection itself,
+ * and two transactions that each hold a shared lock and then both try to update would deadlock.
+ */
 export async function editable(tx: Tx, actor: Actor, id: string): Promise<InspectionState> {
-  const inspection = rows<InspectionState>(await tx.execute(sql`select id, lab_id, status from inspections where id = ${id} for share`))[0];
+  const inspection = rows<InspectionState>(await tx.execute(sql`select id, lab_id, status from inspections where id = ${id} for update`))[0];
   if (!inspection) throw notFound("That inspection no longer exists.");
   await requireLabWrite(tx, actor, inspection.lab_id);
   if (inspection.status !== "draft" && inspection.status !== "returned") {
@@ -74,13 +78,30 @@ async function lockItem(tx: Tx, itemId: string, labId: string): Promise<Inspecte
 // ---- inspection.observe -----------------------------------------------------
 
 type GroupInput = { quantity: number; presence: Presence; condition: Condition; note: string | null };
-export type ObserveInput = { inspectionId: string; itemId: string; groups: GroupInput[] };
+export type ObserveInput = { inspectionId: string; itemId: string; expectedRevision: number; groups: GroupInput[] };
+const isRevision = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+const OUT_OF_DATE = "The page is out of date. Reload and try again.";
+
+/**
+ * Refuses a change made from a screen that had not seen the latest result for this item.
+ * The revision is the number of results recorded for the item this week; it only ever grows.
+ */
+async function requireRevision(tx: Tx, inspectionId: string, itemId: string, expected: number) {
+  const now = rows<{ revision: number }>(await tx.execute(sql`select count(*)::int as revision from observations where inspection_id = ${inspectionId} and item_id = ${itemId}`))[0]!;
+  if (now.revision !== expected) {
+    throw conflict("VERSION_CONFLICT", "Someone else recorded this item after you opened it. Their result is kept. Look at it, then record yours again if it still needs changing.", [
+      { path: "itemId", message: "Recorded by someone else since you opened it." },
+    ]);
+  }
+  return now.revision;
+}
 
 export function parseObserve(payload: unknown): ObserveInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: Issue[] = [];
   if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
   if (!isUuid(source.itemId)) issues.push({ path: "itemId", message: "Choose an item." });
+  if (!isRevision(source.expectedRevision)) issues.push({ path: "expectedRevision", message: OUT_OF_DATE });
   const list = Array.isArray(source.groups) ? source.groups : [];
   if (list.length < 1 || list.length > 20) issues.push({ path: "groups", message: "Record at least one result for this item." });
   const groups = list.map((entry, row) => {
@@ -95,7 +116,7 @@ export function parseObserve(payload: unknown): ObserveInput {
     return { quantity: Number(g.quantity), presence: g.presence as Presence, condition: g.condition as Condition, note };
   });
   if (issues.length) throw validation(issues);
-  return { inspectionId: source.inspectionId as string, itemId: source.itemId as string, groups };
+  return { inspectionId: source.inspectionId as string, itemId: source.itemId as string, expectedRevision: source.expectedRevision as number, groups };
 }
 
 async function replaceObservations(tx: Tx, actor: Actor, inspection: InspectionState, itemId: string, groups: (GroupInput & { carriedFrom?: string })[]) {
@@ -111,6 +132,7 @@ async function replaceObservations(tx: Tx, actor: Actor, inspection: InspectionS
 export async function runObserve(tx: Tx, actor: Actor, input: ObserveInput) {
   const inspection = await editable(tx, actor, input.inspectionId);
   const item = await lockItem(tx, input.itemId, inspection.lab_id);
+  await requireRevision(tx, inspection.id, item.id, input.expectedRevision);
   const total = input.groups.reduce((sum, g) => sum + g.quantity, 0);
   if (item.tracking === "individual" && (input.groups.length !== 1 || total !== 1)) {
     throw validation([{ path: "groups", message: "This is one individual asset: record one result for it." }]);
@@ -122,22 +144,27 @@ export async function runObserve(tx: Tx, actor: Actor, input: ObserveInput) {
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'inspection.observe', 'item', ${item.id}, ${inspection.lab_id}, ${JSON.stringify({ inspectionId: inspection.id, groups: input.groups })}::jsonb)`);
-  return { inspectionId: inspection.id, itemId: item.id, checkedUnits: total, uncheckedQuantity: item.quantity - total };
+  return { inspectionId: inspection.id, itemId: item.id, checkedUnits: total, uncheckedQuantity: item.quantity - total, revision: input.expectedRevision + input.groups.length };
 }
 
 // ---- inspection.confirmUnchanged --------------------------------------------
 
-export type ConfirmInput = { inspectionId: string; itemIds: string[] };
+export type ConfirmInput = { inspectionId: string; items: { itemId: string; expectedRevision: number }[] };
 
 export function parseConfirm(payload: unknown): ConfirmInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: Issue[] = [];
   if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
-  if (!Array.isArray(source.itemIds) || source.itemIds.length < 1 || source.itemIds.length > 500 || !source.itemIds.every(isUuid)) {
+  const list = (Array.isArray(source.items) ? source.items : []) as Record<string, unknown>[];
+  if (list.length < 1 || list.length > 500 || !list.every((entry) => entry && isUuid(entry.itemId))) {
     issues.push({ path: "itemIds", message: "Choose the items you checked and found unchanged." });
+  } else if (!list.every((entry) => isRevision(entry.expectedRevision))) {
+    issues.push({ path: "expectedRevision", message: OUT_OF_DATE });
   }
   if (issues.length) throw validation(issues);
-  return { inspectionId: source.inspectionId as string, itemIds: [...new Set(source.itemIds as string[])].sort() };
+  // One entry per item, in a fixed order, so two people confirming overlapping lists lock items in the same order.
+  const items = [...new Map(list.map((entry) => [entry.itemId as string, { itemId: entry.itemId as string, expectedRevision: entry.expectedRevision as number }])).values()];
+  return { inspectionId: source.inspectionId as string, items: items.sort((a, b) => a.itemId.localeCompare(b.itemId)) };
 }
 
 /**
@@ -148,8 +175,9 @@ export async function runConfirm(tx: Tx, actor: Actor, input: ConfirmInput) {
   const inspection = await editable(tx, actor, input.inspectionId);
   const week = rows<{ week_ending: string }>(await tx.execute(sql`select to_char(week_ending, 'YYYY-MM-DD') as week_ending from inspections where id = ${inspection.id}`))[0]!;
   const confirmed: string[] = [];
-  for (const itemId of input.itemIds) {
+  for (const { itemId, expectedRevision } of input.items) {
     const item = await lockItem(tx, itemId, inspection.lab_id);
+    await requireRevision(tx, inspection.id, itemId, expectedRevision);
     const previous = rows<GroupInput & { id: string }>(
       await tx.execute(sql`
         select o.id, o.quantity, o.presence, o.condition, o.note from observations o join inspections ins on ins.id = o.inspection_id

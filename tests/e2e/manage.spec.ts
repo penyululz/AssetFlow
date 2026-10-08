@@ -143,6 +143,8 @@ test("the item page shows details and history, and the command palette finds an 
   await admin.dispose();
   await signIn(page, tech.login, tech.password);
 
+  // The shortcut is handled by the page's script, so wait until it is running before pressing the keys.
+  await page.waitForFunction(() => (window as unknown as { __lr3Ready?: boolean }).__lr3Ready === true);
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "Find or jump" });
   await expect(palette).toBeVisible();

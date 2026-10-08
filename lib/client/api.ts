@@ -15,7 +15,7 @@ export class ApiError extends Error {
   }
 }
 
-/** The host did not answer. `saved` is false only when the host confirmed nothing was saved. */
+/** The host did not answer, so whether the change was saved is not known. `confirmedNotSaved` is kept for older callers and is always false: the host cannot prove a negative. */
 export class NetworkError extends Error {
   constructor(readonly confirmedNotSaved: boolean) {
     super("Can't reach the Asset Management host.");
@@ -120,19 +120,29 @@ export async function post<T>(url: string, body: unknown): Promise<T> {
 export const newRequestId = () => crypto.randomUUID();
 
 /**
- * A write. Always sent, whatever any earlier read did.
- *
- * If the host does not answer, the outcome is unknown, so the request ID is
- * looked up before anything is reported: the caller either gets the saved
- * result or a NetworkError saying whether "not saved" was confirmed. Retrying
- * with the same request ID can never create a second record.
+ * Saves whose outcome is not known yet, by request ID, exactly as they were sent.
+ * While one is here, that request is the one that gets retried: whatever the person
+ * has typed since is a different change and is never sent under the same ID.
  */
-export async function write<T>(
-  action: string,
-  payload: unknown,
-  requestId: string,
-  hooks: { onUncertain?: () => void } = {},
-): Promise<T> {
+const unsettled = new Map<string, { action: string; payload: unknown; body: string }>();
+export const hasUnsettledSave = (requestId: string) => unsettled.has(requestId);
+
+/**
+ * True only when the host answered and refused the change, so nothing was saved and a new attempt is a
+ * new request. A network failure, a timeout, a server error or EARLIER_SAVE is not that.
+ */
+export const definitelyRejected = (failure: unknown): failure is ApiError => failure instanceof ApiError && failure.status < 500 && failure.code !== "EARLIER_SAVE";
+
+const earlierSave = () =>
+  new ApiError(
+    409,
+    "EARLIER_SAVE",
+    "An earlier attempt at this save had already gone through, with what was entered then. Nothing more was saved just now. Check the saved record. If your later change is still needed, save again and it will be made as a separate change.",
+    null,
+    [],
+  );
+
+async function sendWrite<T>(action: string, requestId: string, payload: unknown): Promise<T> {
   for (;;) {
     try {
       const data = (await send("POST", "/api/mutate", { action, requestId, payload }, 20_000)) as T;
@@ -143,49 +153,101 @@ export async function write<T>(
         await waitForSignIn(error);
         continue;
       }
-      if (error instanceof ApiError) {
-        setReachable(true);
-        if (error.code === "MUTATION_CHANGED") {
-          // An earlier send of this request landed with different values. That is NOT this save succeeding:
-          // say so, and leave what the person has typed where it is.
-          throw new ApiError(
-            409,
-            "EARLIER_SAVE",
-            "An earlier attempt at this save already went through, with the values it had then. Your later changes were not saved. Open the saved record to change it.",
-            null,
-            [],
-          );
-        }
-        throw error;
-      }
-      hooks.onUncertain?.();
-      try {
-        const earlier = await lookup<T>(requestId);
-        setReachable(true);
-        if (earlier) return earlier;
-        throw new NetworkError(true);
-      } catch (lookupError) {
-        if (isSessionExpiry(lookupError)) {
-          await waitForSignIn(lookupError);
-          continue;
-        }
-        if (lookupError instanceof NetworkError && lookupError.confirmedNotSaved) throw lookupError;
-        setReachable(false);
-        throw new NetworkError(false);
-      }
+      if (error instanceof ApiError) setReachable(true);
+      throw error;
     }
   }
 }
 
-/** The stored result of a request ID, or null when the host says nothing was saved. */
+/**
+ * A write. Always sent, whatever any earlier read did.
+ *
+ * If the host does not answer, the outcome is unknown. The request ID is looked up, and if the host
+ * has the result it is returned. If it has not, the outcome is STILL unknown: the save may be running
+ * and commit a moment later. So the exact request is remembered, and the next call with the same
+ * request ID settles that request first. Retrying can therefore never create a second record, and a
+ * save is never reported as failed when it may have succeeded.
+ */
+export async function write<T>(
+  action: string,
+  payload: unknown,
+  requestId: string,
+  hooks: { onUncertain?: () => void } = {},
+): Promise<T> {
+  const body = JSON.stringify(payload);
+  const held = unsettled.get(requestId);
+  if (held && (held.action !== action || held.body !== body)) {
+    // Something else was sent under this ID and nobody knows yet whether it was saved. Find out, by sending
+    // exactly that again (the host applies a request ID once), before anything different is attempted.
+    try {
+      await sendWrite(held.action, requestId, held.payload);
+      unsettled.delete(requestId);
+      throw earlierSave();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "EARLIER_SAVE") throw error;
+      if (error instanceof ApiError && error.code === "MUTATION_CHANGED") {
+        unsettled.delete(requestId);
+        throw earlierSave();
+      }
+      if (!definitelyRejected(error)) {
+        if (!(error instanceof ApiError)) setReachable(false);
+        throw error instanceof ApiError ? error : new NetworkError(false);
+      }
+      // The earlier request was refused outright, so nothing was saved under this ID. The new one can go.
+      unsettled.delete(requestId);
+    }
+  }
+
+  try {
+    const data = await sendWrite<T>(action, requestId, payload);
+    unsettled.delete(requestId);
+    return data;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.code === "MUTATION_CHANGED") {
+        // An earlier send of this request landed with different values. That is NOT this save succeeding.
+        unsettled.delete(requestId);
+        throw earlierSave();
+      }
+      if (error.status >= 500) unsettled.set(requestId, { action, payload: structuredClone(payload), body });
+      else unsettled.delete(requestId);
+      throw error;
+    }
+  }
+
+  // No answer. Remember exactly what was sent, then ask the host whether it has it.
+  unsettled.set(requestId, { action, payload: structuredClone(payload), body });
+  hooks.onUncertain?.();
+  let earlier: T | null;
+  try {
+    earlier = await lookup<T>(requestId);
+  } catch {
+    setReachable(false);
+    throw new NetworkError(false);
+  }
+  // The host answered the lookup, so it is reachable, whatever the answer was.
+  setReachable(true);
+  if (earlier !== null) {
+    unsettled.delete(requestId);
+    return earlier;
+  }
+  // Not there yet is not the same as not saved: the request stays remembered.
+  throw new NetworkError(false);
+}
+
+/** The stored result of a request ID, or null when the host does not have one (yet). */
 async function lookup<T>(requestId: string): Promise<T | null> {
   // The request row is committed together with the change, so a save that is still running
-  // looks exactly like one that never arrived. Ask a few times before concluding it did not save.
+  // looks exactly like one that never arrived. Ask a few times before giving up on an answer.
   for (let attempt = 0; ; attempt++) {
     try {
       const found = (await send("GET", `/api/mutations/${requestId}`, undefined, 8_000)) as { result: T };
       return found.result;
     } catch (error) {
+      if (isSessionExpiry(error)) {
+        await waitForSignIn(error);
+        continue;
+      }
       if (!(error instanceof ApiError && error.status === 404)) throw error;
       if (attempt >= 3) return null;
       await new Promise((resolve) => setTimeout(resolve, 1_200));

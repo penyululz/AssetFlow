@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, newRequestId, read, write } from "@/lib/client/api";
+import { useCallback, useEffect, useState } from "react";
+import { read } from "@/lib/client/api";
+import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
 import type { ChecklistItem } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -9,14 +10,16 @@ import { Icon } from "./Icon";
 type Template = { id: string; name: string; labId: string | null; lab: string | null; version: number; items: ChecklistItem[] };
 type Line = { text: string; required: boolean };
 
-const failureText = (error: unknown) =>
-  error instanceof ApiError ? (error.issues[0]?.message ?? error.message) : "Could not confirm whether this was saved. Try again: the same request is sent, so it cannot be applied twice.";
+const failureText = saveFailureText;
 
 /** Administrators set the weekly checklist: one shared list, and optionally a different one per lab. */
 export function ChecklistsScreen() {
   const shell = useShell();
   const [templates, setTemplates] = useState<Template[] | null>(null);
-  const [editing, setEditing] = useState<{ labId: string; from?: Template } | null>(null);
+  // The open editor and what has been typed in it are kept, so leaving this page does not lose an unsaved checklist.
+  const editingKept = useKept<{ labId: string; from?: Template } | null>(shell.user.id, "checklists:editing", null);
+  const editing = editingKept.value;
+  const setEditing = (next: { labId: string; from?: Template } | null) => (next ? editingKept.set(next) : editingKept.clear());
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -96,25 +99,32 @@ export function ChecklistsScreen() {
 }
 
 function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: string; code: string; name: string }[]; labId: string; from?: Template; onCancel: () => void; onSaved: (version: number) => void }) {
-  const [name, setName] = useState(from?.name ?? "Weekly lab checklist");
-  const [lab, setLab] = useState(labId);
-  const [lines, setLines] = useState<Line[]>(from ? from.items.map((item) => ({ text: item.text, required: item.required })) : [{ text: "", required: true }]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const requestId = useRef(newRequestId());
+  const shell = useShell();
+  const key = `checklist:${from?.id ?? "new"}`;
+  const kept = useKept(shell.user.id, key, {
+    name: from?.name ?? "Weekly lab checklist",
+    lab: labId,
+    lines: (from ? from.items.map((item) => ({ text: item.text, required: item.required })) : [{ text: "", required: true }]) as Line[],
+  });
+  const saver = useSaver(shell.user.id, key);
+  const { name, lab, lines } = kept.value;
+  const { busy, error } = saver;
+  const setName = (value: string) => kept.set({ ...kept.value, name: value });
+  const setLab = (value: string) => kept.set({ ...kept.value, lab: value });
+  const setLines = (value: Line[]) => kept.set({ ...kept.value, lines: value });
   const patch = (index: number, change: Partial<Line>) => setLines(lines.map((line, i) => (i === index ? { ...line, ...change } : line)));
+  const cancel = () => {
+    kept.clear();
+    saver.renew();
+    onCancel();
+  };
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await write<{ template: { version: number } }>("checklist.saveTemplate", { name, labId: lab || null, items: lines.filter((line) => line.text.trim()) }, requestId.current);
-      onSaved(result.template.version);
-    } catch (failure) {
-      setError(failureText(failure));
-      if (failure instanceof ApiError) requestId.current = newRequestId();
-      setBusy(false);
+    const outcome = await saver.save<{ template: { version: number } }>("checklist.saveTemplate", { name, labId: lab || null, items: lines.filter((line) => line.text.trim()) });
+    if (outcome.ok) {
+      kept.clear();
+      onSaved(outcome.result.template.version);
     }
   }
 
@@ -174,7 +184,7 @@ function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: st
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : "Save as a new version"}
         </button>
-        <button type="button" className="button quiet" onClick={onCancel}>
+        <button type="button" className="button quiet" onClick={cancel}>
           Cancel
         </button>
       </div>

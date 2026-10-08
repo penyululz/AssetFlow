@@ -29,6 +29,10 @@ const CONDITION: Record<string, string> = { working: "Working", needs_repair: "N
 const RESULT: Record<string, string> = { pass: "Pass", fail: "Fail", na: "Not applicable" };
 const STATUS: Record<string, string> = { GOOD: "Good", WATCH: "Watch", CRITICAL: "Critical", UNAVAILABLE: "Status unavailable" };
 const DECISION: Record<string, string> = { approved: "Approved", returned: "Returned for changes" };
+const ACTIVITY: Record<string, string> = {
+  issue_raised: "Issue reported", issue_partly_resolved: "Issue partly resolved", issue_resolved: "Issue resolved", issue_reopened: "Issue reopened",
+  work_created: "Work order created", work_progress: "Work order updated", work_completed: "Work completed", work_cancelled: "Work cancelled", work_reopened: "Work reopened",
+};
 
 /** One line per condition group of an item, the same breakdown the screen shows. */
 function findings(report: WeekReport) {
@@ -36,7 +40,8 @@ function findings(report: WeekReport) {
     row.current
       ? row.current.groups.map((group) => ({
           tag: row.item.tag, name: row.item.name, registered: row.item.quantity, units: group.quantity,
-          presence: PRESENCE[group.presence] ?? group.presence, condition: CONDITION[group.condition] ?? group.condition, note: group.note ?? "",
+          presence: PRESENCE[group.presence] ?? group.presence, condition: CONDITION[group.condition] ?? group.condition,
+          note: [group.note, row.departed ? `This item ${row.departed} after it was checked; not counted in the figures.` : null].filter(Boolean).join(" "),
           checked: displayDate(row.current!.checkedAt), by: `${row.current!.checkedBy}${row.current!.carried ? " (confirmed unchanged)" : ""}`,
         }))
       : [{ tag: row.item.tag, name: row.item.name, registered: row.item.quantity, units: 0, presence: "", condition: "Not checked this week", note: "", checked: "", by: "" }],
@@ -53,23 +58,33 @@ const reviewLine = (meta: RevisionMeta) =>
 export const safeCell = (value: string | number | null | undefined): string | number =>
   typeof value === "number" ? value : /^[=+\-@\t\r]/.test(value ?? "") ? `'${value}` : (value ?? "");
 
+export type SheetColumn = { header: string; key: string; width: number; numeric?: boolean };
+export type SheetRow = Record<string, string | number | boolean | null | undefined | string[]>;
+
+/** A data sheet: frozen bold header row, filter, wrapped text, landscape A4 with the header repeated on each printed page. */
+export function addSheet(book: ExcelJS.Workbook, name: string, columns: SheetColumn[], data: SheetRow[]) {
+  const ws = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }], pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  ws.columns = columns.map((column) => ({ header: column.header, key: column.key, width: column.width }));
+  for (const entry of data) {
+    ws.addRow(Object.fromEntries(columns.map((column) => {
+      const value = entry[column.key];
+      return [column.key, safeCell(typeof value === "number" || typeof value === "string" ? value : value == null ? "" : String(value))];
+    })));
+  }
+  ws.getRow(1).font = { bold: true };
+  ws.eachRow((row) => (row.alignment = { vertical: "top", wrapText: true }));
+  columns.forEach((column, index) => column.numeric && (ws.getColumn(index + 1).alignment = { horizontal: "right", vertical: "top" }));
+  if (data.length) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
+  ws.pageSetup.printTitlesRow = "1:1";
+  return ws;
+}
+
 export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Promise<Buffer> {
   const book = new ExcelJS.Workbook();
   book.creator = "Asset Management";
   book.created = new Date(meta.submittedAt);
 
-  const sheet = (name: string, columns: { header: string; key: string; width: number; numeric?: boolean }[], data: Record<string, string | number | null>[]) => {
-    const ws = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }], pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
-    ws.columns = columns.map((column) => ({ header: column.header, key: column.key, width: column.width }));
-    for (const entry of data) ws.addRow(Object.fromEntries(columns.map((column) => [column.key, safeCell(entry[column.key])])));
-    ws.getRow(1).font = { bold: true };
-    ws.eachRow((row) => (row.alignment = { vertical: "top", wrapText: true }));
-    columns.forEach((column, index) => column.numeric && (ws.getColumn(index + 1).alignment = { horizontal: "right", vertical: "top" }));
-    if (data.length) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
-    ws.pageSetup.printTitlesRow = "1:1";
-    return ws;
-  };
-
+  const sheet = (name: string, columns: SheetColumn[], data: SheetRow[]) => addSheet(book, name, columns, data);
   const a = report.availability;
   const summary = book.addWorksheet("Summary", { pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   summary.columns = [{ width: 30 }, { width: 80 }];
@@ -124,6 +139,14 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     report.workOrders.map((order) => ({ ...order, owner: order.owner ?? "Not assigned", due: order.dueDate ? displayDate(order.dueDate) : "No date set", overdue: order.overdue ? "Yes" : "No" })),
   );
   sheet(
+    "Activity",
+    [
+      { header: "Date", key: "on", width: 14 }, { header: "What happened", key: "what", width: 24 }, { header: "Reference", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 },
+      { header: "Item", key: "itemName", width: 30 }, { header: "Details", key: "text", width: 60 }, { header: "By", key: "by", width: 24 },
+    ],
+    (report.activity ?? []).map((line) => ({ ...line, on: displayDate(line.on), what: ACTIVITY[line.kind] ?? line.kind })),
+  );
+  sheet(
     "Checklist",
     [
       { header: "Check", key: "text", width: 60 }, { header: "Must be answered", key: "required", width: 14 }, { header: "Result", key: "result", width: 18 },
@@ -134,11 +157,20 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 
-type Column = { header: string; width: number; right?: boolean };
+export type Column = { header: string; width: number; right?: boolean };
+export type PdfTools = {
+  doc: InstanceType<typeof PDFDocument>;
+  left: number;
+  width: number;
+  heading: (text: string) => void;
+  line: (label: string, value: string) => void;
+  table: (columns: Column[], data: string[][], empty: string) => void;
+};
 
-export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buffer> {
+/** An A4 document with shared heading, line and table helpers, and a footer with the page number on every page. */
+export function pdfDocument(title: string, footer: string, body: (tools: PdfTools) => void): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: `${meta.ref} weekly report`, Author: "Asset Management" } });
+    const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: title, Author: "Asset Management" } });
     const chunks: Buffer[] = [];
     doc.on("data", (chunk: Buffer) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
@@ -184,6 +216,24 @@ export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buf
       doc.font("Helvetica").fontSize(9);
     };
 
+    body({ doc, left, width, heading, line, table });
+
+    // Footer on every page: what this is, and the page number.
+    const pages = doc.bufferedPageRange();
+    for (let index = 0; index < pages.count; index++) {
+      doc.switchToPage(pages.start + index);
+      // The footer sits inside the bottom margin; without this, writing there would start a new page.
+      doc.page.margins.bottom = 0;
+      doc.font("Helvetica").fontSize(8).fillColor("#555555");
+      doc.text(footer, left, doc.page.height - 30, { width: width - 80, lineBreak: false });
+      doc.text(`Page ${index + 1} of ${pages.count}`, left, doc.page.height - 30, { width, align: "right", lineBreak: false });
+    }
+    doc.end();
+  });
+}
+
+export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buffer> {
+  return pdfDocument(`${meta.ref} weekly report`, `${meta.ref}, revision ${meta.revision}. As submitted ${displayDate(meta.submittedAt, true)}.`, ({ doc, left, width, heading, line, table }) => {
     doc.font("Helvetica-Bold").fontSize(18).text("Weekly report", left, doc.y, { width });
     doc.font("Helvetica").fontSize(11).text(`${meta.ref}   ${meta.lab}   Week ending ${displayDate(meta.weekEnding)}   Revision ${meta.revision}`, { width });
     doc.fontSize(9).moveDown(0.4);
@@ -207,7 +257,14 @@ export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buf
       "Nothing to inspect in this lab.",
     );
 
-    heading(`Open issues (${report.issues.length})`);
+    heading(`During the week (${(report.activity ?? []).length})`);
+    table(
+      [{ header: "Date", width: 12 }, { header: "What happened", width: 20 }, { header: "Item", width: 24 }, { header: "Details", width: 34 }, { header: "By", width: 14 }],
+      (report.activity ?? []).map((entry) => [displayDate(entry.on), `${ACTIVITY[entry.kind] ?? entry.kind} ${entry.ref}`, `${entry.tag} ${entry.itemName}`, entry.text, entry.by]),
+      "Nothing was recorded during the week.",
+    );
+
+    heading(`Open issues at the end of the week (${report.issues.length})`);
     table(
       [{ header: "Issue", width: 10 }, { header: "Item", width: 26 }, { header: "Problem", width: 34 }, { header: "First noticed", width: 16 }, { header: "Outstanding", width: 12, right: true }],
       report.issues.map((issue) => [issue.ref, `${issue.tag} ${issue.itemName}`, `${issue.summary} (${issue.types.join(", ")})`, `${displayDate(issue.firstIdentified)}, ${issue.ageDays} days`, `${issue.outstanding} of ${issue.affected}`]),
@@ -228,16 +285,5 @@ export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buf
       "No checklist is set up for this lab.",
     );
 
-    // Footer on every page: what this is, which revision, and the page number.
-    const pages = doc.bufferedPageRange();
-    for (let index = 0; index < pages.count; index++) {
-      doc.switchToPage(pages.start + index);
-      // The footer sits inside the bottom margin; without this, writing there would start a new page.
-      doc.page.margins.bottom = 0;
-      doc.font("Helvetica").fontSize(8).fillColor("#555555");
-      doc.text(`${meta.ref}, revision ${meta.revision}. As submitted ${displayDate(meta.submittedAt, true)}.`, left, doc.page.height - 30, { width: width - 80, lineBreak: false });
-      doc.text(`Page ${index + 1} of ${pages.count}`, left, doc.page.height - 30, { width, align: "right", lineBreak: false });
-    }
-    doc.end();
   });
 }

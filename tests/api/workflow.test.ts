@@ -96,6 +96,9 @@ describe("scenario R: review", () => {
     const first = await getRevision(t.db, approver, inspectionId, 1);
     expect(first.report.checklist!.items[1]!.note).toBe("Bench 3 covered in boxes");
     expect((await failure(review(approver, "approved"))).code).toBe("NOT_SUBMITTED");
+    // a week's revisions are asked for by week, not picked out of a capped list of every week
+    expect((await reportHistory(t.db, approver, lab, { weekEnding: W })).map((entry) => entry.revision)).toEqual([2, 1]);
+    expect(await reportHistory(t.db, approver, lab, { weekEnding: NEXT })).toEqual([]);
   });
 
   test("a person who submits a week cannot approve it, even as an administrator", async () => {

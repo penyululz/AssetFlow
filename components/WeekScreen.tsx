@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { Condition, ObservedGroup, Presence, WeekRow, WeekView } from "@/lib/client/types";
@@ -90,12 +91,15 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
     if (selected.size === 0 || confirming) return;
     setConfirming(true);
     try {
-      await write("inspection.confirmUnchanged", { inspectionId: await ensureInspection(), itemIds: [...selected] }, newRequestId());
+      // Each item goes with the result count this screen last saw, so a result someone else has just recorded is not replaced unseen.
+      const items = [...selected].map((itemId) => ({ itemId, expectedRevision: week?.rows.find((row) => row.item.id === itemId)?.revision ?? 0 }));
+      await write("inspection.confirmUnchanged", { inspectionId: await ensureInspection(), items }, newRequestId());
       shell.toast({ message: `Confirmed ${selected.size} ${selected.size === 1 ? "item" : "items"} as unchanged.` });
       setSelected(new Set());
       await load();
     } catch (failure) {
-      shell.toast({ message: failure instanceof ApiError ? failure.message : "Can't reach the Asset Management host. Nothing was confirmed." });
+      shell.toast({ message: failure instanceof ApiError ? failure.message : "Could not confirm whether that was saved. The list has been reloaded: check it before confirming again." });
+      await load();
     } finally {
       setConfirming(false);
     }
@@ -118,7 +122,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
 
   const locked = week.inspection !== null && week.inspection.status !== "draft" && week.inspection.status !== "returned";
   const editable = canWrite && !locked;
-  const eligible = week.rows.filter((row) => !row.current && row.previous?.canConfirm);
+  const eligible = week.rows.filter((row) => !row.departed && !row.current && row.previous?.canConfirm);
   const shown = onlyUnchecked ? week.rows.filter((row) => row.uncheckedQuantity > 0) : week.rows;
   const percent = week.progress.units ? Math.round((week.progress.checkedUnits / week.progress.units) * 100) : 0;
 
@@ -168,7 +172,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
           ))}
         </ol>
         <p className="muted">
-          Step {step} of 4. You can move between steps in any order; everything you record is saved as you go.
+          Step {step} of 4. You can move between steps in any order. Each result and answer is saved with its own Save button; anything not saved yet is marked, and is kept while you move between steps.
         </p>
       </nav>
 
@@ -234,7 +238,8 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
             <InspectRow
               key={row.item.id}
               row={row}
-              editable={editable}
+              weekKey={`${labId}:${friday}`}
+              editable={editable && !row.departed}
               selected={selected.has(row.item.id)}
               onSelect={(on) => {
                 const next = new Set(selected);
@@ -259,23 +264,35 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
   );
 }
 
-function InspectRow({ row, editable, selected, onSelect, ensureInspection, onSaved }: { row: WeekRow; editable: boolean; selected: boolean; onSelect: (on: boolean) => void; ensureInspection: () => Promise<string>; onSaved: () => Promise<void> }) {
+function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspection, onSaved }: { row: WeekRow; weekKey: string; editable: boolean; selected: boolean; onSelect: (on: boolean) => void; ensureInspection: () => Promise<string>; onSaved: () => Promise<void> }) {
+  const shell = useShell();
   const { item } = row;
   const isGroup = item.tracking === "group";
   const start = (): Draft[] =>
     row.current ? row.current.groups.map(toDraft) : row.previous ? row.previous.groups.map(toDraft) : [{ quantity: item.quantity, presence: "present", condition: "working", note: "" }];
-  const [open, setOpen] = useState(false);
-  const [groups, setGroups] = useState<Draft[]>(start);
-  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
-  const [message, setMessage] = useState<string | null>(null);
-  const requestId = useRef(newRequestId());
+  // An open, unsaved result is kept under the week and the item, so it is still there after visiting another step or page.
+  const draftKey = `observe:${weekKey}:${item.id}`;
+  const form = useKept<{ groups: Draft[]; base: number } | null>(shell.user.id, draftKey, null);
+  const saver = useSaver(shell.user.id, draftKey);
+  const open = form.value !== null;
+  const groups = form.value?.groups ?? [];
+  const setGroups = (next: Draft[]) => form.set({ groups: next, base: form.value?.base ?? row.revision });
+  const close = () => {
+    form.clear();
+    saver.renew();
+    saver.setError(null);
+  };
+  // Someone else recorded this item after this form was opened. Their result is shown above; nothing is replaced until this person chooses to.
+  const overtaken = open && form.value!.base !== row.revision;
+  const state = saver.busy ? "saving" : "idle";
+  const message = saver.error;
   const total = groups.reduce((sum, group) => sum + group.quantity, 0);
   const over = total > item.quantity;
   const id = `inspect-${item.id}`;
 
   const patch = (index: number, change: Partial<Draft>) =>
-    setGroups((current) =>
-      current.map((group, i) => {
+    setGroups(
+      groups.map((group, i) => {
         if (i !== index) return group;
         const next = { ...group, ...change };
         // A missing unit cannot have been tested: keep the two facts consistent as the choice is made.
@@ -286,23 +303,25 @@ function InspectRow({ row, editable, selected, onSelect, ensureInspection, onSav
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (state === "saving" || over) return;
-    setState("saving");
-    setMessage(null);
+    if (saver.busy || over) return;
+    let inspectionId: string;
     try {
-      await write("inspection.observe", { inspectionId: await ensureInspection(), itemId: item.id, groups }, requestId.current);
-      requestId.current = newRequestId();
-      setState("idle");
-      setOpen(false);
-      await onSaved();
+      inspectionId = await ensureInspection();
     } catch (failure) {
-      setState("failed");
-      setMessage(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Couldn't reach the host. What you entered is kept. Try again.");
+      saver.setError(saveFailureText(failure));
+      return;
     }
+    const outcome = await saver.save("inspection.observe", { inspectionId, itemId: item.id, expectedRevision: row.revision, groups });
+    if (outcome.ok) {
+      form.clear();
+      await onSaved();
+      return;
+    }
+    const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
+    if (code === "VERSION_CONFLICT" || code === "EARLIER_SAVE") await onSaved(); // show what is saved now; the unsaved result stays in the form
   }
-
   return (
-    <li className="card inspect-row" data-checked={row.uncheckedQuantity === 0 || undefined} data-item={item.tag}>
+    <li className="card inspect-row" data-checked={(row.uncheckedQuantity === 0 && row.overQuantity === 0) || undefined} data-item={item.tag}>
       <div className="inspect-head">
         {editable && !row.current && row.previous?.canConfirm && (
           <input type="checkbox" className="inspect-select" checked={selected} onChange={(event) => onSelect(event.target.checked)} aria-label={`Select ${item.name} ${item.tag} to confirm unchanged`} />
@@ -313,7 +332,7 @@ function InspectRow({ row, editable, selected, onSelect, ensureInspection, onSav
           <span className="muted">{[isGroup ? `${item.quantity} units` : null, item.model, item.location].filter(Boolean).join(", ")}</span>
         </div>
         {editable && (
-          <button type="button" className={row.current ? "button small" : "button primary small"} onClick={() => { setGroups(start()); setOpen(!open); }} aria-expanded={open} aria-controls={`${id}-form`} aria-label={`${row.current ? "Change the result for" : "Record"} ${item.name} ${item.tag}`}>
+          <button type="button" className={row.current ? "button small" : "button primary small"} onClick={() => (open ? close() : form.set({ groups: start(), base: row.revision }))} aria-expanded={open} aria-controls={`${id}-form`} aria-label={`${row.current ? "Change the result for" : "Record"} ${item.name} ${item.tag}`}>
             {row.current ? "Change" : "Record"}
           </button>
         )}
@@ -327,6 +346,16 @@ function InspectRow({ row, editable, selected, onSelect, ensureInspection, onSav
             {row.current.carried ? ", confirmed unchanged" : ""}
             {row.uncheckedQuantity > 0 ? `. ${row.uncheckedQuantity} not checked yet` : ""}
           </span>
+          {row.overQuantity > 0 && (
+            <span className="status-chip" data-tone="bad">
+              <Icon name="warning" size={16} /> {item.quantity + row.overQuantity} units were recorded, but this record now holds {item.quantity}. Record what is there now.
+            </span>
+          )}
+          {row.departed && (
+            <span className="status-chip" data-tone="warn">
+              <Icon name="info" size={16} /> This item {row.departed} since it was checked. Its result stays in the report but is not counted.
+            </span>
+          )}
         </p>
       ) : (
         <p className="inspect-result" data-testid="result">
@@ -415,6 +444,11 @@ function InspectRow({ row, editable, selected, onSelect, ensureInspection, onSav
               </p>
             </>
           )}
+          {overtaken && (
+            <p className="notice" role="alert">
+              <Icon name="info" /> Someone else recorded this item after you started. Their result is shown above. Yours is not saved: save it to replace theirs, or cancel.
+            </p>
+          )}
           {message && (
             <p className="error-text" role="alert">
               {message}
@@ -422,9 +456,9 @@ function InspectRow({ row, editable, selected, onSelect, ensureInspection, onSav
           )}
           <div className="actions">
             <button type="submit" className="button primary" disabled={state === "saving" || over}>
-              {state === "saving" ? "Saving…" : "Save result"}
+              {state === "saving" ? "Saving…" : overtaken ? "Replace with my result" : "Save result"}
             </button>
-            <button type="button" className="button quiet" onClick={() => setOpen(false)}>
+            <button type="button" className="button quiet" onClick={close}>
               Cancel
             </button>
           </div>

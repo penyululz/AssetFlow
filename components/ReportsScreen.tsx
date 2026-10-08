@@ -1,20 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, newRequestId, read, write } from "@/lib/client/api";
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, read } from "@/lib/client/api";
+import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { RevisionMeta, WeekReport } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
+import { PeriodForm } from "./PeriodScreen";
 import { GroupSummary } from "./WeekScreen";
 
-const failureText = (error: unknown) =>
-  error instanceof ApiError
-    ? error.code === "VERSION_CONFLICT"
-      ? "This week changed while you were reading it. The latest version is now shown; check it and decide again."
-      : (error.issues[0]?.message ?? error.message)
-    : "Could not confirm whether this was saved. Try again: the same request is sent, so it cannot be applied twice.";
+const failureText = saveFailureText;
 
 const STATUS: Record<WeekReport["summary"]["status"], { label: string; tone: string; icon: IconName }> = {
   GOOD: { label: "Good", tone: "good", icon: "check" },
@@ -24,6 +21,10 @@ const STATUS: Record<WeekReport["summary"]["status"], { label: string; tone: str
 };
 const DECISION: Record<string, { label: string; tone: string }> = { approved: { label: "Approved", tone: "good" }, returned: { label: "Returned for changes", tone: "warn" } };
 const RESULT = { pass: "Pass", fail: "Fail", na: "Not applicable" } as const;
+const ACTIVITY: Record<string, string> = {
+  issue_raised: "Issue reported", issue_partly_resolved: "Issue partly resolved", issue_resolved: "Issue resolved", issue_reopened: "Issue reopened",
+  work_created: "Work order created", work_progress: "Work order updated", work_completed: "Work completed", work_cancelled: "Work cancelled", work_reopened: "Work reopened",
+};
 
 /** The body of a weekly report. The preview and the stored, reviewed report are drawn by this one component from the same data shape. */
 export function ReportView({ report }: { report: WeekReport }) {
@@ -95,7 +96,10 @@ export function ReportView({ report }: { report: WeekReport }) {
                   </td>
                   <td data-label="Item">{row.item.name}</td>
                   <td data-label="Units" className="num">{row.item.quantity}</td>
-                  <td data-label="This week">{row.current ? <GroupSummary groups={row.current.groups} total={row.item.quantity} /> : <span className="muted">Not checked this week</span>}</td>
+                  <td data-label="This week">
+                    {row.current ? <GroupSummary groups={row.current.groups} total={row.item.quantity} /> : <span className="muted">Not checked this week</span>}
+                    {row.departed && <span className="muted"> This item {row.departed} after it was checked; it is not counted in the figures.</span>}
+                  </td>
                   <td data-label="Checked">{row.current ? `${formatDate(row.current.checkedAt)}, ${row.current.checkedBy}${row.current.carried ? " (confirmed unchanged)" : ""}` : ""}</td>
                 </tr>
               ))}
@@ -106,12 +110,43 @@ export function ReportView({ report }: { report: WeekReport }) {
 
       <section className="card stack" aria-labelledby="work-title">
         <h2 id="work-title">Maintenance and incidents</h2>
-        {report.issues.length === 0 && report.workOrders.length === 0 && (
+        {report.issues.length === 0 && report.workOrders.length === 0 && (report.activity ?? []).length === 0 && (
           <p className={report.noIncidentsDeclared ? undefined : "muted"}>{report.noIncidentsDeclared ? "Confirmed: no maintenance or incidents to report this week." : "Nothing recorded."}</p>
+        )}
+        {(report.activity ?? []).length > 0 && (
+          <>
+            <h3>During the week ({report.activity!.length})</h3>
+            <table className="plain-table" data-testid="report-activity">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">What happened</th>
+                  <th scope="col">Item</th>
+                  <th scope="col">Details</th>
+                  <th scope="col">By</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.activity!.map((line, index) => (
+                  <tr key={index}>
+                    <td data-label="Date">{formatDate(line.on)}</td>
+                    <td data-label="What happened">
+                      {ACTIVITY[line.kind] ?? line.kind} <span className="muted">{line.ref}</span>
+                    </td>
+                    <td data-label="Item">
+                      <span className="tag small">{line.tag}</span> {line.itemName}
+                    </td>
+                    <td data-label="Details">{line.text}</td>
+                    <td data-label="By">{line.by}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
         )}
         {report.issues.length > 0 && (
           <>
-            <h3>Open issues ({report.issues.length})</h3>
+            <h3>Open issues at the end of the week ({report.issues.length})</h3>
             <table className="plain-table">
               <thead>
                 <tr>
@@ -318,6 +353,11 @@ export function ReportsScreen() {
               </table>
             )}
           </section>
+          <section className="card stack" aria-labelledby="period-title">
+            <h2 id="period-title">Report for a month or another period</h2>
+            <p className="muted">Brings a lab&apos;s weekly reports together and reconciles its issues and work orders from the first day to the last.</p>
+            <PeriodForm />
+          </section>
           <section className="card stack" aria-labelledby="history-title">
             <h2 id="history-title">Submitted reports</h2>
             {data.history.length === 0 ? (
@@ -340,10 +380,14 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
   const shell = useShell();
   const [data, setData] = useState<{ meta: RevisionMeta; report: WeekReport } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [comment, setComment] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const requestId = useRef(newRequestId());
+  // A comment being written, and a decision whose outcome is not known yet, are kept if the reviewer leaves this page.
+  const reviewKey = `review:${inspectionId}`;
+  const commentKept = useKept(shell.user.id, reviewKey, "");
+  const saver = useSaver(shell.user.id, reviewKey);
+  const comment = commentKept.value;
+  const setComment = commentKept.set;
+  const busy = saver.busy;
+  const saveError = saver.error;
 
   const load = useCallback(async () => {
     try {
@@ -357,22 +401,15 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
 
   async function decide(decision: "approved" | "returned") {
     if (!data || busy) return;
-    setBusy(true);
-    setSaveError(null);
-    try {
-      await write("inspection.review", { inspectionId, expectedVersion: data.meta.inspectionVersion, decision, comment }, requestId.current);
-      requestId.current = newRequestId();
+    const outcome = await saver.save("inspection.review", { inspectionId, expectedVersion: data.meta.inspectionVersion, decision, comment });
+    if (outcome.ok) {
+      commentKept.clear();
       shell.toast({ message: decision === "approved" ? `Approved ${data.meta.ref}.` : `Returned ${data.meta.ref} for changes.` });
       await load();
-    } catch (failure) {
-      setSaveError(failureText(failure));
-      if (failure instanceof ApiError) {
-        requestId.current = newRequestId();
-        if (failure.code === "VERSION_CONFLICT") await load();
-      }
-    } finally {
-      setBusy(false);
+      return;
     }
+    const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
+    if (code === "VERSION_CONFLICT" || code === "EARLIER_SAVE") await load(); // show the report as it stands now; the comment stays
   }
 
   if (error && !data) {

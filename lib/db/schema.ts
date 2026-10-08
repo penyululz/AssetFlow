@@ -662,6 +662,7 @@ export const checklistResponses = pgTable(
       .notNull()
       .references(() => users.id),
     checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+    version: integer("version").notNull().default(1),
   },
   (t) => [uniqueIndex("checklist_responses_item_uq").on(t.inspectionId, t.itemKey), check("checklist_responses_result_ck", sql`${t.result} in ('pass','fail','na')`)],
 );

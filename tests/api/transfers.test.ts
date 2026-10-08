@@ -154,8 +154,8 @@ describe("transfer rules", () => {
     const receipt = { id: order.transfer.id, expectedVersion: order.transfer.version, lines: [{ lineId: order.transfer.lines[0]!.id, quantity: 1 }] };
     expect((await failure(mutate(t.db, sender, "transfer.receive", receipt))).status).toBe(403);
     expect((await failure(getTransfer(t.db, other, order.transfer.id))).status).toBe(403);
-    expect((await listTransfers(t.db, other)).some((row) => row.id === order.transfer.id)).toBe(false);
-    expect((await listTransfers(t.db, receiver)).some((row) => row.id === order.transfer.id)).toBe(true);
+    expect((await listTransfers(t.db, other)).transfers.some((row) => row.id === order.transfer.id)).toBe(false);
+    expect((await listTransfers(t.db, receiver)).transfers.some((row) => row.id === order.transfer.id)).toBe(true);
     const done = await mutate<Order>(t.db, receiver, "transfer.receive", receipt);
     expect(done.transfer.status).toBe("received");
     expect(done.transfer.lines[0]!.receivedBy).toBe("Receiver Rina");

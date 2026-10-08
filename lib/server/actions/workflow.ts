@@ -61,12 +61,14 @@ export async function runSaveTemplate(tx: Tx, actor: Actor, input: TemplateInput
 
 // ---- inspection.answer ------------------------------------------------------
 
-export type AnswerInput = { inspectionId: string; itemKey: string; result: "pass" | "fail" | "na"; note: string | null };
+export type AnswerInput = { inspectionId: string; templateId: string; itemKey: string; expectedVersion: number; result: "pass" | "fail" | "na"; note: string | null };
 
 export function parseAnswer(payload: unknown): AnswerInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: Issue[] = [];
   if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
+  if (!isUuid(source.templateId)) issues.push({ path: "templateId", message: "The checklist is out of date. Reload it and answer again." });
+  if (!Number.isInteger(source.expectedVersion) || (source.expectedVersion as number) < 0) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
   if (typeof source.itemKey !== "string" || !/^c\d{1,3}$/.test(source.itemKey)) issues.push({ path: "itemKey", message: "That check is not on this checklist." });
   if (source.result !== "pass" && source.result !== "fail" && source.result !== "na") issues.push({ path: "result", message: "Choose Pass, Fail or Not applicable." });
   const note = text(source.note);
@@ -74,7 +76,10 @@ export function parseAnswer(payload: unknown): AnswerInput {
     issues.push({ path: "note", message: source.result === "fail" ? "Say what failed." : "Say why it does not apply." });
   }
   if (issues.length) throw validation(issues);
-  return { inspectionId: source.inspectionId as string, itemKey: source.itemKey as string, result: source.result as AnswerInput["result"], note };
+  return {
+    inspectionId: source.inspectionId as string, templateId: source.templateId as string, itemKey: source.itemKey as string,
+    expectedVersion: source.expectedVersion as number, result: source.result as AnswerInput["result"], note,
+  };
 }
 
 /** Pins the lab's current checklist version to this week the first time it is needed. */
@@ -92,15 +97,36 @@ async function pinTemplate(tx: Tx, inspectionId: string, labId: string): Promise
 export async function runAnswer(tx: Tx, actor: Actor, input: AnswerInput) {
   const inspection = await editable(tx, actor, input.inspectionId);
   const template = await pinTemplate(tx, inspection.id, inspection.lab_id);
-  if (!template || !template.items.some((item) => item.key === input.itemKey)) {
+  // Keys are positions (c1, c2 ...), so the same key can be a different question in another version.
+  // The answer is accepted only for the version the person was looking at. Throwing here also undoes
+  // the pin made just above, because the whole request is one transaction.
+  if (!template || template.id !== input.templateId) {
+    throw conflict("CHECKLIST_CHANGED", "The checklist was changed after you opened it, so this answer was not saved. Reload the checklist and answer the questions shown now.");
+  }
+  if (!template.items.some((item) => item.key === input.itemKey)) {
     throw validation([{ path: "itemKey", message: "That check is not on this week's checklist." }]);
   }
-  await tx.execute(sql`
-    insert into checklist_responses (inspection_id, template_id, item_key, result, note, checked_by)
-    values (${inspection.id}, ${template.id}, ${input.itemKey}, ${input.result}, ${input.note}, ${actor.id})
-    on conflict (inspection_id, item_key) do update set result = excluded.result, note = excluded.note, checked_by = excluded.checked_by, checked_at = now(), template_id = excluded.template_id`);
-  await audit(tx, actor, "inspection.answer", "inspection", inspection.id, inspection.lab_id, { itemKey: input.itemKey, result: input.result });
-  return { inspectionId: inspection.id, itemKey: input.itemKey, result: input.result, note: input.note };
+  // A first answer inserts; a change replaces only the version the person saw. Either way a newer answer is never overwritten unseen.
+  const saved =
+    input.expectedVersion === 0
+      ? rows<{ version: number }>(
+          await tx.execute(sql`
+            insert into checklist_responses (inspection_id, template_id, item_key, result, note, checked_by)
+            values (${inspection.id}, ${template.id}, ${input.itemKey}, ${input.result}, ${input.note}, ${actor.id})
+            on conflict (inspection_id, item_key) do nothing returning version`),
+        )
+      : rows<{ version: number }>(
+          await tx.execute(sql`
+            update checklist_responses set result = ${input.result}, note = ${input.note}, checked_by = ${actor.id}, checked_at = now(), version = version + 1
+            where inspection_id = ${inspection.id} and template_id = ${template.id} and item_key = ${input.itemKey} and version = ${input.expectedVersion}
+            returning version`),
+        );
+  if (saved.length === 0) {
+    throw conflict("VERSION_CONFLICT", "Someone else answered this check after you opened it. Their answer is kept. Look at it, then change it if it is still wrong.");
+  }
+  // Every answer, including each one that is later replaced, stays in the audit trail with its note.
+  await audit(tx, actor, "inspection.answer", "inspection", inspection.id, inspection.lab_id, { itemKey: input.itemKey, result: input.result, note: input.note, templateId: template.id, version: saved[0]!.version });
+  return { inspectionId: inspection.id, itemKey: input.itemKey, result: input.result, note: input.note, version: saved[0]!.version };
 }
 
 // ---- inspection.declare -----------------------------------------------------
@@ -114,6 +140,14 @@ export function parseDeclare(payload: unknown): DeclareInput {
 
 export async function runDeclare(tx: Tx, actor: Actor, input: DeclareInput) {
   const inspection = await editable(tx, actor, input.inspectionId);
+  if (input.noIncidents) {
+    // "Nothing to report" cannot be confirmed while the week has open problems or recorded work, including work finished during it.
+    const week = rows<{ week_ending: string }>(await tx.execute(sql`select to_char(week_ending, 'YYYY-MM-DD') as week_ending from inspections where id = ${inspection.id}`))[0]!;
+    const report = await buildWeekReport(tx, actor, inspection.lab_id, week.week_ending);
+    if (report.issues.length > 0 || report.workOrders.length > 0 || (report.activity ?? []).length > 0) {
+      throw conflict("SOMETHING_TO_REPORT", "There is maintenance or an incident recorded for this week, so this cannot be confirmed. It is already listed in the report.");
+    }
+  }
   await tx.execute(sql`update inspections set no_incidents_declared = ${input.noIncidents} where id = ${inspection.id}`);
   await audit(tx, actor, "inspection.declare", "inspection", inspection.id, inspection.lab_id, { noIncidents: input.noIncidents });
   return { inspectionId: inspection.id, noIncidents: input.noIncidents };

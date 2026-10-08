@@ -69,8 +69,8 @@ test("last week's results are shown as not checked, then confirmed unchanged in 
   const noisy = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Noisy PC"), tracking: "individual" });
   const fresh = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "tool", name: unique("New Meter"), tracking: "individual" });
   const earlier = await mutate<Opened>(admin, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
-  await mutate(admin, "inspection.observe", { inspectionId: earlier.inspection.id, itemId: good.item.id, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
-  await mutate(admin, "inspection.observe", { inspectionId: earlier.inspection.id, itemId: noisy.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
+  await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: good.item.id, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
+  await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: noisy.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
   await admin.dispose();
 
   await signIn(page, tech.login, tech.password);
@@ -113,7 +113,7 @@ test("accessibility: the weekly inspection screen has no WCAG 2.2 AA violations 
   const group = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "tool", name: unique("Axe Screwdriver"), tracking: "group", quantity: 6 });
   const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe PC"), tracking: "individual" });
   const opened = await mutate<Opened>(admin, "inspection.open", { labId: lab.id, weekEnding: thisFriday });
-  await mutate(admin, "inspection.observe", { inspectionId: opened.inspection.id, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "not_working", note: "No power" }] });
+  await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: opened.inspection.id, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "not_working", note: "No power" }] });
   await admin.dispose();
   await signIn(page, ADMIN.login, ADMIN.password);
   await page.goto(`/labs/${lab.id}/week/${thisFriday}`);

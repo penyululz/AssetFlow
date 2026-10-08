@@ -13,3 +13,5 @@ export type { WeekView, WeekRow, ObservedGroup, Presence, Condition } from "@/li
 export type { RefOption, RefField } from "@/lib/server/reference";
 export type { Issue as TrackedIssue, WorkOrder, IssueSummary } from "@/lib/server/issues";
 export type { WeekReport, RevisionMeta, ChecklistItem, ChecklistAnswer, Gap } from "@/lib/server/reports";
+export type { ActivityLine } from "@/lib/server/asof";
+export type { PeriodReport, PeriodWeek } from "@/lib/server/period";

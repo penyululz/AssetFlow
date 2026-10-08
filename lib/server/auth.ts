@@ -72,11 +72,22 @@ export async function signIn(db: Db, input: { login: string; password: string; i
   await db.execute(sql`insert into login_attempts (login_lower, ip, success) values (${loginLower}, ${input.ip}, ${success})`);
   if (!success || !user) throw wrong;
 
+  // The password was checked against a hash read a moment ago. A reset may have happened since, and it
+  // revokes sessions: so the account is locked and read again, and the session is created only if the
+  // hash that was verified is still the current one.
   const token = randomBytes(32).toString("base64url");
-  await db.execute(sql`
-    insert into sessions (token_hash, user_id, expires_at)
-    values (${tokenHash(token)}, ${user.id}, now() + make_interval(days => ${SESSION_ABSOLUTE_DAYS}))`);
-  return { token, user: toActor(user) };
+  const current = await db.transaction(async (tx) => {
+    const now = rows<UserRow>(
+      await tx.execute(sql`select id, name, login, role, must_change_password, password_hash, active from users where id = ${user.id} for update`),
+    )[0];
+    if (!now?.active || now.password_hash !== user.password_hash) return null;
+    await tx.execute(sql`
+      insert into sessions (token_hash, user_id, expires_at)
+      values (${tokenHash(token)}, ${now.id}, now() + make_interval(days => ${SESSION_ABSOLUTE_DAYS}))`);
+    return now;
+  });
+  if (!current) throw wrong;
+  return { token, user: toActor(current) };
 }
 
 /** Resolves a session cookie to its user and slides the idle timer. Null when expired, revoked or unknown. */
@@ -107,7 +118,14 @@ export async function changePassword(db: Db, actor: Actor, input: { current: str
   if (input.next === input.current) throw validation([{ path: "next", message: "Choose a password you have not used here." }]);
   const nextHash = await hashPassword(input.next);
   await db.transaction(async (tx) => {
-    await tx.execute(sql`update users set password_hash = ${nextHash}, must_change_password = false where id = ${actor.id}`);
+    // Only replaces the password that was just verified. If an administrator reset it in the meantime,
+    // nothing is changed and the reset stands.
+    const changed = rows<{ id: string }>(
+      await tx.execute(sql`
+        update users set password_hash = ${nextHash}, must_change_password = false
+        where id = ${actor.id} and active and password_hash = ${user.password_hash} returning id`),
+    );
+    if (changed.length === 0) throw validation([{ path: "current", message: "The password was changed while you were here. Sign in again with the new one." }]);
     await tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id) values (${actor.id}, 'user.password_change', 'user', ${actor.id})`);
   });
 }

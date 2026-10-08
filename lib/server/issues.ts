@@ -24,6 +24,8 @@ export type Issue = {
   ageDays: number;
   version: number;
   events: { kind: string; quantity: number | null; note: string | null; actor: string; at: string }[];
+  /** Position of this row in the list order. Pass the last one back as `after` to get the next page. */
+  cursor: string;
 };
 
 export type WorkOrder = {
@@ -55,7 +57,14 @@ export type WorkOrder = {
   completedAt: string | null;
   version: number;
   events: { from: string | null; to: string; note: string | null; actor: string; at: string }[];
+  /** Position of this row in the list order. Pass the last one back as `after` to get the next page. */
+  cursor: string;
 };
+
+/** Cuts a list fetched with one extra row into a page and the cursor for the next one. */
+export function page<T extends { cursor: string }>(list: T[], limit: number): { rows: T[]; nextCursor: string | null } {
+  return list.length > limit ? { rows: list.slice(0, limit), nextCursor: list[limit - 1]!.cursor } : { rows: list, nextCursor: null };
+}
 
 const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
 const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => sql`${id}::uuid`), sql`, `)})`;
@@ -68,7 +77,8 @@ async function labScope(db: Tx, actor: Actor, labId?: string): Promise<SQL | nul
   return scope.length ? sql`i.lab_id in ${uuids(scope)}` : null;
 }
 
-export type IssueQuery = { labId?: string; itemId?: string; status?: "open" | "resolved"; asOf?: string; ids?: string[] };
+/** Without `limit` every matching issue is returned. Screens pass a limit and page with `after`. */
+export type IssueQuery = { labId?: string; itemId?: string; status?: "open" | "resolved"; asOf?: string; ids?: string[]; after?: string; limit?: number };
 
 export async function listIssues(db: Tx, actor: Actor, query: IssueQuery): Promise<Issue[]> {
   const scope = await labScope(db, actor, query.labId);
@@ -82,13 +92,17 @@ export async function listIssues(db: Tx, actor: Actor, query: IssueQuery): Promi
     // As of a report date: identified on or before it, and not yet resolved on it.
     filters.push(sql`s.first_identified <= ${asOf}::date and (s.resolved_at is null or (s.resolved_at at time zone 'Asia/Kuala_Lumpur')::date > ${asOf}::date)`);
   }
+  const after = /^(\d{4}-\d{2}-\d{2})\|(\d{1,9})$/.exec(query.after ?? "");
+  if (after) filters.push(sql`(s.first_identified, s.number) > (${after[1]}::date, ${Number(after[2])})`);
+  const limit = query.limit ? sql`limit ${Math.min(Math.max(query.limit, 1), 501)}` : sql``;
   const found = rows<Omit<Issue, "events" | "issueTypes" | "outstandingQuantity">>(
     await db.execute(sql`
       select s.id, 'ISS-' || lpad(s.number::text, 5, '0') as ref, s.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
+        to_char(s.first_identified, 'YYYY-MM-DD') || '|' || s.number as cursor,
         s.summary, s.affected_quantity as "affectedQuantity", s.resolved_quantity as "resolvedQuantity", s.status,
         to_char(s.first_identified, 'YYYY-MM-DD') as "firstIdentified", (${asOf}::date - s.first_identified) as "ageDays", s.version
       from issues s join items i on i.id = s.item_id join item_names n on n.id = i.name_id
-      where ${sql.join(filters, sql` and `)} order by s.first_identified, s.number limit 500`),
+      where ${sql.join(filters, sql` and `)} order by s.first_identified, s.number ${limit}`),
   );
   if (found.length === 0) return [];
   const ids = uuids(found.map((issue) => issue.id));
@@ -117,7 +131,11 @@ export type WorkOrderQuery = {
   statusIds?: string[];
   open?: boolean;
   ids?: string[];
+  /** Without `limit` every matching work order is returned. Screens pass a limit and page with `after`. */
+  after?: string;
+  limit?: number;
 };
+const NO_DUE = "9999-12-31";
 
 export async function listWorkOrders(db: Tx, actor: Actor, query: WorkOrderQuery): Promise<WorkOrder[]> {
   const scope = await labScope(db, actor, query.labId);
@@ -129,9 +147,13 @@ export async function listWorkOrders(db: Tx, actor: Actor, query: WorkOrderQuery
   if (query.statusIds?.length) filters.push(sql`w.status_id in ${uuids(query.statusIds)}`);
   if (query.open) filters.push(sql`(st.seed_key is null or st.seed_key not in (${sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `)}))`);
   if (query.ids) filters.push(query.ids.length ? sql`w.id in ${uuids(query.ids)}` : sql`false`);
+  const after = /^(-?\d{1,9})\|(\d{4}-\d{2}-\d{2})\|(\d{1,9})$/.exec(query.after ?? "");
+  if (after) filters.push(sql`(pr.sort_order, coalesce(w.due_date, ${NO_DUE}::date), w.number) > (${Number(after[1])}, ${after[2]}::date, ${Number(after[3])})`);
+  const limit = query.limit ? sql`limit ${Math.min(Math.max(query.limit, 1), 501)}` : sql``;
   const found = rows<Omit<WorkOrder, "events" | "actions">>(
     await db.execute(sql`
       select w.id, 'WO-' || lpad(w.number::text, 5, '0') as ref, w.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
+        pr.sort_order || '|' || to_char(coalesce(w.due_date, ${NO_DUE}::date), 'YYYY-MM-DD') || '|' || w.number as cursor,
         w.issue_id as "issueId", case when s.id is null then null else 'ISS-' || lpad(s.number::text, 5, '0') end as "issueRef",
         w.title, w.description, pr.label as priority, w.priority_id as "priorityId", st.label as status, st.seed_key as "statusKey",
         ow.name as owner, w.owner_id as "ownerId", to_char(w.due_date, 'YYYY-MM-DD') as "dueDate", w.hold_reason as "holdReason",
@@ -140,7 +162,7 @@ export async function listWorkOrders(db: Tx, actor: Actor, query: WorkOrderQuery
       from work_orders w join items i on i.id = w.item_id join item_names n on n.id = i.name_id
         join ref_options pr on pr.id = w.priority_id join ref_options st on st.id = w.status_id
         left join issues s on s.id = w.issue_id left join users ow on ow.id = w.owner_id left join users cb on cb.id = w.completed_by
-      where ${sql.join(filters, sql` and `)} order by pr.sort_order, w.due_date nulls last, w.number limit 500`),
+      where ${sql.join(filters, sql` and `)} order by pr.sort_order, coalesce(w.due_date, ${NO_DUE}::date), w.number ${limit}`),
   );
   if (found.length === 0) return [];
   const ids = uuids(found.map((order) => order.id));
@@ -173,13 +195,22 @@ export type IssueSummary = {
 /** Counts for a lab or an item. Issue counts and item counts are different measures and are reported separately. */
 export async function issueSummary(db: Db, actor: Actor, query: { labId?: string; itemId?: string; asOf?: string }): Promise<IssueSummary> {
   const asOf = isDate(query.asOf) ? query.asOf : todayIn();
-  const open = await listIssues(db, actor, { labId: query.labId, itemId: query.itemId, status: "open" });
-  const orders = await listWorkOrders(db, actor, { labId: query.labId, itemId: query.itemId, open: true });
-  return {
-    openIssues: open.length,
-    distinctItems: new Set(open.map((issue) => issue.itemId)).size,
-    openWorkOrders: orders.length,
-    highestOpenPriority: orders[0]?.priority ?? null, // already sorted most urgent first
-    overdueWorkOrders: orders.filter((order) => order.dueDate !== null && order.dueDate < asOf).length,
-  };
+  const scope = await labScope(db, actor, query.labId);
+  if (!scope) return { openIssues: 0, distinctItems: 0, openWorkOrders: 0, highestOpenPriority: null, overdueWorkOrders: 0 };
+  // Counted by the database over everything in scope, never from a page of a list.
+  const issues = rows<{ openIssues: number; distinctItems: number }>(
+    await db.execute(sql`
+      select count(*)::int as "openIssues", count(distinct s.item_id)::int as "distinctItems"
+      from issues s join items i on i.id = s.item_id
+      where ${scope} and s.status = 'open' ${query.itemId ? sql`and s.item_id = ${query.itemId}` : sql``}`),
+  )[0]!;
+  const orders = rows<{ openWorkOrders: number; overdueWorkOrders: number; highestOpenPriority: string | null }>(
+    await db.execute(sql`
+      select count(*)::int as "openWorkOrders", (count(*) filter (where w.due_date < ${asOf}::date))::int as "overdueWorkOrders",
+        (array_agg(pr.label order by pr.sort_order))[1] as "highestOpenPriority"
+      from work_orders w join items i on i.id = w.item_id join ref_options pr on pr.id = w.priority_id join ref_options st on st.id = w.status_id
+      where ${scope} and (st.seed_key is null or st.seed_key not in (${sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `)}))
+        ${query.itemId ? sql`and w.item_id = ${query.itemId}` : sql``}`),
+  )[0]!;
+  return { ...issues, ...orders };
 }

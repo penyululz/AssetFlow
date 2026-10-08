@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, newRequestId, read, write } from "@/lib/client/api";
+import { ApiError, read } from "@/lib/client/api";
+import { useKept, useSaver } from "@/lib/client/save";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { IssueSummary, RefOption, TrackedIssue, WorkOrder } from "@/lib/client/types";
 import { COMPLETED, NEEDS_REASON, REOPEN_TO, TRANSITIONS } from "@/lib/client/work-status";
@@ -36,28 +37,54 @@ export function ActionsScreen({ item }: { item?: Target }) {
   const [owners, setOwners] = useState<{ id: string; name: string }[]>([]);
   const [lists, setLists] = useState<Lists | null>(null);
   const [filter, setFilter] = useState({ lab: "", priority: "", status: "", open: true });
-  const [open, setOpen] = useState<{ kind: "issue" | "order" | "resolve" | "reopenIssue" | "step" | "reopenOrder"; id?: string; to?: string; issueId?: string } | null>(null);
+  // Which form is open is kept with its contents, so leaving this page and coming back shows the unsaved form again.
+  type OpenForm = { kind: "issue" | "order" | "resolve" | "reopenIssue" | "step" | "reopenOrder"; id?: string; to?: string; issueId?: string };
+  const openKept = useKept<OpenForm | null>(shell.user.id, `actions:open:${item?.id ?? "all"}`, null);
+  const open = openKept.value;
+  const setOpen = (next: OpenForm | null) => (next ? openKept.set(next) : openKept.clear());
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [more, setMore] = useState<{ issues: string | null; orders: string | null }>({ issues: null, orders: null });
 
+  const scope = item ? `item=${item.id}` : `lab=${filter.lab}`;
+  const issuesUrl = `/api/issues?${scope}${item || !filter.open ? "" : "&status=open"}`;
+  // An item's own page shows all of its work, finished or not; the "open only" filter belongs to the Actions list.
+  const ordersUrl = `/api/workorders?${scope}&priority=${filter.priority}&status=${filter.status}${!item && filter.open && !filter.status ? "&open=1" : ""}`;
   const load = useCallback(async () => {
-    const scope = item ? `item=${item.id}` : `lab=${filter.lab}`;
     try {
       const [a, b] = await Promise.all([
-        read<{ issues: TrackedIssue[]; summary: IssueSummary }>(`/api/issues?${scope}${item || !filter.open ? "" : "&status=open"}`),
-        read<{ workOrders: WorkOrder[]; owners: { id: string; name: string }[] }>(`/api/workorders?${scope}&priority=${filter.priority}&status=${filter.status}${filter.open && !filter.status ? "&open=1" : ""}`),
+        read<{ issues: TrackedIssue[]; nextCursor: string | null; summary: IssueSummary }>(issuesUrl),
+        read<{ workOrders: WorkOrder[]; nextCursor: string | null; owners: { id: string; name: string }[] }>(ordersUrl),
       ]);
       setIssues(a.issues);
       setSummary(a.summary);
       setOrders(b.workOrders);
       setOwners(b.owners);
+      setMore({ issues: a.nextCursor, orders: b.nextCursor });
       setLoadError(null);
     } catch (error) {
       setLoadError(failureText(error));
       setIssues((current) => current ?? []);
       setOrders((current) => current ?? []);
     }
-  }, [item, filter]);
+  }, [issuesUrl, ordersUrl]);
   useEffect(() => void load(), [load]);
+
+  /** The lists come 100 at a time. The counts at the top are of everything, so they do not depend on how much is shown. */
+  async function showMore(which: "issues" | "orders") {
+    try {
+      if (which === "issues" && more.issues) {
+        const next = await read<{ issues: TrackedIssue[]; nextCursor: string | null }>(`${issuesUrl}&after=${encodeURIComponent(more.issues)}`);
+        setIssues((current) => [...(current ?? []), ...next.issues]);
+        setMore((current) => ({ ...current, issues: next.nextCursor }));
+      } else if (which === "orders" && more.orders) {
+        const next = await read<{ workOrders: WorkOrder[]; nextCursor: string | null }>(`${ordersUrl}&after=${encodeURIComponent(more.orders)}`);
+        setOrders((current) => [...(current ?? []), ...next.workOrders]);
+        setMore((current) => ({ ...current, orders: next.nextCursor }));
+      }
+    } catch (error) {
+      setLoadError(failureText(error));
+    }
+  }
   useEffect(() => {
     read<{ options: RefOption[] }>("/api/reference?field=issue_types,required_actions,priority,work_status")
       .then(({ options }) => {
@@ -173,7 +200,7 @@ export function ActionsScreen({ item }: { item?: Target }) {
           )}
         </div>
         {open?.kind === "order" && item && lists && (
-          <OrderForm item={item} lists={lists} owners={owners} issues={(issues ?? []).filter((issue) => issue.status === "open")} issueId={open.issueId} onCancel={() => setOpen(null)} onSaved={(order) => done(`Created ${order.ref}.`)} />
+          <OrderForm item={item} lists={lists} owners={owners} issues={(issues ?? []).filter((issue) => issue.status === "open")} issueId={open.issueId} onCancel={() => setOpen(null)} onStale={load} onSaved={(order) => done(`Created ${order.ref}.`)} />
         )}
         {orders === null ? (
           <div className="skeleton" aria-busy="true" aria-label="Loading work orders" />
@@ -248,6 +275,11 @@ export function ActionsScreen({ item }: { item?: Target }) {
             })}
           </ul>
         )}
+        {more.orders && (
+          <button type="button" className="button start" onClick={() => void showMore("orders")}>
+            Show more work orders
+          </button>
+        )}
       </section>
 
       <section aria-labelledby="issues-title" className="stack">
@@ -259,7 +291,7 @@ export function ActionsScreen({ item }: { item?: Target }) {
             </button>
           )}
         </div>
-        {open?.kind === "issue" && item && lists && <IssueForm item={item} lists={lists} onCancel={() => setOpen(null)} onSaved={(issue) => done(`Recorded ${issue.ref}.`)} />}
+        {open?.kind === "issue" && item && lists && <IssueForm item={item} lists={lists} onCancel={() => setOpen(null)} onStale={load} onSaved={(issue) => done(`Recorded ${issue.ref}.`)} />}
         {issues === null ? (
           <div className="skeleton" aria-busy="true" aria-label="Loading issues" />
         ) : issues.length === 0 ? (
@@ -325,33 +357,37 @@ export function ActionsScreen({ item }: { item?: Target }) {
             ))}
           </ul>
         )}
+        {more.issues && (
+          <button type="button" className="button start" onClick={() => void showMore("issues")}>
+            Show more issues
+          </button>
+        )}
       </section>
     </div>
   );
 }
 
 /** Shared save handling: keeps the same request ID while the outcome is unknown. */
-function useSave() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const requestId = useRef(newRequestId());
-  async function save<T>(action: string, payload: unknown, onSaved: (result: T) => void, onStale?: () => void) {
-    setBusy(true);
-    setError(null);
-    try {
-      onSaved(await write<T>(action, payload, requestId.current));
-    } catch (failure) {
-      setError(failureText(failure));
-      if (failure instanceof ApiError) {
-        requestId.current = newRequestId();
-        if (failure.code === "VERSION_CONFLICT") onStale?.();
-      }
-      setBusy(false);
+function useSave(key: string) {
+  const shell = useShell();
+  const saver = useSaver(shell.user.id, key);
+  /**
+   * `saved` clears the form's kept entries before the caller moves on. When the record turns out to have
+   * changed, or an earlier attempt turns out to have been saved, `onStale` reloads the list so the person
+   * sees what is really there before deciding what to do next. Their entries stay in the form.
+   */
+  async function save<T>(action: string, payload: unknown, onSaved: (result: T) => void, onStale?: () => void, saved?: () => void) {
+    const outcome = await saver.save<T>(action, payload);
+    if (outcome.ok) {
+      saved?.();
+      onSaved(outcome.result);
+      return;
     }
+    const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
+    if (code === "VERSION_CONFLICT" || code === "EARLIER_SAVE") onStale?.();
   }
-  return { busy, error, save };
+  return { busy: saver.busy, error: saver.error, save, abandon: saver.renew, userId: shell.user.id };
 }
-
 function Checks({ legend, options, chosen, onChange }: { legend: string; options: RefOption[]; chosen: string[]; onChange: (ids: string[]) => void }) {
   return (
     <fieldset className="field">
@@ -368,19 +404,27 @@ function Checks({ legend, options, chosen, onChange }: { legend: string; options
   );
 }
 
-function IssueForm({ item, lists, onCancel, onSaved }: { item: Target; lists: Lists; onCancel: () => void; onSaved: (issue: TrackedIssue) => void }) {
-  const { busy, error, save } = useSave();
-  const [summary, setSummary] = useState("");
-  const [types, setTypes] = useState<string[]>([]);
-  const [affected, setAffected] = useState(1);
-  const [first, setFirst] = useState(todayIn());
+function IssueForm({ item, lists, onCancel, onSaved, onStale }: { item: Target; lists: Lists; onCancel: () => void; onSaved: (issue: TrackedIssue) => void; onStale: () => void }) {
+  const key = `actions:issue:${item.id}`;
+  const { busy, error, save, abandon, userId } = useSave(key);
+  const kept = useKept(userId, key, { summary: "", types: [] as string[], affected: 1, first: todayIn() });
+  const { summary, types, affected, first } = kept.value;
+  const setSummary = (value: string) => kept.set({ ...kept.value, summary: value });
+  const setTypes = (value: string[]) => kept.set({ ...kept.value, types: value });
+  const setAffected = (value: number) => kept.set({ ...kept.value, affected: value });
+  const setFirst = (value: string) => kept.set({ ...kept.value, first: value });
+  const cancel = () => {
+    kept.clear();
+    abandon();
+    onCancel();
+  };
   return (
     <form
       className="card stack"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save<{ issue: TrackedIssue }>("issue.create", { itemId: item.id, summary, issueTypeIds: types, affectedQuantity: affected, firstIdentified: first }, (result) => onSaved(result.issue));
+        void save<{ issue: TrackedIssue }>("issue.create", { itemId: item.id, summary, issueTypeIds: types, affectedQuantity: affected, firstIdentified: first }, (result) => onSaved(result.issue), onStale, kept.clear);
       }}
     >
       <h3>Report an issue with {item.name}</h3>
@@ -419,7 +463,7 @@ function IssueForm({ item, lists, onCancel, onSaved }: { item: Target; lists: Li
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : "Record issue"}
         </button>
-        <button type="button" className="button quiet" onClick={onCancel}>
+        <button type="button" className="button quiet" onClick={cancel}>
           Cancel
         </button>
       </div>
@@ -427,17 +471,28 @@ function IssueForm({ item, lists, onCancel, onSaved }: { item: Target; lists: Li
   );
 }
 
-function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved }: { item: Target; lists: Lists; owners: { id: string; name: string }[]; issues: TrackedIssue[]; issueId?: string; onCancel: () => void; onSaved: (order: WorkOrder) => void }) {
-  const { busy, error, save } = useSave();
-  const [form, setForm] = useState({ title: "", issueId: issueId ?? "", priorityId: lists.priorities.find((option) => option.seedKey === "priority.medium")?.id ?? "", ownerId: "", dueDate: "", requiresTest: false });
-  const [actions, setActions] = useState<string[]>([]);
+function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, onStale }: { item: Target; lists: Lists; owners: { id: string; name: string }[]; issues: TrackedIssue[]; issueId?: string; onCancel: () => void; onSaved: (order: WorkOrder) => void; onStale: () => void }) {
+  const key = `actions:order:${item.id}`;
+  const { busy, error, save, abandon, userId } = useSave(key);
+  const kept = useKept(userId, key, {
+    form: { title: "", issueId: issueId ?? "", priorityId: lists.priorities.find((option) => option.seedKey === "priority.medium")?.id ?? "", ownerId: "", dueDate: "", requiresTest: false },
+    actions: [] as string[],
+  });
+  const { form, actions } = kept.value;
+  const setForm = (value: typeof form) => kept.set({ ...kept.value, form: value });
+  const setActions = (value: string[]) => kept.set({ ...kept.value, actions: value });
+  const cancel = () => {
+    kept.clear();
+    abandon();
+    onCancel();
+  };
   return (
     <form
       className="card stack"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save<{ workOrder: WorkOrder }>("workorder.create", { itemId: item.id, ...form, actionIds: actions }, (result) => onSaved(result.workOrder));
+        void save<{ workOrder: WorkOrder }>("workorder.create", { itemId: item.id, ...form, actionIds: actions }, (result) => onSaved(result.workOrder), onStale, kept.clear);
       }}
     >
       <h3>New work order for {item.name}</h3>
@@ -509,7 +564,7 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved }: 
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : "Create work order"}
         </button>
-        <button type="button" className="button quiet" onClick={onCancel}>
+        <button type="button" className="button quiet" onClick={cancel}>
           Cancel
         </button>
       </div>
@@ -518,10 +573,19 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved }: 
 }
 
 function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: WorkOrder; to: string; toLabel: string; onCancel: () => void; onSaved: (order: WorkOrder) => void; onStale: () => void }) {
-  const { busy, error, save } = useSave();
-  const [note, setNote] = useState("");
-  const [outcome, setOutcome] = useState("");
-  const [testResult, setTestResult] = useState(order.testResult ?? "");
+  const key = `actions:step:${order.id}:${to}`;
+  const { busy, error, save, abandon, userId } = useSave(key);
+  // The test result starts from what has been recorded in this cycle of the work; reopening clears it on the host.
+  const kept = useKept(userId, key, { note: "", outcome: "", testResult: order.testResult ?? "" });
+  const { note, outcome, testResult } = kept.value;
+  const setNote = (value: string) => kept.set({ ...kept.value, note: value });
+  const setOutcome = (value: string) => kept.set({ ...kept.value, outcome: value });
+  const setTestResult = (value: string) => kept.set({ ...kept.value, testResult: value });
+  const cancel = () => {
+    kept.clear();
+    abandon();
+    onCancel();
+  };
   const completing = to === COMPLETED;
   const needsReason = NEEDS_REASON.includes(to);
   const id = `step-${order.id}`;
@@ -531,7 +595,7 @@ function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: W
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save<{ workOrder: WorkOrder }>("workorder.transition", { id: order.id, expectedVersion: order.version, to, note, outcome, testResult }, (result) => onSaved(result.workOrder), onStale);
+        void save<{ workOrder: WorkOrder }>("workorder.transition", { id: order.id, expectedVersion: order.version, to, note, outcome, testResult }, (result) => onSaved(result.workOrder), onStale, kept.clear);
       }}
     >
       <h3>{completing ? `Complete ${order.ref}` : `${order.ref}: ${toLabel}`}</h3>
@@ -572,7 +636,7 @@ function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: W
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : completing ? "Complete work order" : `Set to ${toLabel}`}
         </button>
-        <button type="button" className="button quiet" onClick={onCancel}>
+        <button type="button" className="button quiet" onClick={cancel}>
           Cancel
         </button>
       </div>
@@ -581,9 +645,18 @@ function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: W
 }
 
 function ResolveIssueForm({ issue, onCancel, onSaved, onStale }: { issue: TrackedIssue; onCancel: () => void; onSaved: (issue: TrackedIssue) => void; onStale: () => void }) {
-  const { busy, error, save } = useSave();
-  const [quantity, setQuantity] = useState(issue.outstandingQuantity);
-  const [note, setNote] = useState("");
+  const key = `actions:resolve:${issue.id}`;
+  const { busy, error, save, abandon, userId } = useSave(key);
+  const kept = useKept(userId, key, { quantity: issue.outstandingQuantity, note: "" });
+  const quantity = Math.min(kept.value.quantity, Math.max(1, issue.outstandingQuantity));
+  const note = kept.value.note;
+  const setQuantity = (value: number) => kept.set({ ...kept.value, quantity: value });
+  const setNote = (value: string) => kept.set({ ...kept.value, note: value });
+  const cancel = () => {
+    kept.clear();
+    abandon();
+    onCancel();
+  };
   const id = `resolve-issue-${issue.id}`;
   return (
     <form
@@ -591,7 +664,7 @@ function ResolveIssueForm({ issue, onCancel, onSaved, onStale }: { issue: Tracke
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save<{ issue: TrackedIssue }>("issue.resolve", { id: issue.id, expectedVersion: issue.version, quantity, note }, (result) => onSaved(result.issue), onStale);
+        void save<{ issue: TrackedIssue }>("issue.resolve", { id: issue.id, expectedVersion: issue.version, quantity, note }, (result) => onSaved(result.issue), onStale, kept.clear);
       }}
     >
       <h3>Record a resolution for {issue.ref}</h3>
@@ -618,7 +691,7 @@ function ResolveIssueForm({ issue, onCancel, onSaved, onStale }: { issue: Tracke
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : "Record resolution"}
         </button>
-        <button type="button" className="button quiet" onClick={onCancel}>
+        <button type="button" className="button quiet" onClick={cancel}>
           Cancel
         </button>
       </div>
@@ -627,15 +700,23 @@ function ResolveIssueForm({ issue, onCancel, onSaved, onStale }: { issue: Tracke
 }
 
 function ReasonForm({ title, label, action, id, version, button, onCancel, onSaved, onStale }: { title: string; label: string; action: string; id: string; version: number; button: string; onCancel: () => void; onSaved: () => void; onStale: () => void }) {
-  const { busy, error, save } = useSave();
-  const [note, setNote] = useState("");
+  const key = `actions:${action}:${id}`;
+  const { busy, error, save, abandon, userId } = useSave(key);
+  const kept = useKept(userId, key, "");
+  const note = kept.value;
+  const setNote = kept.set;
+  const cancel = () => {
+    kept.clear();
+    abandon();
+    onCancel();
+  };
   return (
     <form
       className="stack inset"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save(action, { id, expectedVersion: version, note }, onSaved, onStale);
+        void save(action, { id, expectedVersion: version, note }, onSaved, onStale, kept.clear);
       }}
     >
       <h3>{title}</h3>
@@ -654,7 +735,7 @@ function ReasonForm({ title, label, action, id, version, button, onCancel, onSav
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : button}
         </button>
-        <button type="button" className="button quiet" onClick={onCancel}>
+        <button type="button" className="button quiet" onClick={cancel}>
           Cancel
         </button>
       </div>

@@ -52,7 +52,7 @@ test("transfer and weekly inspection screens render for review", async ({ page, 
   await mutate(admin, "transfer.close", { id: part.transfer.id, expectedVersion: part.transfer.version, note: "3 boxes, the PC and the screwdrivers did not arrive" });
   const friday = fridayOnOrAfter(todayIn());
   const week = await mutate<{ inspection: { id: string } }>(admin, "inspection.open", { labId: from.id, weekEnding: friday });
-  await mutate(admin, "inspection.observe", {
+  await mutate(admin, "inspection.observe", { expectedRevision: 0,
     inspectionId: week.inspection.id, itemId: stations.item.id,
     groups: [
       { quantity: 19, presence: "present", condition: "working" },
