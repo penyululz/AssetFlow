@@ -6,6 +6,10 @@ import {
 } from "./actions/admin";
 import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
+import {
+  parsePurchaseCancel, parsePurchaseDecide, parsePurchaseOrder, parsePurchaseReceive, parsePurchaseRequest,
+  runPurchaseCancel, runPurchaseDecide, runPurchaseOrder, runPurchaseReceive, runPurchaseRequest,
+} from "./actions/purchases";
 import { parseAttach, parseDetach, runAttach, runDetach } from "./actions/parts";
 import {
   parseLicenceCreate, parseLicenceRef, parseLicenceUpdate, parseSeatAssign, parseSeatRelease,
@@ -76,6 +80,11 @@ const handlers: Record<string, Handler<unknown>> = {
   "seat.release": define({ parse: parseSeatRelease, run: runSeatRelease }),
   "item.attach": define({ parse: parseAttach, run: runAttach }),
   "item.detach": define({ parse: parseDetach, run: runDetach }),
+  "purchase.request": define({ parse: parsePurchaseRequest, run: runPurchaseRequest }),
+  "purchase.decide": define({ parse: parsePurchaseDecide, run: runPurchaseDecide }),
+  "purchase.order": define({ parse: parsePurchaseOrder, run: runPurchaseOrder }),
+  "purchase.receive": define({ parse: parsePurchaseReceive, run: runPurchaseReceive }),
+  "purchase.cancel": define({ parse: parsePurchaseCancel, run: runPurchaseCancel }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
   "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
   "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),

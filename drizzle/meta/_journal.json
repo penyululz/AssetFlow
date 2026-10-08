@@ -120,6 +120,13 @@
       "when": 1791458055183,
       "tag": "0016_parts",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1791458295851,
+      "tag": "0017_procurement",
+      "breakpoints": true
     }
   ]
 }

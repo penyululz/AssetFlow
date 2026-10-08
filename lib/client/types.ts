@@ -17,4 +17,5 @@ export type { ActivityLine } from "@/lib/server/asof";
 export type { Assessment, AssessmentGroup } from "@/lib/server/assessments";
 export type { Checkout, CheckoutRequest } from "@/lib/server/checkouts";
 export type { Licence, Seat } from "@/lib/server/licences";
+export type { Purchase } from "@/lib/server/purchases";
 export type { PeriodReport, PeriodWeek } from "@/lib/server/period";

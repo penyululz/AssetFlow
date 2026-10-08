@@ -973,3 +973,71 @@ export const licenceSeats = pgTable(
     check("licence_seats_holder_ck", sql`(${t.holderKind} = 'user') = (${t.userId} is not null) and (${t.holderKind} = 'item') = (${t.itemId} is not null)`),
   ],
 );
+// A request to buy something for a lab: a part for a repair, more of a supply, new equipment.
+// Asking, deciding, ordering and receiving are separate steps by (usually) different people, and each is kept.
+export const purchaseRequests = pgTable(
+  "purchase_requests",
+  {
+    id: id(),
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    labId: uuid("lab_id")
+      .notNull()
+      .references(() => labs.id),
+    description: text("description").notNull(),
+    // The supply record that deliveries are added to, when the request is for more of an existing supply.
+    itemId: uuid("item_id").references(() => items.id),
+    quantity: integer("quantity").notNull(),
+    unit: text("unit"),
+    reason: text("reason"),
+    issueId: uuid("issue_id").references(() => issues.id),
+    workOrderId: uuid("work_order_id").references(() => workOrders.id),
+    neededBy: date("needed_by"),
+    requesterId: uuid("requester_id")
+      .notNull()
+      .references(() => users.id),
+    status: text("status").notNull().default("requested"),
+    approvedQuantity: integer("approved_quantity"),
+    decidedBy: uuid("decided_by").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    ownerId: uuid("owner_id").references(() => users.id),
+    supplier: text("supplier"),
+    orderReference: text("order_reference"),
+    orderedAt: timestamp("ordered_at", { withTimezone: true }),
+    expectedDate: date("expected_date"),
+    // Price of one unit, in the smallest unit of the currency, as agreed when it was ordered.
+    unitCostMinor: bigint("unit_cost_minor", { mode: "number" }),
+    currency: text("currency"),
+    receivedQuantity: integer("received_quantity").notNull().default(0),
+    closeNote: text("close_note"),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("purchase_requests_lab_idx").on(t.labId, t.status),
+    check("purchase_requests_status_ck", sql`${t.status} in ('requested','approved','rejected','ordered','partly_received','received','cancelled')`),
+    check("purchase_requests_quantity_ck", sql`${t.quantity} >= 1 and ${t.receivedQuantity} >= 0 and (${t.approvedQuantity} is null or (${t.approvedQuantity} >= 1 and ${t.approvedQuantity} <= ${t.quantity} and ${t.receivedQuantity} <= ${t.approvedQuantity}))`),
+    check("purchase_requests_cost_ck", sql`(${t.unitCostMinor} is null) = (${t.currency} is null) and (${t.unitCostMinor} is null or ${t.unitCostMinor} >= 0)`),
+  ],
+);
+
+// Each delivery against a purchase request. Append-only: a later delivery or a later price never rewrites an earlier receipt.
+export const purchaseReceipts = pgTable(
+  "purchase_receipts",
+  {
+    id: id(),
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => purchaseRequests.id),
+    quantity: integer("quantity").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    receivedBy: uuid("received_by")
+      .notNull()
+      .references(() => users.id),
+    note: text("note"),
+    // True when the delivery was added to a supply's stock by this receipt.
+    addedToStock: boolean("added_to_stock").notNull().default(false),
+  },
+  (t) => [index("purchase_receipts_request_idx").on(t.requestId), check("purchase_receipts_quantity_ck", sql`${t.quantity} >= 1`)],
+);
