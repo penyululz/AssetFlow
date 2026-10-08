@@ -1,3 +1,4 @@
+import { customValues, type CustomValue } from "./custom-fields";
 import { sql, type SQL } from "drizzle-orm";
 import type { Kind } from "@/lib/domain/tags";
 import { visibleLabs } from "./access";
@@ -227,6 +228,10 @@ export type ItemDetail = ItemRow & {
   ipAddress: string | null;
   anydeskId: string | null;
   specs: Record<string, string> | null;
+  /** Answers to custom fields as stored, keyed by field ID (for the edit form). */
+  custom: Record<string, string> | null;
+  /** The answers to the fields that apply to it now, with their labels (for showing). */
+  customValues: CustomValue[];
   retireReason: string | null;
   createdBy: string;
   history: { at: string; action: string; actor: string; detail: Record<string, unknown> | null }[];
@@ -240,10 +245,10 @@ export async function requireLabRead(tx: Tx, actor: Actor, labId: string): Promi
 }
 
 export async function getItemDetail(db: Db, actor: Actor, id: string): Promise<ItemDetail> {
-  const found = rows<Omit<ItemDetail, "history">>(
+  const found = rows<Omit<ItemDetail, "history" | "customValues">>(
     await db.execute(sql`
       select ${itemColumns}, to_char(i.purchase_date, 'YYYY-MM-DD') as "purchaseDate", i.notes, i.teaching_use as "teachingUse",
-        i.core_role as "coreRole", i.ip_address as "ipAddress", i.anydesk_id as "anydeskId", i.specs, i.retire_reason as "retireReason", u.name as "createdBy"
+        i.core_role as "coreRole", i.ip_address as "ipAddress", i.anydesk_id as "anydeskId", i.specs, i.custom, i.retire_reason as "retireReason", u.name as "createdBy"
       ${itemJoins} join users u on u.id = i.created_by where i.id = ${id}`),
   )[0];
   if (!found) throw notFound("That item no longer exists.");
@@ -254,7 +259,7 @@ export async function getItemDetail(db: Db, actor: Actor, id: string): Promise<I
       from audit_events e left join users u on u.id = e.actor_id
       where e.entity = 'item' and e.entity_id = ${id} order by e.id desc limit 100`),
   );
-  return { ...found, history };
+  return { ...found, customValues: await customValues(db, found.productTypeId, found.custom), history };
 }
 
 export type Duplicate = { field: "serial" | "ipAddress" | "anydeskId"; id: string | null; tag: string; name: string; labName: string };

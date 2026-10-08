@@ -136,6 +136,8 @@ export const items = pgTable(
     parentId: uuid("parent_id"),
     // Where in the lab it is kept (a room, a store room, a cabinet). Null when not recorded.
     placeId: uuid("place_id"),
+    // Values of the custom fields defined for its product type, keyed by custom field ID.
+    custom: jsonb("custom"),
     id: id(),
     labId: uuid("lab_id")
       .notNull()
@@ -1107,4 +1109,99 @@ export const places = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("places_lab_idx").on(t.labId)],
+);
+
+// An extra field recorded for every item of a product type, a product category or a product group.
+export const customFields = pgTable(
+  "custom_fields",
+  {
+    id: id(),
+    // The product type, category or group it applies to; it applies to everything classified beneath that.
+    scopeId: uuid("scope_id")
+      .notNull()
+      .references(() => refOptions.id),
+    label: text("label").notNull(),
+    kind: text("kind").notNull(),
+    // For a choice field: the allowed answers, in order.
+    choices: jsonb("choices"),
+    required: boolean("required").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    version: version(),
+    archivedAt: archivedAt(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("custom_fields_scope_idx").on(t.scopeId), check("custom_fields_kind_ck", sql`${t.kind} in ('text','number','date','yes_no','choice')`)],
+);
+
+// A file kept by the host (a photo of damage, an imported workbook, a finished export). The bytes are on disk under their SHA-256.
+export const files = pgTable("files", {
+  id: id(),
+  sha256: text("sha256").notNull(),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  // What it was uploaded or produced for: 'assessment', 'import' or 'export'.
+  purpose: text("purpose").notNull(),
+  labId: uuid("lab_id").references(() => labs.id),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id),
+  createdAt: createdAt(),
+});
+
+// Evidence attached to an assessment. It belongs to the assessment's chain, so it stays with every later revision.
+export const assessmentAttachments = pgTable(
+  "assessment_attachments",
+  {
+    id: id(),
+    chainId: uuid("chain_id").notNull(),
+    // The revision that was current when it was added.
+    assessmentId: uuid("assessment_id")
+      .notNull()
+      .references(() => assessments.id),
+    fileId: uuid("file_id")
+      .notNull()
+      .references(() => files.id),
+    caption: text("caption"),
+    addedBy: uuid("added_by")
+      .notNull()
+      .references(() => users.id),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+    // Taking an attachment off an assessment hides it; the file and the record of it are kept.
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedBy: uuid("removed_by").references(() => users.id),
+    removeReason: text("remove_reason"),
+  },
+  (t) => [index("assessment_attachments_chain_idx").on(t.chainId)],
+);
+
+// Long work done by the host away from the request that asked for it: an import, a large export.
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("queued"),
+    labId: uuid("lab_id").references(() => labs.id),
+    // What was asked for. Never changes.
+    payload: jsonb("payload").notNull(),
+    // How far it has got. A job that is interrupted carries on from here.
+    done: integer("done").notNull().default(0),
+    total: integer("total"),
+    state: jsonb("state"),
+    message: text("message"),
+    result: jsonb("result"),
+    error: text("error"),
+    fileId: uuid("file_id").references(() => files.id),
+    cancelRequested: boolean("cancel_requested").notNull().default(false),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [index("jobs_status_idx").on(t.status, t.createdAt), index("jobs_owner_idx").on(t.createdBy, t.createdAt), check("jobs_status_ck", sql`${t.status} in ('queued','running','done','failed','cancelled')`)],
 );

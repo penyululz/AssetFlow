@@ -3,7 +3,7 @@ import { latestAssessments, listAssessments, type Assessment } from "@/lib/serve
 import type { Actor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
 import { listInventory } from "@/lib/server/inventory";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 type Saved = { assessment: Assessment };
@@ -31,6 +31,8 @@ beforeAll(async () => {
   tech = await addUser(t, "technician", "Assess Tech", [lab]);
   stations = (await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Student workstation", tracking: "group", quantity: 25 })).item.id;
   scope = (await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Oscilloscope", tracking: "individual" })).item.id;
+  // These tests date assessments in September; an item can only be assessed at a time when it was registered.
+  await existedSince(t, "2026-01-01", stations, scope);
   for (const row of (await t.owner.query("select seed_key, id from ref_options where seed_key is not null")).rows) opt[row.seed_key] = row.id;
 });
 afterAll(async () => t.close());

@@ -32,10 +32,12 @@ export type DetailValues = {
   specs: Record<string, string>;
   /** The chosen product type; empty means not recorded. */
   productTypeId: string;
+  /** Answers to the custom fields of the product type, keyed by field ID. */
+  custom: Record<string, string>;
 };
 
 export const emptyDetails = (): DetailValues => ({
-  tag: "", location: "", model: "", serial: "", purchaseDate: "", notes: "", teachingUse: "", coreRole: "", ipAddress: "", anydeskId: "", specs: {}, productTypeId: "",
+  tag: "", location: "", model: "", serial: "", purchaseDate: "", notes: "", teachingUse: "", coreRole: "", ipAddress: "", anydeskId: "", specs: {}, productTypeId: "", custom: {},
 });
 
 /** True when the name reads like a computer, so its specification fields are offered without asking. */
@@ -160,6 +162,7 @@ export function OptionalFields({
   return (
     <div className="stack">
       <ClassificationFields productTypeId={values.productTypeId} onChange={(productTypeId) => onChange({ productTypeId })} fieldId={fieldId} error={issueFor("productTypeId")} />
+      <CustomFieldInputs productTypeId={values.productTypeId} values={values.custom} onChange={(custom) => onChange({ custom })} fieldId={fieldId} issueFor={issueFor} />
       <TextField id={fieldId("tag")} label="Tag" hint={tagHint} mono value={values.tag} onChange={(tag) => onChange({ tag })} error={issueFor("tag")} />
       <TextField id={fieldId("location")} label="Location" hint="Where in the lab, for example Row A or the store cupboard." value={values.location} onChange={(location) => onChange({ location })} error={issueFor("location")} />
       <TextField id={fieldId("model")} label="Model" value={values.model} onChange={(model) => onChange({ model })} error={issueFor("model")} />
@@ -300,6 +303,63 @@ export function ClassificationFields({ productTypeId, onChange, fieldId, error }
       <span id={fieldId("productTypeId-note")} className={error ? "field-error" : "hint"} role="status">
         {error ?? cleared ?? "Optional. It describes what the item is, separately from how it is tracked or its condition."}
       </span>
+    </fieldset>
+  );
+}
+
+type CustomFieldDef = { id: string; label: string; kind: "text" | "number" | "date" | "yes_no" | "choice"; choices: string[]; required: boolean; scope: string };
+
+/** The extra fields an administrator has defined for the chosen product type. Nothing is shown when there are none. */
+export function CustomFieldInputs({ productTypeId, values, onChange, fieldId, issueFor }: { productTypeId: string; values: Record<string, string>; onChange: (custom: Record<string, string>) => void; fieldId: (path: string) => string; issueFor: (path: string) => string | undefined }) {
+  const [fields, setFields] = useState<CustomFieldDef[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!productTypeId) {
+      setFields([]);
+      return;
+    }
+    let cancelled = false;
+    setFailed(false);
+    read<{ fields: CustomFieldDef[] }>(`/api/custom-fields?type=${productTypeId}`)
+      .then((result) => !cancelled && setFields(result.fields))
+      .catch(() => !cancelled && setFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [productTypeId]);
+  if (failed) return <p className="hint" role="status">The extra fields for this product type could not be loaded. What is already recorded in them is kept.</p>;
+  if (fields.length === 0) return null;
+  const set = (id: string, value: string) => onChange({ ...values, [id]: value });
+  return (
+    <fieldset className="field" data-testid="custom-fields">
+      <legend className="label">More about this kind of item</legend>
+      <div className="stack">
+        {fields.map((field) => {
+          const id = fieldId(`custom.${field.id}`);
+          const error = issueFor(`custom.${field.id}`);
+          const value = values[field.id] ?? "";
+          const label = field.required ? field.label : `${field.label} (optional)`;
+          if (field.kind === "text" || field.kind === "number" || field.kind === "date")
+            return <TextField key={field.id} id={id} label={label} type={field.kind === "date" ? "date" : undefined} value={value} onChange={(next) => set(field.id, next)} error={error} />;
+          const options = field.kind === "yes_no" ? [["yes", "Yes"], ["no", "No"]] : field.choices.map((choice) => [choice, choice]);
+          return (
+            <div className="field" key={field.id}>
+              <label className="label" htmlFor={id}>
+                {label}
+              </label>
+              <select id={id} value={value} onChange={(event) => set(field.id, event.target.value)} aria-invalid={Boolean(error) || undefined}>
+                <option value="">Not recorded</option>
+                {options.map(([key, text]) => (
+                  <option key={key} value={key}>
+                    {text}
+                  </option>
+                ))}
+              </select>
+              {error && <span className="field-error">{error}</span>}
+            </div>
+          );
+        })}
+      </div>
     </fieldset>
   );
 }

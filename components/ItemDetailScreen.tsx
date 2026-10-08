@@ -220,6 +220,19 @@ export function ItemDetailScreen({ id }: { id: string }) {
               </dl>
             </>
           )}
+          {item.customValues.length > 0 && (
+            <>
+              <h3>More about this kind of item</h3>
+              <dl className="facts" data-testid="custom-values">
+                {item.customValues.map((entry) => (
+                  <div key={entry.id}>
+                    <dt>{entry.label}</dt>
+                    <dd>{entry.kind === "yes_no" ? (entry.value === "yes" ? "Yes" : "No") : entry.kind === "date" ? formatDate(entry.value) : entry.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
         </section>
 
         <section className="card" aria-labelledby="stock-title" role="tabpanel" id="panel-stock" hidden={tab !== "stock"}>

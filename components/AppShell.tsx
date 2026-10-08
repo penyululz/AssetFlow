@@ -211,6 +211,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
           { href: "/users", label: "Users", icon: "people" as const },
           { href: "/checklists", label: "Checklists", icon: "check" as const },
           { href: "/reference", label: "Reference data", icon: "stack" as const },
+          { href: "/custom-fields", label: "Custom fields", icon: "stack" as const },
           { href: "/settings", label: "Settings", icon: "wrench" as const },
         ]
       : []),

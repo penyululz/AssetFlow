@@ -7,6 +7,7 @@ import {
 import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import { parseNotificationRead, runNotificationRead } from "./attention";
+import { parseCustomFieldCreate, parseCustomFieldRef, parseCustomFieldUpdate, runCustomFieldArchive, runCustomFieldCreate, runCustomFieldUpdate } from "./custom-fields";
 import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceCreate, runPlaceUpdate } from "./places";
 import { parseSettings, runSettingsUpdate } from "./settings";
 import { parseViewDelete, parseViewSave, runViewDelete, runViewSave } from "./views";
@@ -95,6 +96,9 @@ const handlers: Record<string, Handler<unknown>> = {
   "place.update": define({ parse: parsePlaceUpdate, run: runPlaceUpdate }),
   "place.archive": define({ parse: parsePlaceRef, run: runPlaceArchive }),
   "item.place": define({ parse: parseItemPlace, run: runItemPlace }),
+  "customField.create": define({ parse: parseCustomFieldCreate, run: runCustomFieldCreate }),
+  "customField.update": define({ parse: parseCustomFieldUpdate, run: runCustomFieldUpdate }),
+  "customField.archive": define({ parse: parseCustomFieldRef, run: runCustomFieldArchive }),
   "view.save": define({ parse: parseViewSave, run: runViewSave }),
   "view.delete": define({ parse: parseViewDelete, run: runViewDelete }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),

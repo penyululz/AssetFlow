@@ -41,6 +41,7 @@ const toValues = (detail: ItemDetail): Values => ({
   anydeskId: detail.anydeskId ?? "",
   specs: detail.specs ?? {},
   productTypeId: detail.productTypeId ?? "",
+  custom: detail.custom ?? {},
 });
 
 /** Side panel for editing one item. A stale save is never applied silently: the two versions are shown side by side. */
