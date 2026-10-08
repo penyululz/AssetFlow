@@ -61,7 +61,7 @@ export async function getWeek(db: Db, actor: Actor, labId: string, weekEnding: s
       order by regexp_replace(lower(i.tag), '[0-9]+$', ''), coalesce(nullif(substring(i.tag from '[0-9]+$'), ''), '0')::numeric, i.id`),
   );
   const current = inspection
-    ? rows<ObservationRow>(await db.execute(sql`select ${observationColumns} where o.inspection_id = ${inspection.id} and o.superseded_at is null order by o.created_at, o.id`))
+    ? rows<ObservationRow>(await db.execute(sql`select ${observationColumns} where o.inspection_id = ${inspection.id} and o.superseded_at is null order by o.created_at, (o.presence <> 'present'), (o.condition <> 'working'), o.quantity desc, o.id`))
     : [];
   // For each item, the entries of the most recent earlier week in which it was actually recorded.
   const previous = rows<ObservationRow>(
@@ -72,7 +72,7 @@ export async function getWeek(db: Db, actor: Actor, labId: string, weekEnding: s
         and ins.week_ending = (
           select max(i2.week_ending) from observations o2 join inspections i2 on i2.id = o2.inspection_id
           where o2.item_id = o.item_id and o2.superseded_at is null and i2.week_ending < ${weekEnding})
-      order by o.created_at, o.id`),
+      order by o.created_at, (o.presence <> 'present'), (o.condition <> 'working'), o.quantity desc, o.id`),
   );
 
   const totals: WeekView["totals"] = { working: 0, needsRepair: 0, notWorking: 0, incomplete: 0, notTested: 0, present: 0, missing: 0, loaned: 0, underRepair: 0 };

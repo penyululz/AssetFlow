@@ -35,7 +35,7 @@ const owned = async (name: string) =>
     (
       await t.owner.query(
         `select (select coalesce(sum(i.quantity), 0) from items i join item_names n on n.id = i.name_id where n.name = $1)
-              + (select coalesce(sum(l.quantity - l.received_quantity - l.returned_quantity), 0) from transfer_lines l
+              + (select coalesce(sum(l.quantity - l.received_quantity - l.returned_quantity - l.written_off_quantity), 0) from transfer_lines l
                  join items i on i.id = l.item_id join item_names n on n.id = i.name_id
                  join transfer_orders o on o.id = l.order_id where n.name = $1 and i.tracking = 'stock') as n`,
         [name],
@@ -91,11 +91,12 @@ describe("scenario I: a transfer with assets and pooled stock", () => {
 
     // Closing with a discrepancy: the missing PC and 3 boxes go back to the source's books for follow-up.
     const closed = await mutate<Order>(t.db, t.admin, "transfer.close", { id: sent.transfer.id, expectedVersion: part.transfer.version, note: "One PC and 3 boxes not delivered" });
-    expect(closed.transfer.status).toBe("received");
+    expect(closed.transfer.status).toBe("closed_unresolved");
     expect(closed.transfer.discrepancy).toBe(true);
-    expect((await getItemDetail(t.db, t.admin, gloves.item.id)).quantity).toBe(15);
-    const backAtSource = await listInventory(t.db, t.admin, { labId: labA, q: pc2.item.tag });
-    expect(backAtSource.items[0]).toMatchObject({ inTransit: false, labId: labA });
+    // Nothing is put back as available: the 3 boxes and the PC are held as unresolved.
+    expect((await getItemDetail(t.db, t.admin, gloves.item.id)).quantity).toBe(12);
+    const held = await listInventory(t.db, t.admin, { labId: labA, q: pc2.item.tag });
+    expect(held.items[0]).toMatchObject({ inTransit: true, labId: labA });
     expect(await owned("Transfer Gloves")).toBe(20);
 
     // Every balance is still the sum of its ledger.

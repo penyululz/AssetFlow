@@ -1,8 +1,20 @@
+/**
+ * Transfers between labs.
+ *
+ * Quantity accounting (one model for assets, groups and supplies):
+ *   dispatched = received + confirmed returned + written off + unresolved
+ * - Dispatch takes the units out of the source: a supply's balance and a partly sent group's quantity
+ *   go down; an asset or a whole group stays on the source's records but is flagged in transit.
+ * - Units count at the destination only when someone there receives them.
+ * - Closing a transfer is paperwork. It never puts unexplained units back as available stock:
+ *   whatever is not received stays unresolved until someone records, with a reason, that it was
+ *   returned, never dispatched, received later, or (by an administrator) written off as lost.
+ */
 import { sql } from "drizzle-orm";
 import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
-import { conflict, notFound, validation, type Issue } from "../errors";
+import { conflict, forbidden, notFound, validation, type Issue } from "../errors";
 import { readTransfer, type TransferOrder } from "../transfers";
 import { allocateTag } from "./item-create";
 import { inTransit, versionConflict } from "./item-edit";
@@ -11,6 +23,7 @@ import { insufficient } from "./stock";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const text = (value: unknown) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 300) || null : null);
+const refOf = (number: number) => `TR-${String(number).padStart(5, "0")}`;
 
 async function moveStock(tx: Tx, actor: Actor, itemId: string, labId: string, kind: "transfer_out" | "transfer_in", delta: number, note: string) {
   const updated = rows<{ quantity: number }>(await tx.execute(sql`update items set quantity = quantity + ${delta} where id = ${itemId} returning quantity`))[0]!;
@@ -19,6 +32,14 @@ async function moveStock(tx: Tx, actor: Actor, itemId: string, labId: string, ki
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, ${`stock.${kind}`}, 'item', ${itemId}, ${labId}, ${JSON.stringify({ delta, balance: updated.quantity, note })}::jsonb)`);
+}
+
+/** Changes a grouped record's count as part of a split or its reversal, with history on the item. */
+async function moveGroup(tx: Tx, actor: Actor, itemId: string, labId: string, delta: number, note: string) {
+  const updated = rows<{ quantity: number }>(await tx.execute(sql`update items set quantity = quantity + ${delta} where id = ${itemId} returning quantity`))[0]!;
+  await tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+    values (${actor.id}, ${delta < 0 ? "item.splitOut" : "item.splitIn"}, 'item', ${itemId}, ${labId}, ${JSON.stringify({ delta, quantity: updated.quantity, note })}::jsonb)`);
 }
 
 async function audit(tx: Tx, actor: Actor, action: string, order: { id: string; from: string; to: string }, detail: Record<string, unknown>) {
@@ -76,13 +97,19 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
     const item = states.get(line.itemId);
     if (!item || item.lab_id !== input.fromLabId || item.archived) issues.push({ path: "itemId", message: "This item is not in the lab it is being sent from.", row });
     else if (item.tracking === "stock" && line.quantity === null) issues.push({ path: "quantity", message: "Enter how many to send.", row });
+    else if (item.tracking === "individual" && line.quantity !== null && line.quantity !== 1) issues.push({ path: "quantity", message: "This is one individual asset.", row });
   });
   if (issues.length) throw validation(issues);
   for (const line of input.lines) {
     const item = states.get(line.itemId)!;
     if (item.in_transit) throw inTransit();
-    if (item.lifecycle !== "active") throw conflict("NOT_ACTIVE", `${item.tag} is retired or disposed of and cannot be sent.`);
+    if (item.lifecycle !== "active") throw conflict("NOT_ACTIVE", `${item.tag} is retired, lost or disposed of and cannot be sent.`);
     if (item.tracking === "stock" && line.quantity! > item.quantity) throw insufficient(item.quantity, item.stock_unit ?? "units", line.quantity!, "send");
+    if (item.tracking === "group" && (line.quantity ?? item.quantity) > item.quantity) {
+      throw conflict("INSUFFICIENT_QUANTITY", `${item.tag} has ${item.quantity} units. You cannot send ${line.quantity}.`, [
+        { path: "quantity", message: `Only ${item.quantity} units are in this group.` },
+      ]);
+    }
   }
 
   const order = rows<{ id: string; number: number }>(
@@ -90,37 +117,63 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
       insert into transfer_orders (from_lab_id, to_lab_id, note, created_by) values (${input.fromLabId}, ${input.toLabId}, ${input.note}, ${actor.id})
       returning id, number`),
   )[0]!;
-  const ref = `TR-${String(order.number).padStart(5, "0")}`;
+  const ref = refOf(order.number);
   for (const line of input.lines) {
     const item = states.get(line.itemId)!;
-    const quantity = item.tracking === "stock" ? line.quantity! : item.quantity;
-    await tx.execute(sql`insert into transfer_lines (order_id, item_id, quantity) values (${order.id}, ${item.id}, ${quantity})`);
+    const quantity = item.tracking === "individual" ? 1 : (line.quantity ?? item.quantity);
+    const split = item.tracking === "group" && quantity < item.quantity;
+    await tx.execute(sql`insert into transfer_lines (order_id, item_id, quantity, split) values (${order.id}, ${item.id}, ${quantity}, ${split})`);
     if (item.tracking === "stock") await moveStock(tx, actor, item.id, input.fromLabId, "transfer_out", -quantity, `Sent on ${ref}`);
+    else if (split) await moveGroup(tx, actor, item.id, input.fromLabId, -quantity, `Sent on ${ref}`);
     else await tx.execute(sql`update items set transit_order_id = ${order.id} where id = ${item.id}`);
   }
   await audit(tx, actor, "transfer.dispatch", { id: order.id, from: input.fromLabId, to: input.toLabId }, { ref, lines: input.lines.length });
   return { transfer: await readTransfer(tx, order.id) };
 }
 
-// ---- shared: lock an open order ---------------------------------------------
+// ---- shared: lock an order that still has something to account for ----------
 
 type OrderState = { id: string; number: number; from_lab_id: string; to_lab_id: string; status: string; version: number };
-type LineState = { id: string; item_id: string; quantity: number; received_quantity: number; returned_quantity: number; tracking: string; name_id: string; stock_unit: string | null };
+type LineState = {
+  id: string;
+  item_id: string;
+  quantity: number;
+  received_quantity: number;
+  returned_quantity: number;
+  written_off_quantity: number;
+  split: boolean;
+  received_item_id: string | null;
+  tracking: string;
+  kind: string;
+  name_id: string;
+  stock_unit: string | null;
+  model: string | null;
+};
+const unresolvedOf = (line: LineState) => line.quantity - line.received_quantity - line.returned_quantity - line.written_off_quantity;
 
 async function lockOrder(tx: Tx, id: string, expectedVersion: number): Promise<OrderState> {
   const order = rows<OrderState>(await tx.execute(sql`select id, number, from_lab_id, to_lab_id, status, version from transfer_orders where id = ${id} for update`))[0];
   if (!order) throw notFound("That transfer no longer exists.");
   if (order.version !== expectedVersion) throw versionConflict("transfer");
-  if (order.status === "received" || order.status === "cancelled") throw conflict("TRANSFER_CLOSED", "This transfer is already finished.");
+  if (order.status === "received" || order.status === "cancelled") throw conflict("TRANSFER_CLOSED", "This transfer is finished and fully accounted for.");
   return order;
 }
 
 const lockLines = async (tx: Tx, orderId: string) =>
   rows<LineState>(
     await tx.execute(sql`
-      select l.id, l.item_id, l.quantity, l.received_quantity, l.returned_quantity, i.tracking, i.name_id, i.stock_unit
+      select l.id, l.item_id, l.quantity, l.received_quantity, l.returned_quantity, l.written_off_quantity, l.split, l.received_item_id,
+        i.tracking, i.kind, i.name_id, i.stock_unit, i.model
       from transfer_lines l join items i on i.id = l.item_id where l.order_id = ${orderId} order by l.id for update of l`),
   );
+
+/** Sets the header from what the lines now say. An order with nothing unresolved is reconciled. */
+async function settle(tx: Tx, order: OrderState, lines: LineState[], closing: boolean) {
+  const open = lines.some((line) => unresolvedOf(line) > 0);
+  const closed = closing || order.status === "closed_unresolved";
+  const status = !open ? "received" : closed ? "closed_unresolved" : lines.some((line) => line.received_quantity > 0) ? "partially_received" : "in_transit";
+  await tx.execute(sql`update transfer_orders set status = ${status}, completed_at = ${open ? sql`null` : sql`now()`} where id = ${order.id}`);
+}
 
 function parseOrderRef(source: Record<string, unknown>, issues: Issue[]) {
   if (!isUuid(source.id)) issues.push({ path: "id", message: "That transfer no longer exists." });
@@ -164,27 +217,54 @@ async function destinationSupply(tx: Tx, actor: Actor, line: LineState, toLabId:
   )[0]!.id;
 }
 
+/**
+ * The destination record for part of a group. One record per transfer line: later part-deliveries
+ * of the same line top it up. It gets its own tag and remembers which record it was split from.
+ * It is never merged into another group just because the names match.
+ */
+async function destinationGroup(tx: Tx, actor: Actor, line: LineState, order: OrderState, quantity: number): Promise<string> {
+  if (line.received_item_id) {
+    await moveGroup(tx, actor, line.received_item_id, order.to_lab_id, quantity, `Received on ${refOf(order.number)}`);
+    return line.received_item_id;
+  }
+  const lab = rows<{ code: string }>(await tx.execute(sql`select code from labs where id = ${order.to_lab_id}`))[0]!;
+  const tag = await allocateTag(tx, order.to_lab_id, lab.code, line.kind as "equipment" | "tool");
+  const created = rows<{ id: string }>(
+    await tx.execute(sql`
+      insert into items (lab_id, name_id, kind, tracking, quantity, tag, model, split_from_item_id, created_by)
+      values (${order.to_lab_id}, ${line.name_id}, ${line.kind}, 'group', ${quantity}, ${tag}, ${line.model}, ${line.item_id}, ${actor.id}) returning id`),
+  )[0]!;
+  await tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+    values (${actor.id}, 'item.splitCreate', 'item', ${created.id}, ${order.to_lab_id}, ${JSON.stringify({ tag, quantity, from: line.item_id, transfer: refOf(order.number) })}::jsonb)`);
+  return created.id;
+}
+
 export async function runReceive(tx: Tx, actor: Actor, input: ReceiveInput): Promise<{ transfer: TransferOrder }> {
   const order = await lockOrder(tx, input.id, input.expectedVersion);
   await requireLabWrite(tx, actor, order.to_lab_id);
-  const lines = new Map((await lockLines(tx, order.id)).map((line) => [line.id, line]));
-  const ref = `TR-${String(order.number).padStart(5, "0")}`;
+  const all = await lockLines(tx, order.id);
+  const lines = new Map(all.map((line) => [line.id, line]));
+  const ref = refOf(order.number);
   for (const [row, entry] of input.lines.entries()) {
     const line = lines.get(entry.lineId);
     if (!line) throw validation([{ path: "lineId", message: "That line is not part of this transfer.", row }]);
-    const outstanding = line.quantity - line.received_quantity - line.returned_quantity;
+    const outstanding = unresolvedOf(line);
     if (entry.quantity > outstanding) {
-      throw conflict("OVER_RECEIPT", `Only ${outstanding} are still on the way for that line. You cannot receive ${entry.quantity}.`, [
-        { path: "quantity", message: `Only ${outstanding} are still on the way.`, row },
+      throw conflict("OVER_RECEIPT", `Only ${outstanding} are still unaccounted for on that line. You cannot receive ${entry.quantity}.`, [
+        { path: "quantity", message: `Only ${outstanding} are still unaccounted for.`, row },
       ]);
     }
     let receivedItemId = line.item_id;
     if (line.tracking === "stock") {
       receivedItemId = await destinationSupply(tx, actor, line, order.to_lab_id);
       await moveStock(tx, actor, receivedItemId, order.to_lab_id, "transfer_in", entry.quantity, `Received on ${ref}`);
+    } else if (line.split) {
+      receivedItemId = await destinationGroup(tx, actor, line, order, entry.quantity);
+      line.received_item_id = receivedItemId;
     } else {
       if (entry.quantity !== line.quantity) {
-        throw validation([{ path: "quantity", message: "An asset or group arrives whole. Receive all of it, or close the transfer to report it missing.", row }]);
+        throw validation([{ path: "quantity", message: "This arrives whole. Receive all of it, or record what happened to it.", row }]);
       }
       await tx.execute(sql`update items set lab_id = ${order.to_lab_id}, transit_order_id = null where id = ${line.item_id}`);
       await tx.execute(sql`
@@ -196,11 +276,19 @@ export async function runReceive(tx: Tx, actor: Actor, input: ReceiveInput): Pro
       where id = ${line.id}`);
     line.received_quantity += entry.quantity;
   }
-  const open = [...lines.values()].some((line) => line.quantity - line.received_quantity - line.returned_quantity > 0);
-  await tx.execute(sql`
-    update transfer_orders set status = ${open ? "partially_received" : "received"}, completed_at = ${open ? sql`null` : sql`now()`} where id = ${order.id}`);
-  await audit(tx, actor, "transfer.receive", { id: order.id, from: order.from_lab_id, to: order.to_lab_id }, { ref, lines: input.lines.length, complete: !open });
+  await settle(tx, order, all, false);
+  await audit(tx, actor, "transfer.receive", { id: order.id, from: order.from_lab_id, to: order.to_lab_id }, { ref, lines: input.lines.length });
   return { transfer: await readTransfer(tx, order.id) };
+}
+
+// ---- putting units back on the source's records (only with a stated reason) --
+
+async function backToSource(tx: Tx, actor: Actor, order: OrderState, line: LineState, quantity: number, note: string) {
+  if (line.tracking === "stock") await moveStock(tx, actor, line.item_id, order.from_lab_id, "transfer_in", quantity, note);
+  else if (line.split) await moveGroup(tx, actor, line.item_id, order.from_lab_id, quantity, note);
+  else await tx.execute(sql`update items set transit_order_id = null where id = ${line.item_id}`);
+  await tx.execute(sql`update transfer_lines set returned_quantity = returned_quantity + ${quantity} where id = ${line.id}`);
+  line.returned_quantity += quantity;
 }
 
 // ---- transfer.close and transfer.cancel -------------------------------------
@@ -217,40 +305,107 @@ export function parseFinish(payload: unknown): FinishInput {
   return { id: source.id as string, expectedVersion: source.expectedVersion as number, note: note! };
 }
 
-/** Puts whatever has not arrived back on the source lab's books. Nothing is written off here. */
-async function returnOutstanding(tx: Tx, actor: Actor, order: OrderState, reason: string): Promise<number> {
-  let returned = 0;
-  for (const line of await lockLines(tx, order.id)) {
-    const outstanding = line.quantity - line.received_quantity - line.returned_quantity;
-    if (outstanding <= 0) continue;
-    returned += outstanding;
-    if (line.tracking === "stock") await moveStock(tx, actor, line.item_id, order.from_lab_id, "transfer_in", outstanding, reason);
-    else await tx.execute(sql`update items set transit_order_id = null where id = ${line.item_id}`);
-    await tx.execute(sql`update transfer_lines set returned_quantity = returned_quantity + ${outstanding} where id = ${line.id}`);
-  }
-  return returned;
-}
-
+/** Closes the paperwork. Units that have not arrived are NOT returned to anyone's stock: they stay unresolved. */
 export async function runClose(tx: Tx, actor: Actor, input: FinishInput): Promise<{ transfer: TransferOrder }> {
   const order = await lockOrder(tx, input.id, input.expectedVersion);
   await requireLabWrite(tx, actor, order.from_lab_id);
-  const ref = `TR-${String(order.number).padStart(5, "0")}`;
-  const returned = await returnOutstanding(tx, actor, order, `Not received on ${ref}: ${input.note}`);
-  await tx.execute(sql`
-    update transfer_orders set status = 'received', discrepancy = ${returned > 0}, close_note = ${input.note}, completed_at = now() where id = ${order.id}`);
-  await audit(tx, actor, "transfer.close", { id: order.id, from: order.from_lab_id, to: order.to_lab_id }, { ref, notReceived: returned, note: input.note });
+  if (order.status === "closed_unresolved") throw conflict("ALREADY_CLOSED", "This transfer is already closed. Resolve what is still unaccounted for.");
+  const lines = await lockLines(tx, order.id);
+  const unresolved = lines.reduce((sum, line) => sum + unresolvedOf(line), 0);
+  await tx.execute(sql`update transfer_orders set discrepancy = ${unresolved > 0}, close_note = ${input.note} where id = ${order.id}`);
+  await settle(tx, order, lines, true);
+  await audit(tx, actor, "transfer.close", { id: order.id, from: order.from_lab_id, to: order.to_lab_id }, { ref: refOf(order.number), unresolved, note: input.note });
   return { transfer: await readTransfer(tx, order.id) };
 }
 
+/**
+ * Cancels a transfer nothing has been received from. This is a statement that the goods never left:
+ * each line is recorded as "never dispatched" with the reason given, and returns to the source's records.
+ */
 export async function runCancel(tx: Tx, actor: Actor, input: FinishInput): Promise<{ transfer: TransferOrder }> {
   const order = await lockOrder(tx, input.id, input.expectedVersion);
   await requireLabWrite(tx, actor, order.from_lab_id);
   if (order.status !== "in_transit") {
-    throw conflict("PARTLY_RECEIVED", "Part of this transfer has already been received. Close it instead to report what did not arrive.");
+    throw conflict("PARTLY_RECEIVED", "Part of this transfer has been received or it is already closed. Record what happened to each remaining line instead.");
   }
-  const ref = `TR-${String(order.number).padStart(5, "0")}`;
-  await returnOutstanding(tx, actor, order, `${ref} cancelled: ${input.note}`);
+  const ref = refOf(order.number);
+  for (const line of await lockLines(tx, order.id)) {
+    const quantity = unresolvedOf(line);
+    if (quantity <= 0) continue;
+    await backToSource(tx, actor, order, line, quantity, `${ref} cancelled, never dispatched: ${input.note}`);
+    await tx.execute(sql`
+      insert into transfer_resolutions (order_id, line_id, kind, quantity, note, actor_id) values (${order.id}, ${line.id}, 'never_dispatched', ${quantity}, ${input.note}, ${actor.id})`);
+  }
   await tx.execute(sql`update transfer_orders set status = 'cancelled', close_note = ${input.note}, completed_at = now() where id = ${order.id}`);
   await audit(tx, actor, "transfer.cancel", { id: order.id, from: order.from_lab_id, to: order.to_lab_id }, { ref, note: input.note });
+  return { transfer: await readTransfer(tx, order.id) };
+}
+
+// ---- transfer.resolve -------------------------------------------------------
+
+export const RESOLUTIONS = ["returned_to_sender", "never_dispatched", "written_off", "reported_lost"] as const;
+export type Resolution = (typeof RESOLUTIONS)[number];
+export type ResolveInput = { id: string; expectedVersion: number; lineId: string; kind: Resolution; quantity: number; note: string };
+
+export function parseResolve(payload: unknown): ResolveInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  parseOrderRef(source, issues);
+  if (!isUuid(source.lineId)) issues.push({ path: "lineId", message: "Choose the line this is about." });
+  if (!RESOLUTIONS.includes(source.kind as Resolution)) issues.push({ path: "kind", message: "Choose what happened to these units." });
+  if (!Number.isInteger(source.quantity) || (source.quantity as number) < 1) issues.push({ path: "quantity", message: "Enter a whole number of 1 or more." });
+  const note = text(source.note);
+  if (!note) issues.push({ path: "note", message: "Say how you know, for example Counted back into the store by Farah, 08-Oct." });
+  if (issues.length) throw validation(issues);
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, lineId: source.lineId as string, kind: source.kind as Resolution, quantity: source.quantity as number, note: note! };
+}
+
+/**
+ * Accounts for units that did not arrive, with the evidence stated.
+ * - returned_to_sender / never_dispatched: back on the source lab's records (source lab rights).
+ * - reported_lost: a recorded report; quantities stay unresolved until someone with authority decides.
+ * - written_off: a confirmed loss, administrators only. The units leave the organisation's books.
+ * Units received later are recorded with transfer.receive, which stays available after closing.
+ */
+export async function runResolve(tx: Tx, actor: Actor, input: ResolveInput): Promise<{ transfer: TransferOrder }> {
+  const order = await lockOrder(tx, input.id, input.expectedVersion);
+  if (input.kind === "written_off") {
+    if (actor.role !== "administrator") throw forbidden("Only an administrator can write off a loss. You can report it as lost so an administrator can decide.");
+  } else if (input.kind === "reported_lost") {
+    // Either lab may raise the report.
+    await requireLabWrite(tx, actor, order.from_lab_id).catch(() => requireLabWrite(tx, actor, order.to_lab_id));
+  } else {
+    await requireLabWrite(tx, actor, order.from_lab_id);
+  }
+  const lines = await lockLines(tx, order.id);
+  const line = lines.find((entry) => entry.id === input.lineId);
+  if (!line) throw validation([{ path: "lineId", message: "That line is not part of this transfer." }]);
+  const unresolved = unresolvedOf(line);
+  if (input.quantity > unresolved) {
+    throw conflict("OVER_RESOLUTION", `Only ${unresolved} are still unaccounted for on that line.`, [{ path: "quantity", message: `Only ${unresolved} are still unaccounted for.` }]);
+  }
+  if (!line.split && line.tracking !== "stock" && input.kind !== "reported_lost" && input.quantity !== line.quantity) {
+    throw validation([{ path: "quantity", message: "This item is accounted for whole." }]);
+  }
+  const ref = refOf(order.number);
+  if (input.kind === "returned_to_sender" || input.kind === "never_dispatched") {
+    await backToSource(tx, actor, order, line, input.quantity, `${input.kind === "returned_to_sender" ? "Returned" : "Never dispatched"} on ${ref}: ${input.note}`);
+  } else if (input.kind === "written_off") {
+    await tx.execute(sql`update transfer_lines set written_off_quantity = written_off_quantity + ${input.quantity} where id = ${line.id}`);
+    line.written_off_quantity += input.quantity;
+    if (!line.split && line.tracking !== "stock") {
+      // The record and its history stay; it is marked lost and released from the transfer.
+      await tx.execute(sql`
+        update items set lifecycle = 'lost', retired_at = now(), retire_reason = ${`Lost on ${ref}: ${input.note}`}, transit_order_id = null where id = ${line.item_id}`);
+    }
+    await tx.execute(sql`
+      insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+      values (${actor.id}, 'item.writeOff', 'item', ${line.item_id}, ${order.from_lab_id}, ${JSON.stringify({ quantity: input.quantity, transfer: ref, note: input.note })}::jsonb)`);
+  }
+  await tx.execute(sql`
+    insert into transfer_resolutions (order_id, line_id, kind, quantity, note, actor_id) values (${order.id}, ${line.id}, ${input.kind}, ${input.quantity}, ${input.note}, ${actor.id})`);
+  await tx.execute(sql`update transfer_orders set discrepancy = true where id = ${order.id}`);
+  await settle(tx, order, lines, false);
+  await audit(tx, actor, `transfer.${input.kind}`, { id: order.id, from: order.from_lab_id, to: order.to_lab_id }, { ref, quantity: input.quantity, note: input.note });
   return { transfer: await readTransfer(tx, order.id) };
 }

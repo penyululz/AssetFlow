@@ -60,7 +60,21 @@ test("a transfer is sent, partly received by the other lab, and closed with a di
   await card.getByRole("button", { name: /^Close TR-/ }).click();
   await card.getByLabel(/What did not arrive/).fill("3 boxes not delivered");
   await card.getByRole("button", { name: "Close transfer" }).click();
-  await expect(card).toContainText("Discrepancy");
+  await expect(card).toContainText("Closed, with units unaccounted for");
+  await expect(card.getByTestId("unresolved-note")).toContainText("3 units are unaccounted for. They are held: not available to either lab");
+  // Closing put nothing back: the sender still has 12, not 15.
+  const held = await owner.query("select i.quantity from items i where i.id = $1", [gloves.item.id]);
+  expect(held.rows[0].quantity).toBe(12);
+
+  // The sender finds the three boxes in the store and records that, with how they know.
+  await card.getByRole("button", { name: /^Record what happened/ }).click();
+  await card.getByRole("radio", { name: /Returned to the sending lab/ }).check();
+  await card.getByRole("button", { name: "Record this" }).click();
+  await expect(card.getByRole("alert")).toContainText("Say how you know");
+  await card.getByLabel("How do you know?").fill("Counted back into the store, 3 boxes");
+  await card.getByRole("button", { name: "Record this" }).click();
+  await expect(card).toContainText("3 returned to the sending lab");
+  await expect(card.getByTestId("unresolved-note")).toHaveCount(0);
   await expect(card).toContainText("Received");
 
   const balances = await owner.query(
@@ -137,4 +151,44 @@ test("accessibility: Transfers and the New transfer panel have no WCAG 2.2 AA vi
   await panel.getByLabel("From").selectOption(from.id);
   await panel.getByRole("button", { name: `Add ${name} ${item.item.tag}` }).click();
   await scan("new transfer panel");
+});
+
+test("part of a grouped item is sent: 10 screwdrivers become 6 here and 4 there under a new tag", async ({ page, playwright, baseURL, browser }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const from = await createLab(admin);
+  const to = await createLab(admin);
+  const sender = await createStaff(playwright.request, baseURL!, admin, "technician", [from.id]);
+  const receiver = await createStaff(playwright.request, baseURL!, admin, "technician", [to.id]);
+  const name = unique("Screwdriver");
+  const group = await mutate<Item>(admin, "item.create", { labId: from.id, kind: "tool", name, tracking: "group", quantity: 10 });
+  await admin.dispose();
+
+  await signIn(page, sender.login, sender.password);
+  await page.goto("/transfers");
+  await page.getByRole("button", { name: "Send your first transfer" }).click();
+  const panel = page.getByRole("dialog", { name: "New transfer" });
+  await panel.getByLabel("To", { exact: true }).selectOption(to.id);
+  await panel.getByRole("button", { name: `Add ${name} ${group.item.tag}` }).click();
+  await panel.getByLabel(new RegExp(`How many units of ${name}`)).fill("4");
+  await panel.getByRole("button", { name: "Send 1 item" }).click();
+  await expect(page.getByTestId("toast")).toContainText("in transit");
+  await page.goto("/inventory");
+  await expect(page.getByTestId("inventory").locator("tbody tr", { hasText: name })).toContainText("6 in group");
+
+  const other = await browser.newContext({ baseURL, viewport: page.viewportSize() });
+  const receiverPage = await other.newPage();
+  await signIn(receiverPage, receiver.login, receiver.password);
+  await receiverPage.goto("/transfers");
+  const incoming = receiverPage.getByTestId("transfers").locator("> li").first();
+  await incoming.getByRole("button", { name: /^Receive TR-/ }).click();
+  await incoming.getByRole("button", { name: "Record receipt" }).click();
+  await expect(incoming).toContainText("Received");
+  await receiverPage.goto("/inventory");
+  const arrived = receiverPage.getByTestId("inventory").locator("tbody tr", { hasText: name });
+  await expect(arrived).toContainText("4 in group");
+  await expect(arrived).toContainText(`${to.code}-T-001`);
+  await other.close();
+
+  const totals = await owner.query("select sum(i.quantity)::int total, count(*)::int records from items i join item_names n on n.id = i.name_id where n.name = $1", [name]);
+  expect(totals.rows[0]).toEqual({ total: 10, records: 2 });
 });

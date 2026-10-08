@@ -158,6 +158,8 @@ export const items = pgTable(
     retireReason: text("retire_reason"),
     // Set while the item is listed on a transfer that has been dispatched and not yet received.
     transitOrderId: uuid("transit_order_id"),
+    // For a group created when part of another group was transferred: the record it was split from.
+    splitFromItemId: uuid("split_from_item_id"),
     version: version(),
     archivedAt: archivedAt(),
     createdBy: uuid("created_by")
@@ -302,6 +304,8 @@ export const transferOrders = pgTable(
     note: text("note"),
     closeNote: text("close_note"),
     discrepancy: boolean("discrepancy").notNull().default(false),
+    // Closed under the earlier rule that put undelivered units back on the sender's balance without evidence. Needs review.
+    legacyRestored: boolean("legacy_restored").notNull().default(false),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id),
@@ -331,6 +335,10 @@ export const transferLines = pgTable(
     receivedQuantity: integer("received_quantity").notNull().default(0),
     // Units that did not arrive and were put back on the source lab's books when the transfer was closed or cancelled.
     returnedQuantity: integer("returned_quantity").notNull().default(0),
+    // Units confirmed lost and written off by an authorised person.
+    writtenOffQuantity: integer("written_off_quantity").notNull().default(0),
+    // True when only part of a grouped record was sent: the units left the source record's quantity at dispatch.
+    split: boolean("split").notNull().default(false),
     // For supplies: the destination lab's stock record that received the units.
     receivedItemId: uuid("received_item_id").references(() => items.id),
     receivedBy: uuid("received_by").references(() => users.id),
@@ -400,5 +408,31 @@ export const observations = pgTable(
     check("observations_presence_ck", sql`${t.presence} in ('present','missing','loaned','under_repair')`),
     check("observations_condition_ck", sql`${t.condition} in ('working','needs_repair','not_working','incomplete','not_tested')`),
     check("observations_missing_ck", sql`${t.presence} <> 'missing' or ${t.condition} = 'not_tested'`),
+  ],
+);
+
+// How units that did not arrive on a transfer were accounted for. Append-only; each row is evidence.
+export const transferResolutions = pgTable(
+  "transfer_resolutions",
+  {
+    id: id(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => transferOrders.id),
+    lineId: uuid("line_id")
+      .notNull()
+      .references(() => transferLines.id),
+    kind: text("kind").notNull(),
+    quantity: integer("quantity").notNull(),
+    note: text("note").notNull(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("transfer_resolutions_order_idx").on(t.orderId),
+    check("transfer_resolutions_kind_ck", sql`${t.kind} in ('returned_to_sender','never_dispatched','written_off','reported_lost')`),
+    check("transfer_resolutions_quantity_ck", sql`${t.quantity} >= 1`),
   ],
 );

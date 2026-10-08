@@ -543,3 +543,9 @@ p.error-summary { display: flex; gap: 8px; font-weight: 600; }
 .observe-group > legend { padding: 0 8px; }
 .segmented:disabled span { opacity: 0.5; }
 .primary-actions .button.large { flex: 0 1 auto; }
+
+/* ---- transfer resolutions ---- */
+.resolution-list { display: grid; gap: 4px; padding-left: 16px; border-left: 3px solid var(--line); }
+.choice.top { align-items: flex-start; padding: 8px 0; }
+.choice.top input { margin-top: 2px; }
+.hint.block { display: block; }

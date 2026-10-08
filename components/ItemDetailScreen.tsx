@@ -18,6 +18,10 @@ const HISTORY_LABEL: Record<string, string> = {
   "item.archive": "Archived",
   "item.restore": "Restored",
   "item.retire": "Lifecycle changed",
+  "item.splitOut": "Units sent on a transfer",
+  "item.splitIn": "Units added from a transfer",
+  "item.splitCreate": "Created from part of another group",
+  "item.writeOff": "Written off as lost",
   "stock.dispose": "Stock disposed of",
   "stock.transfer_out": "Stock sent on a transfer",
   "stock.transfer_in": "Stock received from a transfer",
@@ -124,7 +128,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
 
       {item.lifecycle !== "active" && (
         <p className="notice plain" data-testid="lifecycle-note">
-          <Icon name="info" /> {item.lifecycle === "retired" ? "Retired" : "Disposed of"}
+          <Icon name="info" /> {item.lifecycle === "retired" ? "Retired" : item.lifecycle === "lost" ? "Lost" : "Disposed of"}
           {item.retireReason ? `: ${item.retireReason}` : ""}. The record, its tag and its history are kept.
         </p>
       )}

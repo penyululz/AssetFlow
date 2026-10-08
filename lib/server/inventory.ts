@@ -21,8 +21,8 @@ export type ItemRow = {
   location: string | null;
   serial: string | null;
   archived: boolean;
-  /** active, retired or disposed. */
-  lifecycle: "active" | "retired" | "disposed";
+  /** active, retired, disposed, or lost (written off after it could not be found). */
+  lifecycle: "active" | "retired" | "disposed" | "lost";
   /** Listed on a transfer that has been dispatched and not yet received. */
   inTransit: boolean;
   version: number;

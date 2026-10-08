@@ -11,7 +11,7 @@ import {
 } from "./actions/item-edit";
 import { parseConfirm, parseObserve, parseOpen, runConfirm, runObserve, runOpen } from "./actions/inspections";
 import { parseAdjust, parseMove, runAdjust, runDispose, runReceive, runUse } from "./actions/stock";
-import { parseDispatch, parseFinish, parseReceive, runCancel, runClose, runDispatch, runReceive as runTransferReceive } from "./actions/transfers";
+import { parseDispatch, parseFinish, parseReceive, parseResolve, runCancel, runClose, runDispatch, runReceive as runTransferReceive, runResolve } from "./actions/transfers";
 import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
@@ -43,6 +43,7 @@ const handlers: Record<string, Handler<unknown>> = {
   "transfer.receive": define({ parse: parseReceive, run: runTransferReceive }),
   "transfer.close": define({ parse: parseFinish, run: runClose }),
   "transfer.cancel": define({ parse: parseFinish, run: runCancel }),
+  "transfer.resolve": define({ parse: parseResolve, run: runResolve }),
   "lab.create": define({ parse: parseLabCreate, run: runLabCreate }),
   "lab.update": define({ parse: parseLabUpdate, run: runLabUpdate }),
   "lab.archive": define({ parse: parseId, run: runLabArchive }),

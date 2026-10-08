@@ -1,0 +1,1693 @@
+{
+    "note":  "Required reference data from the combined implementation brief, appendices A to C. Keys are permanent identities: labels may be renamed by an administrator, keys never change. Seeding inserts missing keys only and never overwrites an edited row.",
+    "productGroups":  [
+                          {
+                              "key":  "product_group.it",
+                              "label":  "IT assets",
+                              "categories":  [
+                                                 {
+                                                     "key":  "product_category.computing",
+                                                     "label":  "Computing",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.computing.desktop_computer",
+                                                                       "label":  "Desktop computer"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computing.workstation",
+                                                                       "label":  "Workstation"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computing.laptop",
+                                                                       "label":  "Laptop"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computing.thin_client",
+                                                                       "label":  "Thin client"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computing.mini_pc",
+                                                                       "label":  "Mini PC"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computing.tablet",
+                                                                       "label":  "Tablet"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computing.smartphone",
+                                                                       "label":  "Smartphone"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.servers_storage",
+                                                     "label":  "Servers and storage",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.servers_storage.rack_server",
+                                                                       "label":  "Rack server"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.servers_storage.tower_server",
+                                                                       "label":  "Tower server"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.servers_storage.blade_server",
+                                                                       "label":  "Blade server"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.servers_storage.blade_chassis",
+                                                                       "label":  "Blade chassis"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.servers_storage.nas_appliance",
+                                                                       "label":  "NAS appliance"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.servers_storage.san_storage_array",
+                                                                       "label":  "SAN storage array"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.servers_storage.tape_library",
+                                                                       "label":  "Tape library"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.servers_storage.external_storage_drive",
+                                                                       "label":  "External storage drive"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.networking",
+                                                     "label":  "Networking",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.networking.router",
+                                                                       "label":  "Router"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.networking.network_switch",
+                                                                       "label":  "Network switch"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.networking.wireless_access_point",
+                                                                       "label":  "Wireless access point"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.networking.wireless_controller",
+                                                                       "label":  "Wireless controller"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.networking.firewall_appliance",
+                                                                       "label":  "Firewall appliance"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.networking.modem",
+                                                                       "label":  "Modem"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.networking.optical_network_terminal",
+                                                                       "label":  "Optical network terminal"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.networking.load_balancer",
+                                                                       "label":  "Load balancer"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.networking.vpn_appliance",
+                                                                       "label":  "VPN appliance"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.printing_scanning",
+                                                     "label":  "Printing and scanning",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.printing_scanning.laser_printer",
+                                                                       "label":  "Laser printer"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.printing_scanning.inkjet_printer",
+                                                                       "label":  "Inkjet printer"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.printing_scanning.multifunction_printer",
+                                                                       "label":  "Multifunction printer"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.printing_scanning.label_printer",
+                                                                       "label":  "Label printer"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.printing_scanning.plotter",
+                                                                       "label":  "Plotter"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.printing_scanning.document_scanner",
+                                                                       "label":  "Document scanner"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.printing_scanning.barcode_scanner",
+                                                                       "label":  "Barcode scanner"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.communications",
+                                                     "label":  "Communications",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.communications.ip_phone",
+                                                                       "label":  "IP phone"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.communications.conference_phone",
+                                                                       "label":  "Conference phone"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.communications.pbx_appliance",
+                                                                       "label":  "PBX appliance"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.communications.voip_gateway",
+                                                                       "label":  "VoIP gateway"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.communications.video_conferencing_endpoint",
+                                                                       "label":  "Video-conferencing endpoint"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.peripherals",
+                                                     "label":  "Computer peripherals",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.peripherals.monitor",
+                                                                       "label":  "Monitor"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.peripherals.keyboard",
+                                                                       "label":  "Keyboard"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.peripherals.mouse",
+                                                                       "label":  "Mouse"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.peripherals.docking_station",
+                                                                       "label":  "Docking station"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.peripherals.webcam",
+                                                                       "label":  "Webcam"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.peripherals.headset",
+                                                                       "label":  "Headset"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.peripherals.graphics_tablet",
+                                                                       "label":  "Graphics tablet"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.peripherals.usb_hub",
+                                                                       "label":  "USB hub"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.peripherals.smart_card_reader",
+                                                                       "label":  "Smart-card reader"
+                                                                   }
+                                                               ]
+                                                 }
+                                             ]
+                          },
+                          {
+                              "key":  "product_group.non_it",
+                              "label":  "Non-IT assets",
+                              "categories":  [
+                                                 {
+                                                     "key":  "product_category.audiovisual",
+                                                     "label":  "Audiovisual",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.projector",
+                                                                       "label":  "Projector"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.projection_screen",
+                                                                       "label":  "Projection screen"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.interactive_display",
+                                                                       "label":  "Interactive display"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.television",
+                                                                       "label":  "Television"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.document_camera",
+                                                                       "label":  "Document camera"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.camera",
+                                                                       "label":  "Camera"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.microphone",
+                                                                       "label":  "Microphone"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.speaker",
+                                                                       "label":  "Speaker"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.amplifier",
+                                                                       "label":  "Amplifier"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.audio_mixer",
+                                                                       "label":  "Audio mixer"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.audiovisual.av_switcher",
+                                                                       "label":  "AV switcher"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.lab_test",
+                                                     "label":  "Laboratory and test equipment",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.lab_test.multimeter",
+                                                                       "label":  "Multimeter"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.lab_test.oscilloscope",
+                                                                       "label":  "Oscilloscope"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.lab_test.bench_power_supply",
+                                                                       "label":  "Bench power supply"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.lab_test.function_generator",
+                                                                       "label":  "Function generator"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.lab_test.network_cable_tester",
+                                                                       "label":  "Network cable tester"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.lab_test.cable_certifier",
+                                                                       "label":  "Cable certifier"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.lab_test.optical_power_meter",
+                                                                       "label":  "Optical power meter"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.lab_test.electronics_trainer",
+                                                                       "label":  "Electronics trainer"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.lab_test.teaching_demonstration_unit",
+                                                                       "label":  "Teaching demonstration unit"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.hand_tools",
+                                                     "label":  "Tools",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.hand_tools.screwdriver_set",
+                                                                       "label":  "Screwdriver set"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.hand_tools.crimping_tool",
+                                                                       "label":  "Crimping tool"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.hand_tools.cable_stripper",
+                                                                       "label":  "Cable stripper"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.hand_tools.punch_down_tool",
+                                                                       "label":  "Punch-down tool"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.hand_tools.pliers",
+                                                                       "label":  "Pliers"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.hand_tools.soldering_station",
+                                                                       "label":  "Soldering station"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.hand_tools.drill",
+                                                                       "label":  "Drill"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.hand_tools.tool_kit",
+                                                                       "label":  "Tool kit"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.furniture",
+                                                     "label":  "Furniture and storage",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.furniture.desk",
+                                                                       "label":  "Desk"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.furniture.chair",
+                                                                       "label":  "Chair"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.furniture.laboratory_bench",
+                                                                       "label":  "Laboratory bench"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.furniture.cabinet",
+                                                                       "label":  "Cabinet"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.furniture.locker",
+                                                                       "label":  "Locker"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.furniture.shelving_unit",
+                                                                       "label":  "Shelving unit"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.furniture.mobile_trolley",
+                                                                       "label":  "Mobile trolley"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.furniture.whiteboard",
+                                                                       "label":  "Whiteboard"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.power_facilities",
+                                                     "label":  "Power and facilities equipment",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.server_rack",
+                                                                       "label":  "Server rack"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.rack_enclosure",
+                                                                       "label":  "Rack enclosure"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.ups",
+                                                                       "label":  "UPS"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.power_distribution_unit",
+                                                                       "label":  "Power distribution unit"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.surge_protector",
+                                                                       "label":  "Surge protector"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.generator",
+                                                                       "label":  "Generator"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.air_conditioning_unit",
+                                                                       "label":  "Air-conditioning unit"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.precision_cooling_unit",
+                                                                       "label":  "Precision cooling unit"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.dehumidifier",
+                                                                       "label":  "Dehumidifier"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.power_facilities.environmental_sensor",
+                                                                       "label":  "Environmental sensor"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.security_safety",
+                                                     "label":  "Security and safety equipment",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.security_safety.cctv_camera",
+                                                                       "label":  "CCTV camera"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.security_safety.video_recorder",
+                                                                       "label":  "Video recorder"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.security_safety.access_control_reader",
+                                                                       "label":  "Access-control reader"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.security_safety.alarm_panel",
+                                                                       "label":  "Alarm panel"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.security_safety.fire_extinguisher",
+                                                                       "label":  "Fire extinguisher"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.security_safety.first_aid_cabinet",
+                                                                       "label":  "First-aid cabinet"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.security_safety.safety_equipment",
+                                                                       "label":  "Safety equipment"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.office_appliances",
+                                                     "label":  "Office equipment and appliances",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.office_appliances.shredder",
+                                                                       "label":  "Shredder"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.office_appliances.laminator",
+                                                                       "label":  "Laminator"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.office_appliances.binding_machine",
+                                                                       "label":  "Binding machine"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.office_appliances.vacuum_cleaner",
+                                                                       "label":  "Vacuum cleaner"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.office_appliances.refrigerator",
+                                                                       "label":  "Refrigerator"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.office_appliances.water_dispenser",
+                                                                       "label":  "Water dispenser"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.transport",
+                                                     "label":  "Transport equipment",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.transport.vehicle",
+                                                                       "label":  "Vehicle"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.transport.motorcycle",
+                                                                       "label":  "Motorcycle"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.transport.bicycle",
+                                                                       "label":  "Bicycle"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.transport.forklift",
+                                                                       "label":  "Forklift"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.transport.material_handling_cart",
+                                                                       "label":  "Material-handling cart"
+                                                                   }
+                                                               ]
+                                                 }
+                                             ]
+                          },
+                          {
+                              "key":  "product_group.parts_supplies",
+                              "label":  "Parts and supplies",
+                              "categories":  [
+                                                 {
+                                                     "key":  "product_category.computer_parts",
+                                                     "label":  "Computer components",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.ram_module",
+                                                                       "label":  "RAM module"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.processor",
+                                                                       "label":  "Processor"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.motherboard",
+                                                                       "label":  "Motherboard"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.graphics_card",
+                                                                       "label":  "Graphics card"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.network_interface_card",
+                                                                       "label":  "Network interface card"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.ssd",
+                                                                       "label":  "SSD"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.hard_disk",
+                                                                       "label":  "Hard disk"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.power_supply",
+                                                                       "label":  "Power supply"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.cooling_fan",
+                                                                       "label":  "Cooling fan"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.computer_parts.heatsink",
+                                                                       "label":  "Heatsink"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.cables_connectors",
+                                                     "label":  "Cables and connectors",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.ethernet_patch_cable",
+                                                                       "label":  "Ethernet patch cable"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.fiber_patch_cable",
+                                                                       "label":  "Fiber patch cable"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.hdmi_cable",
+                                                                       "label":  "HDMI cable"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.displayport_cable",
+                                                                       "label":  "DisplayPort cable"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.vga_cable",
+                                                                       "label":  "VGA cable"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.usb_cable",
+                                                                       "label":  "USB cable"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.power_cable",
+                                                                       "label":  "Power cable"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.display_adapter",
+                                                                       "label":  "Display adapter"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.plug_adapter",
+                                                                       "label":  "Plug adapter"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.patch_panel",
+                                                                       "label":  "Patch panel"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.wall_faceplate",
+                                                                       "label":  "Wall faceplate"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cables_connectors.network_connector",
+                                                                       "label":  "Network connector"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.consumable_supplies",
+                                                     "label":  "Consumable supplies",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.toner_cartridge",
+                                                                       "label":  "Toner cartridge"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.ink_cartridge",
+                                                                       "label":  "Ink cartridge"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.printer_paper",
+                                                                       "label":  "Printer paper"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.label_roll",
+                                                                       "label":  "Label roll"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.battery",
+                                                                       "label":  "Battery"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.cmos_battery",
+                                                                       "label":  "CMOS battery"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.cleaning_fluid",
+                                                                       "label":  "Cleaning fluid"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.cleaning_cloth",
+                                                                       "label":  "Cleaning cloth"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.cable_tie",
+                                                                       "label":  "Cable tie"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.thermal_paste",
+                                                                       "label":  "Thermal paste"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.solder",
+                                                                       "label":  "Solder"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.consumable_supplies.disposable_gloves",
+                                                                       "label":  "Disposable gloves"
+                                                                   }
+                                                               ]
+                                                 }
+                                             ]
+                          },
+                          {
+                              "key":  "product_group.software_services",
+                              "label":  "Software and services",
+                              "categories":  [
+                                                 {
+                                                     "key":  "product_category.software",
+                                                     "label":  "Software",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.software.operating_system",
+                                                                       "label":  "Operating system"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.office_productivity",
+                                                                       "label":  "Office productivity"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.creative_design",
+                                                                       "label":  "Creative design"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.cad_and_engineering",
+                                                                       "label":  "CAD and engineering"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.development_tool",
+                                                                       "label":  "Development tool"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.database_software",
+                                                                       "label":  "Database software"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.cybersecurity_software",
+                                                                       "label":  "Cybersecurity software"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.backup_software",
+                                                                       "label":  "Backup software"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.virtualization_software",
+                                                                       "label":  "Virtualization software"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.device_management",
+                                                                       "label":  "Device management"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.learning_platform",
+                                                                       "label":  "Learning platform"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.software.business_application",
+                                                                       "label":  "Business application"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.network_services",
+                                                     "label":  "Network services",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.network_services.internet_connection",
+                                                                       "label":  "Internet connection"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.network_services.wan_or_leased_line",
+                                                                       "label":  "WAN or leased line"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.network_services.managed_wi_fi",
+                                                                       "label":  "Managed Wi-Fi"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.network_services.managed_firewall",
+                                                                       "label":  "Managed firewall"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.network_services.vpn_service",
+                                                                       "label":  "VPN service"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.network_services.voip_service",
+                                                                       "label":  "VoIP service"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.network_services.dns_service",
+                                                                       "label":  "DNS service"
+                                                                   }
+                                                               ]
+                                                 },
+                                                 {
+                                                     "key":  "product_category.cloud_services",
+                                                     "label":  "Cloud and hosted services",
+                                                     "types":  [
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.cloud_compute",
+                                                                       "label":  "Cloud compute"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.cloud_storage",
+                                                                       "label":  "Cloud storage"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.hosted_database",
+                                                                       "label":  "Hosted database"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.web_hosting",
+                                                                       "label":  "Web hosting"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.email_hosting",
+                                                                       "label":  "Email hosting"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.saas_subscription",
+                                                                       "label":  "SaaS subscription"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.domain_registration",
+                                                                       "label":  "Domain registration"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.certificate_service",
+                                                                       "label":  "Certificate service"
+                                                                   },
+                                                                   {
+                                                                       "key":  "product_type.cloud_services.support_contract",
+                                                                       "label":  "Support contract"
+                                                                   }
+                                                               ]
+                                                 }
+                                             ]
+                          }
+                      ],
+    "inventoryKinds":  [
+                           {
+                               "key":  "inventory_kind.asset",
+                               "label":  "Asset"
+                           },
+                           {
+                               "key":  "inventory_kind.accessory",
+                               "label":  "Accessory"
+                           },
+                           {
+                               "key":  "inventory_kind.component",
+                               "label":  "Component"
+                           },
+                           {
+                               "key":  "inventory_kind.consumable",
+                               "label":  "Consumable"
+                           },
+                           {
+                               "key":  "inventory_kind.license",
+                               "label":  "License"
+                           },
+                           {
+                               "key":  "inventory_kind.service",
+                               "label":  "Service"
+                           }
+                       ],
+    "trackingModes":  [
+                          {
+                              "key":  "tracking_mode.individual_unit",
+                              "label":  "Individual unit"
+                          },
+                          {
+                              "key":  "tracking_mode.quantity_pool",
+                              "label":  "Quantity pool"
+                          },
+                          {
+                              "key":  "tracking_mode.license_entitlement",
+                              "label":  "License entitlement"
+                          },
+                          {
+                              "key":  "tracking_mode.service_contract",
+                              "label":  "Service contract"
+                          }
+                      ],
+    "locationTypes":  [
+                          {
+                              "key":  "location_type.campus",
+                              "label":  "Campus"
+                          },
+                          {
+                              "key":  "location_type.building",
+                              "label":  "Building"
+                          },
+                          {
+                              "key":  "location_type.floor",
+                              "label":  "Floor"
+                          },
+                          {
+                              "key":  "location_type.laboratory",
+                              "label":  "Laboratory"
+                          },
+                          {
+                              "key":  "location_type.classroom",
+                              "label":  "Classroom"
+                          },
+                          {
+                              "key":  "location_type.office",
+                              "label":  "Office"
+                          },
+                          {
+                              "key":  "location_type.workshop",
+                              "label":  "Workshop"
+                          },
+                          {
+                              "key":  "location_type.store_room",
+                              "label":  "Store room"
+                          },
+                          {
+                              "key":  "location_type.server_room",
+                              "label":  "Server room"
+                          },
+                          {
+                              "key":  "location_type.data_center",
+                              "label":  "Data center"
+                          },
+                          {
+                              "key":  "location_type.external_location",
+                              "label":  "External location"
+                          }
+                      ],
+    "licenseFacets":  [
+                          {
+                              "key":  "entitlement_type",
+                              "label":  "Entitlement Type",
+                              "options":  [
+                                              {
+                                                  "key":  "entitlement_type.application_license",
+                                                  "label":  "Application license"
+                                              },
+                                              {
+                                                  "key":  "entitlement_type.operating_system_license",
+                                                  "label":  "Operating-system license"
+                                              },
+                                              {
+                                                  "key":  "entitlement_type.server_software_license",
+                                                  "label":  "Server-software license"
+                                              },
+                                              {
+                                                  "key":  "entitlement_type.client_access_license_cal",
+                                                  "label":  "Client Access License (CAL)"
+                                              },
+                                              {
+                                                  "key":  "entitlement_type.management_license",
+                                                  "label":  "Management license"
+                                              },
+                                              {
+                                                  "key":  "entitlement_type.add_on_or_feature_license",
+                                                  "label":  "Add-on or feature license"
+                                              },
+                                              {
+                                                  "key":  "entitlement_type.cloud_service_entitlement",
+                                                  "label":  "Cloud-service entitlement"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "allocation_basis",
+                              "label":  "Allocation Basis",
+                              "options":  [
+                                              {
+                                                  "key":  "allocation_basis.named_user",
+                                                  "label":  "Named user"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.device",
+                                                  "label":  "Device"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.shared_device",
+                                                  "label":  "Shared device"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.concurrent_user_floating",
+                                                  "label":  "Concurrent user / floating"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.processor_socket",
+                                                  "label":  "Processor / socket"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.cpu_core",
+                                                  "label":  "CPU core"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.server_instance",
+                                                  "label":  "Server instance"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.virtual_machine_instance",
+                                                  "label":  "Virtual machine / instance"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.usage_consumption",
+                                                  "label":  "Usage / consumption"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.site_organization_scope",
+                                                  "label":  "Site / organization scope"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.other",
+                                                  "label":  "Other"
+                                              },
+                                              {
+                                                  "key":  "allocation_basis.unknown",
+                                                  "label":  "Unknown"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "commercial_model",
+                              "label":  "Commercial Model",
+                              "options":  [
+                                              {
+                                                  "key":  "commercial_model.paid",
+                                                  "label":  "Paid"
+                                              },
+                                              {
+                                                  "key":  "commercial_model.free_of_charge",
+                                                  "label":  "Free of charge"
+                                              },
+                                              {
+                                                  "key":  "commercial_model.freemium",
+                                                  "label":  "Freemium"
+                                              },
+                                              {
+                                                  "key":  "commercial_model.trial_evaluation",
+                                                  "label":  "Trial / evaluation"
+                                              },
+                                              {
+                                                  "key":  "commercial_model.donation_grant",
+                                                  "label":  "Donation / grant"
+                                              },
+                                              {
+                                                  "key":  "commercial_model.unknown",
+                                                  "label":  "Unknown"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "term_type",
+                              "label":  "Term Type",
+                              "options":  [
+                                              {
+                                                  "key":  "term_type.perpetual",
+                                                  "label":  "Perpetual"
+                                              },
+                                              {
+                                                  "key":  "term_type.subscription",
+                                                  "label":  "Subscription"
+                                              },
+                                              {
+                                                  "key":  "term_type.fixed_term",
+                                                  "label":  "Fixed-term"
+                                              },
+                                              {
+                                                  "key":  "term_type.unknown",
+                                                  "label":  "Unknown"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "billing_frequency",
+                              "label":  "Billing Frequency",
+                              "options":  [
+                                              {
+                                                  "key":  "billing_frequency.one_time",
+                                                  "label":  "One-time"
+                                              },
+                                              {
+                                                  "key":  "billing_frequency.monthly",
+                                                  "label":  "Monthly"
+                                              },
+                                              {
+                                                  "key":  "billing_frequency.annual",
+                                                  "label":  "Annual"
+                                              },
+                                              {
+                                                  "key":  "billing_frequency.multi_year",
+                                                  "label":  "Multi-year"
+                                              },
+                                              {
+                                                  "key":  "billing_frequency.usage_based",
+                                                  "label":  "Usage-based"
+                                              },
+                                              {
+                                                  "key":  "billing_frequency.no_charge",
+                                                  "label":  "No charge"
+                                              },
+                                              {
+                                                  "key":  "billing_frequency.other",
+                                                  "label":  "Other"
+                                              },
+                                              {
+                                                  "key":  "billing_frequency.unknown",
+                                                  "label":  "Unknown"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "plan_scope",
+                              "label":  "Plan Scope",
+                              "options":  [
+                                              {
+                                                  "key":  "plan_scope.individual",
+                                                  "label":  "Individual"
+                                              },
+                                              {
+                                                  "key":  "plan_scope.team_department",
+                                                  "label":  "Team / department"
+                                              },
+                                              {
+                                                  "key":  "plan_scope.enterprise_organization",
+                                                  "label":  "Enterprise / organization"
+                                              },
+                                              {
+                                                  "key":  "plan_scope.site",
+                                                  "label":  "Site"
+                                              },
+                                              {
+                                                  "key":  "plan_scope.campus_institution",
+                                                  "label":  "Campus / institution"
+                                              },
+                                              {
+                                                  "key":  "plan_scope.other",
+                                                  "label":  "Other"
+                                              },
+                                              {
+                                                  "key":  "plan_scope.unknown",
+                                                  "label":  "Unknown"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "acquisition_channel",
+                              "label":  "Acquisition Channel",
+                              "options":  [
+                                              {
+                                                  "key":  "acquisition_channel.retail",
+                                                  "label":  "Retail"
+                                              },
+                                              {
+                                                  "key":  "acquisition_channel.oem_bundled_with_hardware",
+                                                  "label":  "OEM / bundled with hardware"
+                                              },
+                                              {
+                                                  "key":  "acquisition_channel.volume_agreement",
+                                                  "label":  "Volume agreement"
+                                              },
+                                              {
+                                                  "key":  "acquisition_channel.direct_vendor",
+                                                  "label":  "Direct vendor"
+                                              },
+                                              {
+                                                  "key":  "acquisition_channel.reseller_partner",
+                                                  "label":  "Reseller / partner"
+                                              },
+                                              {
+                                                  "key":  "acquisition_channel.marketplace",
+                                                  "label":  "Marketplace"
+                                              },
+                                              {
+                                                  "key":  "acquisition_channel.other",
+                                                  "label":  "Other"
+                                              },
+                                              {
+                                                  "key":  "acquisition_channel.unknown",
+                                                  "label":  "Unknown"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "program_tags",
+                              "label":  "Program Tags",
+                              "options":  [
+                                              {
+                                                  "key":  "program_tags.education_academic",
+                                                  "label":  "Education / academic"
+                                              },
+                                              {
+                                                  "key":  "program_tags.student",
+                                                  "label":  "Student"
+                                              },
+                                              {
+                                                  "key":  "program_tags.nonprofit",
+                                                  "label":  "Nonprofit"
+                                              },
+                                              {
+                                                  "key":  "program_tags.government",
+                                                  "label":  "Government"
+                                              },
+                                              {
+                                                  "key":  "program_tags.commercial",
+                                                  "label":  "Commercial"
+                                              },
+                                              {
+                                                  "key":  "program_tags.development_test",
+                                                  "label":  "Development / test"
+                                              },
+                                              {
+                                                  "key":  "program_tags.not_for_resale",
+                                                  "label":  "Not for resale"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "license_family",
+                              "label":  "License Family",
+                              "options":  [
+                                              {
+                                                  "key":  "license_family.proprietary",
+                                                  "label":  "Proprietary"
+                                              },
+                                              {
+                                                  "key":  "license_family.open_source",
+                                                  "label":  "Open source"
+                                              },
+                                              {
+                                                  "key":  "license_family.source_available",
+                                                  "label":  "Source available"
+                                              },
+                                              {
+                                                  "key":  "license_family.public_domain_dedication",
+                                                  "label":  "Public domain / dedication"
+                                              },
+                                              {
+                                                  "key":  "license_family.other",
+                                                  "label":  "Other"
+                                              },
+                                              {
+                                                  "key":  "license_family.unknown",
+                                                  "label":  "Unknown"
+                                              }
+                                          ]
+                          },
+                          {
+                              "key":  "lifecycle_status",
+                              "label":  "Lifecycle Status",
+                              "options":  [
+                                              {
+                                                  "key":  "lifecycle_status.draft",
+                                                  "label":  "Draft"
+                                              },
+                                              {
+                                                  "key":  "lifecycle_status.active",
+                                                  "label":  "Active"
+                                              },
+                                              {
+                                                  "key":  "lifecycle_status.expired",
+                                                  "label":  "Expired"
+                                              },
+                                              {
+                                                  "key":  "lifecycle_status.suspended",
+                                                  "label":  "Suspended"
+                                              },
+                                              {
+                                                  "key":  "lifecycle_status.cancelled",
+                                                  "label":  "Cancelled"
+                                              },
+                                              {
+                                                  "key":  "lifecycle_status.retired",
+                                                  "label":  "Retired"
+                                              }
+                                          ]
+                          }
+                      ],
+    "assessmentFields":  [
+                             {
+                                 "key":  "functional_condition",
+                                 "label":  "Condition",
+                                 "selection":  "single",
+                                 "storedOn":  "asset_assessment",
+                                 "description":  "Whether the equipment performs its intended functions at the time of assessment.",
+                                 "options":  [
+                                                 {
+                                                     "key":  "functional_condition.working",
+                                                     "label":  "Working",
+                                                     "description":  "All tested essential functions operate as expected; record the test scope."
+                                                 },
+                                                 {
+                                                     "key":  "functional_condition.not_working",
+                                                     "label":  "Not Working",
+                                                     "description":  "The equipment cannot perform its essential intended function."
+                                                 },
+                                                 {
+                                                     "key":  "functional_condition.partially_working",
+                                                     "label":  "Partially Working",
+                                                     "description":  "Some functions work, but one or more functions consistently fail or are unavailable."
+                                                 },
+                                                 {
+                                                     "key":  "functional_condition.intermittent",
+                                                     "label":  "Intermittent",
+                                                     "description":  "Operation or faults vary over time; record symptoms and circumstances."
+                                                 },
+                                                 {
+                                                     "key":  "functional_condition.untested",
+                                                     "label":  "Untested",
+                                                     "description":  "No functional test has been performed for this assessment."
+                                                 },
+                                                 {
+                                                     "key":  "functional_condition.unknown",
+                                                     "label":  "Unknown",
+                                                     "description":  "The available evidence is insufficient to determine functionality; this is distinct from a confirmed absence of testing."
+                                                 }
+                                             ]
+                             },
+                             {
+                                 "key":  "required_actions",
+                                 "label":  "Actions",
+                                 "selection":  "multiple",
+                                 "storedOn":  "asset_assessment",
+                                 "description":  "Work identified as necessary. Actions describe required work, not whether that work has been completed.",
+                                 "options":  [
+                                                 {
+                                                     "key":  "required_actions.no_action_needed",
+                                                     "label":  "No Action Needed",
+                                                     "description":  "The assessment explicitly concludes that no follow-up work is required."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_repair",
+                                                     "label":  "Needs Repair",
+                                                     "description":  "Diagnose or correct a fault affecting the existing equipment."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_testing",
+                                                     "label":  "Needs Testing",
+                                                     "description":  "Perform functional tests to verify behavior or a suspected fault."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_inspection",
+                                                     "label":  "Needs Inspection",
+                                                     "description":  "Examine the equipment, identity, completeness, installation, or visible condition."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_maintenance",
+                                                     "label":  "Needs Maintenance",
+                                                     "description":  "Perform preventive or scheduled servicing."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_cleaning",
+                                                     "label":  "Needs Cleaning",
+                                                     "description":  "Clean the equipment using the appropriate procedure."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_replacement",
+                                                     "label":  "Needs Replacement",
+                                                     "description":  "Replace the complete equipment unit."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_upgrade",
+                                                     "label":  "Needs Upgrade",
+                                                     "description":  "Improve capability, capacity, or supported configuration."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_configuration",
+                                                     "label":  "Needs Configuration",
+                                                     "description":  "Change settings, provisioning, installation, or setup."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.missing_parts",
+                                                     "label":  "Missing Parts",
+                                                     "description":  "Identify and source parts absent from the equipment. Preserve this supplied label; it describes a finding as well as follow-up work."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_parts_replacement",
+                                                     "label":  "Needs Parts Replacement",
+                                                     "description":  "Replace specific components rather than the complete equipment unit."
+                                                 },
+                                                 {
+                                                     "key":  "required_actions.needs_disposal",
+                                                     "label":  "Needs Disposal",
+                                                     "description":  "Initiate the disposal workflow; this label does not record completed disposal."
+                                                 }
+                                             ]
+                             },
+                             {
+                                 "key":  "physical_condition",
+                                 "label":  "Physical Condition",
+                                 "selection":  "single",
+                                 "storedOn":  "asset_assessment",
+                                 "description":  "The observed physical state. This does not determine functionality.",
+                                 "options":  [
+                                                 {
+                                                     "key":  "physical_condition.excellent",
+                                                     "label":  "Excellent",
+                                                     "description":  "No significant visible wear or damage within the recorded inspection scope."
+                                                 },
+                                                 {
+                                                     "key":  "physical_condition.good",
+                                                     "label":  "Good",
+                                                     "description":  "Minor wear with no notable physical damage."
+                                                 },
+                                                 {
+                                                     "key":  "physical_condition.fair",
+                                                     "label":  "Fair",
+                                                     "description":  "Noticeable wear or cosmetic deterioration."
+                                                 },
+                                                 {
+                                                     "key":  "physical_condition.poor",
+                                                     "label":  "Poor",
+                                                     "description":  "Substantial wear or deterioration; record the affected areas."
+                                                 },
+                                                 {
+                                                     "key":  "physical_condition.damaged",
+                                                     "label":  "Damaged",
+                                                     "description":  "Specific visible physical damage is present; describe it."
+                                                 },
+                                                 {
+                                                     "key":  "physical_condition.severely_damaged",
+                                                     "label":  "Severely Damaged",
+                                                     "description":  "Extensive or major physical damage is present."
+                                                 },
+                                                 {
+                                                     "key":  "physical_condition.incomplete",
+                                                     "label":  "Incomplete",
+                                                     "description":  "Expected integral parts are absent; list what is missing."
+                                                 },
+                                                 {
+                                                     "key":  "physical_condition.beyond_repair",
+                                                     "label":  "Beyond Repair",
+                                                     "description":  "A qualified assessment concludes restoration is not feasible under recorded technical or economic criteria; require supporting evidence."
+                                                 }
+                                             ]
+                             },
+                             {
+                                 "key":  "issue_types",
+                                 "label":  "Issue Type",
+                                 "selection":  "multiple",
+                                 "storedOn":  "asset_assessment",
+                                 "description":  "Observed or diagnosed problem classifications. Store suspected versus confirmed evidence separately.",
+                                 "options":  [
+                                                 {
+                                                     "key":  "issue_types.no_issue",
+                                                     "label":  "No Issue",
+                                                     "description":  "No issue was found within the recorded assessment scope."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.hardware_issue",
+                                                     "label":  "Hardware Issue",
+                                                     "description":  "A general hardware fault that has not been classified more precisely."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.software_issue",
+                                                     "label":  "Software Issue",
+                                                     "description":  "Application, operating-system, driver, or software behavior problem."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.power_issue",
+                                                     "label":  "Power Issue",
+                                                     "description":  "Power supply, charging path, connection, or startup power problem."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.battery_issue",
+                                                     "label":  "Battery Issue",
+                                                     "description":  "Battery capacity, charging, condition, or operation problem."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.display_issue",
+                                                     "label":  "Display Issue",
+                                                     "description":  "Screen, image output, backlight, or display connection problem."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.storage_issue",
+                                                     "label":  "Storage Issue",
+                                                     "description":  "Drive, storage access, storage capacity, or storage reliability problem."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.ram_issue",
+                                                     "label":  "RAM Issue",
+                                                     "description":  "Memory detection, capacity, compatibility, or reliability problem."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.network_issue",
+                                                     "label":  "Network Issue",
+                                                     "description":  "Network connectivity, throughput, addressing, or communication problem."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.performance_issue",
+                                                     "label":  "Performance Issue",
+                                                     "description":  "Unexpected slowness, responsiveness, or resource bottleneck."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.overheating",
+                                                     "label":  "Overheating",
+                                                     "description":  "Observed or measured excessive temperature; record symptoms or readings."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.physical_damage",
+                                                     "label":  "Physical Damage",
+                                                     "description":  "Damage to casing, connectors, structure, or physical components."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.missing_accessories",
+                                                     "label":  "Missing Accessories",
+                                                     "description":  "Expected accompanying items such as an adapter, mouse, or remote are absent."
+                                                 },
+                                                 {
+                                                     "key":  "issue_types.unknown_issue",
+                                                     "label":  "Unknown Issue",
+                                                     "description":  "A problem is observed but its type has not yet been identified."
+                                                 }
+                                             ]
+                             },
+                             {
+                                 "key":  "priority",
+                                 "label":  "Priority",
+                                 "selection":  "single",
+                                 "storedOn":  "work_order",
+                                 "description":  "Urgency of a specific issue or work order, based on impact and time sensitivity.",
+                                 "options":  [
+                                                 {
+                                                     "key":  "priority.critical",
+                                                     "label":  "Critical",
+                                                     "description":  "Immediate attention under the organization\u0027s rules, such as a serious hazard or widespread essential-service interruption."
+                                                 },
+                                                 {
+                                                     "key":  "priority.high",
+                                                     "label":  "High",
+                                                     "description":  "Significant operational impact requiring prompt attention."
+                                                 },
+                                                 {
+                                                     "key":  "priority.medium",
+                                                     "label":  "Medium",
+                                                     "description":  "Moderate impact; service remains possible or a practical workaround exists."
+                                                 },
+                                                 {
+                                                     "key":  "priority.low",
+                                                     "label":  "Low",
+                                                     "description":  "Minor impact or routine planned improvement."
+                                                 }
+                                             ]
+                             },
+                             {
+                                 "key":  "work_status",
+                                 "label":  "Status",
+                                 "selection":  "single",
+                                 "storedOn":  "work_order",
+                                 "description":  "Progress of an issue or work order. This is not the asset lifecycle, condition, or availability.",
+                                 "options":  [
+                                                 {
+                                                     "key":  "work_status.pending",
+                                                     "label":  "Pending",
+                                                     "description":  "Work has been recorded but has not started."
+                                                 },
+                                                 {
+                                                     "key":  "work_status.in_progress",
+                                                     "label":  "In Progress",
+                                                     "description":  "Assigned work is actively being performed."
+                                                 },
+                                                 {
+                                                     "key":  "work_status.waiting_for_parts",
+                                                     "label":  "Waiting for Parts",
+                                                     "description":  "Work is blocked by required parts; record the dependency."
+                                                 },
+                                                 {
+                                                     "key":  "work_status.waiting_for_approval",
+                                                     "label":  "Waiting for Approval",
+                                                     "description":  "Work is blocked by a specific approval; record the approver or approval reference."
+                                                 },
+                                                 {
+                                                     "key":  "work_status.under_testing",
+                                                     "label":  "Under Testing",
+                                                     "description":  "Verification or functional testing is underway."
+                                                 },
+                                                 {
+                                                     "key":  "work_status.completed",
+                                                     "label":  "Completed",
+                                                     "description":  "The work order\u0027s defined scope is finished and its outcome is recorded; the asset may still have unresolved issues."
+                                                 },
+                                                 {
+                                                     "key":  "work_status.on_hold",
+                                                     "label":  "On Hold",
+                                                     "description":  "Work is deliberately paused for another recorded reason."
+                                                 },
+                                                 {
+                                                     "key":  "work_status.cancelled",
+                                                     "label":  "Cancelled",
+                                                     "description":  "The work was stopped or withdrawn without being completed; record the reason."
+                                                 }
+                                             ]
+                             },
+                             {
+                                 "key":  "availability",
+                                 "label":  "Availability",
+                                 "selection":  "single",
+                                 "storedOn":  "asset",
+                                 "description":  "A user-facing summary of the asset\u0027s operational availability. Validate it against separate custody, location, service, and lifecycle records.",
+                                 "options":  [
+                                                 {
+                                                     "key":  "availability.available",
+                                                     "label":  "Available",
+                                                     "description":  "Eligible for issue or use, with no assignment, reservation, or service restriction preventing it."
+                                                 },
+                                                 {
+                                                     "key":  "availability.in_use",
+                                                     "label":  "In Use",
+                                                     "description":  "Currently assigned, checked out, or actively used; this does not prove it is working."
+                                                 },
+                                                 {
+                                                     "key":  "availability.limited_use",
+                                                     "label":  "Limited Use",
+                                                     "description":  "Use is permitted with recorded restrictions; this does not prove an unassigned item is available for checkout."
+                                                 },
+                                                 {
+                                                     "key":  "availability.out_of_service",
+                                                     "label":  "Out of Service",
+                                                     "description":  "Unavailable for normal use because of a fault, restriction, or withdrawal from service."
+                                                 },
+                                                 {
+                                                     "key":  "availability.under_maintenance",
+                                                     "label":  "Under Maintenance",
+                                                     "description":  "Unavailable for normal use while maintenance is being performed."
+                                                 },
+                                                 {
+                                                     "key":  "availability.in_storage",
+                                                     "label":  "In Storage",
+                                                     "description":  "Held in storage; store readiness and checkout eligibility separately."
+                                                 },
+                                                 {
+                                                     "key":  "availability.missing",
+                                                     "label":  "Missing",
+                                                     "description":  "Expected equipment cannot be located; preserve last-known location and custodian."
+                                                 },
+                                                 {
+                                                     "key":  "availability.disposed",
+                                                     "label":  "Disposed",
+                                                     "description":  "A completed, authorized disposal transaction exists; historical records remain retained."
+                                                 }
+                                             ]
+                             },
+                             {
+                                 "key":  "recommendation",
+                                 "label":  "Recommendation",
+                                 "selection":  "single",
+                                 "storedOn":  "asset_assessment",
+                                 "description":  "The assessor\u0027s primary proposed next step. It is advice until approved and executed, not proof of an action.",
+                                 "options":  [
+                                                 {
+                                                     "key":  "recommendation.keep_in_use",
+                                                     "label":  "Keep in Use",
+                                                     "description":  "Continue normal use based on the current assessment."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.monitor",
+                                                     "label":  "Monitor",
+                                                     "description":  "Continue observation with a follow-up date and defined symptoms or measures to watch."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.repair",
+                                                     "label":  "Repair",
+                                                     "description":  "Restore the existing equipment through repair."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.replace_parts",
+                                                     "label":  "Replace Parts",
+                                                     "description":  "Replace specified components while retaining the equipment unit."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.upgrade",
+                                                     "label":  "Upgrade",
+                                                     "description":  "Improve the equipment\u0027s capability or supported configuration."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.replace_equipment",
+                                                     "label":  "Replace Equipment",
+                                                     "description":  "Procure or deploy a replacement equipment unit."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.keep_as_spare",
+                                                     "label":  "Keep as Spare",
+                                                     "description":  "Retain for backup use and record its readiness."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.salvage_for_parts",
+                                                     "label":  "Salvage for Parts",
+                                                     "description":  "Propose controlled recovery of reusable components; execution requires component and inventory transactions."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.dispose_e_waste",
+                                                     "label":  "Dispose / E-Waste",
+                                                     "description":  "Propose disposal through the applicable workflow; do not mark disposed automatically."
+                                                 },
+                                                 {
+                                                     "key":  "recommendation.further_assessment",
+                                                     "label":  "Further Assessment Needed",
+                                                     "description":  "Obtain additional inspection, testing, or specialist input before a decision."
+                                                 }
+                                             ]
+                             }
+                         ]
+}

@@ -301,7 +301,7 @@ export function InventoryScreen() {
                     )}
                     {item.lifecycle !== "active" && (
                       <span className="chip-status">
-                        <Icon name="info" size={16} /> {item.lifecycle === "retired" ? "Retired" : "Disposed of"}
+                        <Icon name="info" size={16} /> {item.lifecycle === "retired" ? "Retired" : item.lifecycle === "lost" ? "Lost" : "Disposed of"}
                       </span>
                     )}
                     {item.inTransit && (
