@@ -8,6 +8,8 @@ import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAss
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import { parseNotificationRead, runNotificationRead } from "./attention";
 import { parseCustomFieldCreate, parseCustomFieldRef, parseCustomFieldUpdate, runCustomFieldArchive, runCustomFieldCreate, runCustomFieldUpdate } from "./custom-fields";
+import "./job-kinds";
+import { parseJobRef, parseJobStart, runJobCancel, runJobStart } from "./jobs";
 import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceCreate, runPlaceUpdate } from "./places";
 import { parseSettings, runSettingsUpdate } from "./settings";
 import { parseViewDelete, parseViewSave, runViewDelete, runViewSave } from "./views";
@@ -96,6 +98,8 @@ const handlers: Record<string, Handler<unknown>> = {
   "place.update": define({ parse: parsePlaceUpdate, run: runPlaceUpdate }),
   "place.archive": define({ parse: parsePlaceRef, run: runPlaceArchive }),
   "item.place": define({ parse: parseItemPlace, run: runItemPlace }),
+  "job.start": define({ parse: parseJobStart, run: runJobStart }),
+  "job.cancel": define({ parse: parseJobRef, run: runJobCancel }),
   "customField.create": define({ parse: parseCustomFieldCreate, run: runCustomFieldCreate }),
   "customField.update": define({ parse: parseCustomFieldUpdate, run: runCustomFieldUpdate }),
   "customField.archive": define({ parse: parseCustomFieldRef, run: runCustomFieldArchive }),

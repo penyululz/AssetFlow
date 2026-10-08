@@ -14,3 +14,4 @@ release/
 .verify/
 .verify-result.txt
 .verify-output.txt
+.files/

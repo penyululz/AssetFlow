@@ -9,6 +9,7 @@ import type { PeriodReport } from "@/lib/client/types";
 import { todayIn } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
+import { useForm } from "./useForm";
 
 const WEEK_STATUS: Record<string, { label: string; tone: string }> = {
   not_started: { label: "Not started", tone: "muted" },
@@ -154,6 +155,7 @@ export function PeriodScreen({ lab, from, to }: { lab?: string; from?: string; t
             <button type="button" className="button quiet" onClick={() => window.print()}>
               Print
             </button>
+            <BackgroundExport labId={report.lab.id} from={report.from} to={report.to} />
           </div>
         )}
       </header>
@@ -419,5 +421,24 @@ function PeriodView({ report }: { report: PeriodReport }) {
         )}
       </section>
     </div>
+  );
+}
+/** For a long period: the host prepares the Excel file on its own and keeps it on the Background work page. */
+function BackgroundExport({ labId, from, to }: { labId: string; from: string; to: string }) {
+  const shell = useShell();
+  const form = useForm(`period:background:${labId}:${from}:${to}`, null);
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        void form.save("job.start", { kind: "export.period", payload: { labId, from, to, format: "xlsx" } }, () => shell.toast({ message: "The host is preparing the Excel file. It will be on the Background work page.", actionLabel: "Open it", onAction: () => window.location.assign("/jobs") }), () => undefined);
+      }}
+    >
+      <button type="submit" className="button quiet" disabled={form.busy}>
+        {form.busy ? "Starting…" : "Prepare Excel in the background"}
+      </button>
+      {form.problem}
+    </form>
   );
 }
