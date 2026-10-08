@@ -1,0 +1,60 @@
+/**
+ * Availability is a summary worked out from recorded facts. It is never typed in and never assumed:
+ * an item that has not been assessed has no availability, it is not "Available".
+ *
+ * Facts used, in this order: the item's lifecycle, whether it is in transit, work that is under way on
+ * it, and the functional condition in its latest assessment. "In Use" and "In Storage" need custody and
+ * storage records that this version does not keep yet, so they are never produced here.
+ */
+export const AVAILABILITY = {
+  available: "Available",
+  in_use: "In Use",
+  limited_use: "Limited Use",
+  out_of_service: "Out of Service",
+  under_maintenance: "Under Maintenance",
+  in_storage: "In Storage",
+  missing: "Missing",
+  disposed: "Disposed",
+} as const;
+export type AvailabilityKey = keyof typeof AVAILABILITY;
+
+export type AvailabilityFacts = {
+  lifecycle: "active" | "retired" | "disposed" | "lost";
+  inTransit: boolean;
+  quantity: number;
+  /** Work orders on the item that are being worked on, tested or waiting for parts. */
+  activeWork: number;
+  /** Groups of the latest assessment, or null when the item has never been assessed. */
+  groups: { quantity: number; functionalKey: string | null }[] | null;
+};
+
+export type Availability = { key: AvailabilityKey | null; label: string; reason: string };
+
+const of = (key: AvailabilityKey, reason: string): Availability => ({ key, label: AVAILABILITY[key], reason });
+const unknown = (reason: string): Availability => ({ key: null, label: "Not established", reason });
+const units = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
+
+export function deriveAvailability(facts: AvailabilityFacts): Availability {
+  if (facts.lifecycle === "disposed") return of("disposed", "Recorded as disposed.");
+  if (facts.lifecycle === "lost") return of("missing", "Written off after it could not be found.");
+  if (facts.lifecycle === "retired") return of("out_of_service", "Retired from service.");
+  if (facts.inTransit) return unknown("In transit between labs, so it is in neither lab's hands.");
+  if (facts.activeWork > 0) return of("under_maintenance", `${facts.activeWork} work ${facts.activeWork === 1 ? "order is" : "orders are"} under way.`);
+  if (!facts.groups) return unknown("Not assessed yet.");
+
+  const count = (keys: string[]) => facts.groups!.filter((group) => group.functionalKey !== null && keys.includes(group.functionalKey)).reduce((sum, group) => sum + group.quantity, 0);
+  const working = count(["functional_condition.working"]);
+  const partly = count(["functional_condition.partially_working", "functional_condition.intermittent"]);
+  const broken = count(["functional_condition.not_working"]);
+  const covered = facts.groups.reduce((sum, group) => sum + group.quantity, 0);
+  const established = working + partly + broken;
+  if (established === 0) return unknown("The latest assessment did not establish whether it works.");
+  if (working === facts.quantity) return of("available", facts.quantity === 1 ? "Working in the latest assessment." : `All ${units(facts.quantity)} working in the latest assessment.`);
+  if (working === 0 && partly === 0 && broken === covered && covered === facts.quantity) return of("out_of_service", facts.quantity === 1 ? "Not working in the latest assessment." : `None of the ${units(facts.quantity)} working in the latest assessment.`);
+  if (working > 0 || partly > 0) {
+    const rest = facts.quantity - working;
+    return of("limited_use", facts.quantity === 1 ? "Works only partly or intermittently." : `${working} of ${units(facts.quantity)} working; ${rest} not working, limited or not established.`);
+  }
+  // Some units are known not to work and nothing is known to work, but not every unit was covered.
+  return unknown(`${units(broken)} not working; the other ${units(facts.quantity - broken)} not established.`);
+}

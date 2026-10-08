@@ -1,0 +1,39 @@
+import { describe, expect, test } from "vitest";
+import { deriveAvailability, type AvailabilityFacts } from "@/lib/domain/availability";
+
+const base: AvailabilityFacts = { lifecycle: "active", inTransit: false, quantity: 1, activeWork: 0, groups: null };
+const W = "functional_condition.working";
+const N = "functional_condition.not_working";
+const key = (facts: Partial<AvailabilityFacts>) => deriveAvailability({ ...base, ...facts }).key;
+
+describe("availability is derived from facts and never assumed", () => {
+  test("an item that was never assessed is not Available", () => {
+    expect(deriveAvailability(base)).toEqual({ key: null, label: "Not established", reason: "Not assessed yet." });
+  });
+  test("untested, unknown or unrecorded conditions do not establish availability", () => {
+    for (const functionalKey of ["functional_condition.untested", "functional_condition.unknown", null]) expect(key({ groups: [{ quantity: 1, functionalKey }] })).toBeNull();
+  });
+  test("working, not working and partly working single items", () => {
+    expect(key({ groups: [{ quantity: 1, functionalKey: W }] })).toBe("available");
+    expect(key({ groups: [{ quantity: 1, functionalKey: N }] })).toBe("out_of_service");
+    expect(key({ groups: [{ quantity: 1, functionalKey: "functional_condition.intermittent" }] })).toBe("limited_use");
+  });
+  test("a group is Available only when every unit is working", () => {
+    expect(key({ quantity: 25, groups: [{ quantity: 25, functionalKey: W }] })).toBe("available");
+    const mixed = deriveAvailability({ ...base, quantity: 25, groups: [{ quantity: 19, functionalKey: W }, { quantity: 5, functionalKey: N }] });
+    expect(mixed).toMatchObject({ key: "limited_use", reason: "19 of 25 units working; 6 not working, limited or not established." });
+    // 24 working and 1 never looked at is not "all working"
+    expect(key({ quantity: 25, groups: [{ quantity: 24, functionalKey: W }] })).toBe("limited_use");
+    expect(key({ quantity: 25, groups: [{ quantity: 25, functionalKey: N }] })).toBe("out_of_service");
+    // 5 broken, 20 not covered: nothing is known to work, but it is not all out of service either
+    expect(key({ quantity: 25, groups: [{ quantity: 5, functionalKey: N }] })).toBeNull();
+  });
+  test("lifecycle, transit and work under way come before the assessment", () => {
+    const working = [{ quantity: 1, functionalKey: W }];
+    expect(key({ lifecycle: "disposed", groups: working })).toBe("disposed");
+    expect(key({ lifecycle: "lost", groups: working })).toBe("missing");
+    expect(key({ lifecycle: "retired", groups: working })).toBe("out_of_service");
+    expect(key({ inTransit: true, groups: working })).toBeNull();
+    expect(key({ activeWork: 1, groups: working })).toBe("under_maintenance");
+  });
+});

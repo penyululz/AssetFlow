@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { useClassification } from "@/lib/client/reference";
 import { formatDate } from "@/lib/client/format";
+import { deriveAvailability } from "@/lib/domain/availability";
 import type { InventoryPage, ItemRow, RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -19,6 +20,18 @@ export const quantityText = (item: ItemRow) =>
   item.tracking === "individual" ? "1" : item.tracking === "stock" ? `${item.quantity} ${item.stockUnit ?? ""}`.trim() : `${item.quantity} in group`;
 
 const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "cond", "issue", "action", "sort", "archived"] as const;
+
+/** The availability summary, with the fact it rests on as a tooltip and for screen readers. */
+export function AvailabilityChip({ item }: { item: Pick<ItemRow, "lifecycle" | "inTransit" | "quantity" | "activeWork" | "assessment"> }) {
+  const availability = deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, groups: item.assessment?.groups ?? null });
+  const tone = availability.key === "available" ? "good" : availability.key === null ? "muted" : availability.key === "limited_use" || availability.key === "under_maintenance" ? "warn" : "bad";
+  return (
+    <span className="status-chip assessed-on" data-tone={tone} title={availability.reason} data-testid="availability">
+      {availability.key ? availability.label : "Availability not established"}
+      <span className="visually-hidden">. {availability.reason}</span>
+    </span>
+  );
+}
 
 /** One line for the list: the conditions found in the latest assessment, with unit counts when they differ. */
 export function conditionText(assessment: NonNullable<ItemRow["assessment"]>): string {
@@ -445,6 +458,7 @@ export function InventoryScreen() {
                     ) : (
                       <span className="muted">Not assessed</span>
                     )}
+                    {item.tracking !== "stock" && <AvailabilityChip item={item} />}
                   </td>
                   <td data-label="Quantity" className="num">
                     {quantityText(item)}

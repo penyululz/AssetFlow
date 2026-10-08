@@ -12,7 +12,8 @@ import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { ItemEditPanel } from "./ItemEditPanel";
 import { SPEC_FIELDS } from "./ItemFields";
-import { KIND_LABEL, quantityText } from "./InventoryScreen";
+import { AvailabilityChip, KIND_LABEL, quantityText } from "./InventoryScreen";
+import { deriveAvailability } from "@/lib/domain/availability";
 
 const MOVEMENT_LABEL: Record<string, string> = {
   opening: "Opening quantity",
@@ -166,6 +167,16 @@ export function ItemDetailScreen({ id }: { id: string }) {
             void load();
           }}
         />
+      )}
+
+      {item.tracking !== "stock" && (
+        <p className="availability-line" data-testid="item-availability">
+          <AvailabilityChip item={item} />
+          <span className="muted">
+            {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, groups: item.assessment?.groups ?? null }).reason}
+            {item.assessment ? ` Assessed ${formatDate(item.assessment.assessedAt)}.` : ""}
+          </span>
+        </p>
       )}
 
       <div className="tabs" role="tablist" aria-label="Item sections">

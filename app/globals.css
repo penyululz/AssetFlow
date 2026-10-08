@@ -619,3 +619,5 @@ p.saved-note { align-items: center; }
 
 /* inventory list: when the condition shown was assessed */
 .assessed-on { display: block; font-size: 14px; }
+.availability-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.availability-line .assessed-on { display: inline-flex; }

@@ -159,7 +159,8 @@ describe("the inventory list shows and filters by the latest assessment", () => 
     const all = await listInventory(t.db, tech, { labId: lab, sort: "name" });
     expect(all.items.find((item) => item.id === fresh)!.assessment).toBeNull();
     const scopeRow = all.items.find((item) => item.id === scope)!;
-    expect(scopeRow.assessment!.groups).toEqual([{ quantity: 1, functional: "Partially Working", physical: null }]);
+    expect(scopeRow.assessment!.groups).toEqual([{ quantity: 1, functional: "Partially Working", functionalKey: "functional_condition.partially_working", physical: null }]);
+    expect(all.items.find((item) => item.id === fresh)!.activeWork).toBe(0);
     expect(all.items.find((item) => item.id === stations)!.assessment!.groups.map((group) => [group.quantity, group.functional])).toEqual([[19, "Working"], [2, "Not Working"], [3, null], [1, "Untested"]]);
 
     expect(await names({ conditions: ["none"] })).toEqual(["Function generator"]); // the supply is not "unassessed equipment"

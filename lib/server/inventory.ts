@@ -40,10 +40,12 @@ export type ItemRow = {
   assessment: {
     id: string;
     assessedAt: string;
-    groups: { quantity: number; functional: string | null; physical: string | null }[];
+    groups: { quantity: number; functional: string | null; functionalKey: string | null; physical: string | null }[];
     issueTypes: string[];
     actions: string[];
   } | null;
+  /** Work orders on the item that are being worked on, under test or waiting for parts. One of the facts availability is derived from. */
+  activeWork: number;
 };
 
 const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -57,11 +59,13 @@ const itemColumns = sql`
   case when la.id is null then null else jsonb_build_object(
     'id', la.id,
     'assessedAt', ${iso(sql`la.assessed_at`)},
-    'groups', (select coalesce(jsonb_agg(jsonb_build_object('quantity', g.quantity, 'functional', f.label, 'physical', p.label) order by g.sort_order, g.id), '[]'::jsonb)
+    'groups', (select coalesce(jsonb_agg(jsonb_build_object('quantity', g.quantity, 'functional', f.label, 'functionalKey', f.seed_key, 'physical', p.label) order by g.sort_order, g.id), '[]'::jsonb)
       from assessment_groups g left join ref_options f on f.id = g.functional_condition_id left join ref_options p on p.id = g.physical_condition_id where g.assessment_id = la.id),
     'issueTypes', (select coalesce(jsonb_agg(o.label order by o.sort_order), '[]'::jsonb) from assessment_findings x join ref_options o on o.id = x.option_id where x.assessment_id = la.id and o.field = 'issue_types'),
     'actions', (select coalesce(jsonb_agg(o.label order by o.sort_order), '[]'::jsonb) from assessment_findings x join ref_options o on o.id = x.option_id where x.assessment_id = la.id and o.field = 'required_actions')
-  ) end as assessment`;
+  ) end as assessment,
+  (select count(*)::int from work_orders w join ref_options st on st.id = w.status_id
+    where w.item_id = i.id and st.seed_key in ('work_status.in_progress', 'work_status.under_testing', 'work_status.waiting_for_parts')) as "activeWork"`;
 const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
   left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id
   left join lateral (
