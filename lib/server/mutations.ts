@@ -7,6 +7,7 @@ import {
 import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import { parseNotificationRead, runNotificationRead } from "./attention";
+import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceCreate, runPlaceUpdate } from "./places";
 import { parseSettings, runSettingsUpdate } from "./settings";
 import { parseViewDelete, parseViewSave, runViewDelete, runViewSave } from "./views";
 import {
@@ -90,6 +91,10 @@ const handlers: Record<string, Handler<unknown>> = {
   "purchase.cancel": define({ parse: parsePurchaseCancel, run: runPurchaseCancel }),
   "notification.read": define({ parse: parseNotificationRead, run: runNotificationRead }),
   "settings.update": define({ parse: parseSettings, run: runSettingsUpdate }),
+  "place.create": define({ parse: parsePlaceCreate, run: runPlaceCreate }),
+  "place.update": define({ parse: parsePlaceUpdate, run: runPlaceUpdate }),
+  "place.archive": define({ parse: parsePlaceRef, run: runPlaceArchive }),
+  "item.place": define({ parse: parseItemPlace, run: runItemPlace }),
   "view.save": define({ parse: parseViewSave, run: runViewSave }),
   "view.delete": define({ parse: parseViewDelete, run: runViewDelete }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),

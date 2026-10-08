@@ -56,6 +56,8 @@ export type ItemRow = {
   activeWork: number;
   /** Units in someone's hands right now. */
   checkedOut: number;
+  /** The place in the lab where it is kept: its id, its path from the outermost place inwards, and whether that is storage. Null when not recorded. */
+  place: { id: string; path: string; storage: boolean } | null;
 };
 
 const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -78,7 +80,13 @@ const itemColumns = sql`
   ) end as assessment,
   (select count(*)::int from work_orders w join ref_options st on st.id = w.status_id
     where w.item_id = i.id and st.seed_key in ('work_status.in_progress', 'work_status.under_testing', 'work_status.waiting_for_parts')) as "activeWork",
-  (select coalesce(sum(c.quantity - c.returned_quantity), 0)::int from checkouts c where c.item_id = i.id and c.status = 'active') as "checkedOut"`;
+  (select coalesce(sum(c.quantity - c.returned_quantity), 0)::int from checkouts c where c.item_id = i.id and c.status = 'active') as "checkedOut",
+  case when i.place_id is null then null else (
+    with recursive up as (
+      select id, name, parent_id, type_id, 1 as depth from places where id = i.place_id
+      union all select p.id, p.name, p.parent_id, p.type_id, up.depth + 1 from places p join up on p.id = up.parent_id)
+    select jsonb_build_object('id', i.place_id, 'path', string_agg(up.name, ' › ' order by up.depth desc), 'storage', coalesce(bool_or(t.seed_key = 'location_type.store_room'), false))
+    from up left join ref_options t on t.id = up.type_id) end as place`;
 const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
   left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id
   left join lateral (
@@ -108,6 +116,8 @@ export type InventoryQuery = {
    * filter, so "Working" and "Damaged" can never be matched from two different assessments.
    * In `conditions`, "none" matches items that have never been assessed.
    */
+  /** Only items kept in this place (not in places inside it). */
+  placeId?: string;
   conditions?: string[];
   physicalConditions?: string[];
   issueTypes?: string[];
@@ -145,6 +155,7 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery)
   const filters: SQL[] = [sql`i.lab_id in (${sql.join(scope.map((id) => sql`${id}::uuid`), sql`, `)})`];
   if (!query.archived) filters.push(sql`i.archived_at is null and i.lifecycle = 'active'`);
   if (query.kind) filters.push(sql`i.kind = ${query.kind}`);
+  if (query.placeId) filters.push(sql`i.place_id = ${query.placeId}`);
   for (const [list, column] of [[query.productTypes, sql`i.product_type_id`], [query.productCategories, sql`pt.parent_id`], [query.productGroups, sql`pc.parent_id`]] as const) {
     if (!list?.length) continue;
     const ids = list.filter((id) => /^[0-9a-f-]{36}$/i.test(id));

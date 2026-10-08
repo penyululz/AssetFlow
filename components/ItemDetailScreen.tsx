@@ -10,6 +10,7 @@ import { ActionsScreen } from "./ActionsScreen";
 import { AssessmentsPanel } from "./AssessmentsPanel";
 import { CheckoutsScreen } from "./CheckoutsScreen";
 import { PartsPanel } from "./PartsPanel";
+import { PlaceControl } from "./PlacesScreen";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { ItemEditPanel } from "./ItemEditPanel";
@@ -177,7 +178,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
         <p className="availability-line" data-testid="item-availability">
           <AvailabilityChip item={item} />
           <span className="muted">
-            {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, matchesPool: item.assessment?.matchesPool, groups: item.assessment?.groups ?? null }).reason}
+            {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, inStorage: item.place?.storage, matchesPool: item.assessment?.matchesPool, groups: item.assessment?.groups ?? null }).reason}
             {item.assessment ? ` Assessed ${formatDate(item.assessment.assessedAt)}.` : ""}
           </span>
         </p>
@@ -300,6 +301,9 @@ export function ItemDetailScreen({ id }: { id: string }) {
         </section>
       </div>
 
+      {tab === "details" && (
+        <PlaceControl key={`${item.id}:${item.version}`} item={{ id: item.id, labId: item.labId, version: item.version, place: item.place }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />
+      )}
       {tab === "details" && item.tracking !== "stock" && (
         <PartsPanel item={{ id: item.id, name: item.name, tag: item.tag, labId: item.labId, version: item.version, tracking: item.tracking }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />
       )}

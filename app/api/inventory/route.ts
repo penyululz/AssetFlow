@@ -25,6 +25,7 @@ export async function GET(request: Request) {
       productGroups: list(query.get("pgroup")),
       productCategories: list(query.get("pcat")),
       productTypes: list(query.get("ptype")),
+      placeId: UUID.test(query.get("place") ?? "") ? query.get("place")! : undefined,
       conditions: list(query.get("cond")),
       physicalConditions: list(query.get("phys")),
       issueTypes: list(query.get("issue")),

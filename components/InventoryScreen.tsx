@@ -26,12 +26,12 @@ const COLUMNS = [
   { key: "kind", label: "Kind, model and location" },
   { key: "condition", label: "Condition" },
 ];
-const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "cond", "issue", "action", "sort", "archived"] as const;
+const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "place", "cond", "issue", "action", "sort", "archived"] as const;
 
 /** The availability summary, with the fact it rests on as a tooltip and for screen readers. */
-export function AvailabilityChip({ item }: { item: Pick<ItemRow, "lifecycle" | "inTransit" | "quantity" | "activeWork" | "checkedOut" | "assessment"> }) {
-  const availability = deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, matchesPool: item.assessment?.matchesPool, groups: item.assessment?.groups ?? null });
-  const tone = availability.key === "available" ? "good" : availability.key === null ? "muted" : availability.key === "limited_use" || availability.key === "under_maintenance" ? "warn" : availability.key === "in_use" ? "info" : "bad";
+export function AvailabilityChip({ item }: { item: Pick<ItemRow, "lifecycle" | "inTransit" | "quantity" | "activeWork" | "checkedOut" | "assessment" | "place"> }) {
+  const availability = deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, inStorage: item.place?.storage, matchesPool: item.assessment?.matchesPool, groups: item.assessment?.groups ?? null });
+  const tone = availability.key === "available" ? "good" : availability.key === null ? "muted" : availability.key === "limited_use" || availability.key === "under_maintenance" ? "warn" : availability.key === "in_use" || availability.key === "in_storage" ? "info" : "bad";
   return (
     <span className="status-chip assessed-on" data-tone={tone} title={availability.reason} data-testid="availability">
       {availability.key ? availability.label : "Availability not established"}
@@ -459,7 +459,7 @@ export function InventoryScreen() {
                   <td data-label="Lab">
                     {item.labCode} – {item.labName}
                   </td>
-                  <td data-label="Kind, model and location">{[KIND_LABEL[item.kind], item.model, item.location].filter(Boolean).join(", ")}</td>
+                  <td data-label="Kind, model and location">{[KIND_LABEL[item.kind], item.model, item.place?.path, item.location].filter(Boolean).join(", ")}</td>
                   <td data-label="Condition">
                     {item.tracking === "stock" ? (
                       <span className="muted">Not applicable</span>

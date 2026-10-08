@@ -148,6 +148,13 @@
       "when": 1791459165556,
       "tag": "0020_saved_views",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1791459501696,
+      "tag": "0021_places",
+      "breakpoints": true
     }
   ]
 }

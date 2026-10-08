@@ -3,9 +3,9 @@
  * an item that has not been assessed has no availability, it is not "Available".
  *
  * Facts used, in this order: the item's lifecycle, whether it is in transit, work that is under way on
- * it, and the functional condition in its latest assessment. "In Use" comes from checkouts: it is shown
- * when every unit is checked out. "In Storage" needs storage records that this version does not keep
- * yet, so it is never produced here.
+ * it, where it is kept, and the functional condition in its latest assessment. "In Use" comes from
+ * checkouts: it is shown when every unit is checked out. "In Storage" comes from the item being recorded
+ * as kept in a store room.
  */
 export const AVAILABILITY = {
   available: "Available",
@@ -27,6 +27,8 @@ export type AvailabilityFacts = {
   activeWork: number;
   /** Units in someone's hands. Omitted means none. */
   checkedOut?: number;
+  /** True when the item is recorded as kept in a store room. Omitted means it is not. */
+  inStorage?: boolean;
   /** False when the number of units in the record has changed since the latest assessment. Omitted means it has not. */
   matchesPool?: boolean;
   /** Groups of the latest assessment, or null when the item has never been assessed. */
@@ -48,6 +50,8 @@ export function deriveAvailability(facts: AvailabilityFacts): Availability {
   // Custody is a fact in its own right: whatever its condition, a unit that is with someone is not on the shelf.
   if (out >= facts.quantity && out > 0) return of("in_use", facts.quantity === 1 ? "Checked out." : `All ${units(facts.quantity)} are checked out.`);
   if (facts.activeWork > 0) return of("under_maintenance", `${facts.activeWork} work ${facts.activeWork === 1 ? "order is" : "orders are"} under way.`);
+  // Kept in a store room: it is in storage, whatever its condition. Its condition is shown beside this, not instead of it.
+  if (facts.inStorage) return of("in_storage", "Recorded as kept in a store room.");
   if (!facts.groups) return unknown("Not assessed yet.");
   // An assessment describes the units that were there when it was made. After the pool has changed it is
   // still evidence, but it no longer says which of today's units work.

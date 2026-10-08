@@ -134,6 +134,8 @@ export const items = pgTable(
     poolRevision: integer("pool_revision").notNull().default(1),
     // The item this one is fitted in or attached to (a memory module in a PC, a lens on a camera). It goes where its parent goes.
     parentId: uuid("parent_id"),
+    // Where in the lab it is kept (a room, a store room, a cabinet). Null when not recorded.
+    placeId: uuid("place_id"),
     id: id(),
     labId: uuid("lab_id")
       .notNull()
@@ -1084,4 +1086,23 @@ export const savedViews = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("saved_views_name_uq").on(t.userId, t.screen, sql`lower(${t.name})`)],
+);
+// A place inside a lab where things are kept: a room, a store room, a cabinet in a room.
+export const places = pgTable(
+  "places",
+  {
+    id: id(),
+    labId: uuid("lab_id")
+      .notNull()
+      .references(() => labs.id),
+    name: text("name").notNull(),
+    typeId: uuid("type_id").references(() => refOptions.id),
+    // The place this one is inside (a cabinet inside a store room).
+    parentId: uuid("parent_id"),
+    version: version(),
+    archivedAt: archivedAt(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("places_lab_idx").on(t.labId)],
 );
