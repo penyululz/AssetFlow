@@ -1,31 +1,39 @@
 /**
- * A host, set up and run for real in a throwaway data folder, without Windows services:
- * its own database and passwords, HTTPS through the proxy with the private authority, what happens when the
- * network changes, discovery, and backup and restore. Nothing outside the temporary folder is touched.
+ * A host, set up and run for real in a throwaway data folder, without Windows services.
+ *
+ * What this does and does not show. It really runs: the folder permissions code (with this test's own account
+ * added, or it would lock itself out), DPAPI, initdb and PostgreSQL through pg_ctl, Caddy as the gateway's
+ * child, mDNS advertising, backup and restore. It does NOT install services, change the firewall, run under
+ * the service accounts, or take ownership as Administrators; and the application behind the proxy is a stand-in
+ * here (the real one is exercised by scripts/host-smoke.ts).
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import dgram from "node:dgram";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { backup, restore, verifyBackup } from "../../hosting/backup";
-import { init } from "../../hosting/cli";
-import { paths, programs, readConfig, tidyHostName, type HostConfig } from "../../hosting/config";
-import { APP_ROLE, databaseUrl, OWNER_ROLE, startServer, stopServer } from "../../hosting/database";
-import { runDiscovery, SERVICE_TYPE } from "../../hosting/discovery";
+import { ADMIN_ONLY, readAcl, restrictFolder, SID, type Grant } from "../../hosting/acl";
+import { backup, maintenanceLock, restore, verifyBackup } from "../../hosting/backup";
+import { folderPlan, init } from "../../hosting/cli";
+import { paths, programs, readConfig, tidyHostName, validateConfig, writeConfig, type HostConfig } from "../../hosting/config";
+import { APP_ROLE, databaseUrl, isRunning, OWNER_ROLE, startServer, stopServer } from "../../hosting/database";
+import { runGateway, SERVICE_TYPE } from "../../hosting/discovery";
 import { addressesOf, caddyfile, lanAddresses } from "../../hosting/proxy";
-import { loadSecrets } from "../../hosting/secrets";
-import { firewallCommand, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
+import { loadAdminSecrets, loadAppSecrets, loadSecrets } from "../../hosting/secrets";
+import { firewallCommands, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
 
-const PORTS = { database: 54411, app: 3211, https: 8643, local: 8644, proxyAdmin: 2119 };
+const PORTS = { database: 54411, app: 3211, https: 8643, local: 8644 };
+const project = path.resolve(import.meta.dirname, "../..");
 let dir: string;
 let config: HostConfig;
 let upstream: http.Server;
-let proxy: ChildProcess | null = null;
+let me: Grant;
 const seen: { host?: string; forwardedFor?: string; forwardedProto?: string }[] = [];
 
 const get = (url: string, ca: Buffer, servername?: string) =>
@@ -37,7 +45,7 @@ const get = (url: string, ca: Buffer, servername?: string) =>
     });
     request.on("error", reject);
   });
-const until = async <T>(check: () => Promise<T> | T, ms = 20_000): Promise<T> => {
+const until = async <T>(check: () => Promise<T> | T, ms = 25_000): Promise<T> => {
   const end = Date.now() + ms;
   for (;;) {
     try {
@@ -48,49 +56,107 @@ const until = async <T>(check: () => Promise<T> | T, ms = 20_000): Promise<T> =>
     }
   }
 };
+const sids = (folder: string) => readAcl(folder).rules.map((rule) => rule.sid).sort();
+const testPermissions = () => ({ mode: "test" as const, extra: [me] });
 
 beforeAll(async () => {
   dir = mkdtempSync(path.join(os.tmpdir(), "am-host-"));
   process.env.AM_DATA_DIR = dir;
-  process.env.AM_INSTALL_DIR = path.resolve(import.meta.dirname, "../..");
-  // acl: false, because this folder must stay readable by the test; the real set-up restricts it.
-  config = (await init({ name: "Lab Assets!", acl: false, ports: PORTS })).config;
+  process.env.AM_INSTALL_DIR = project;
+  // This test's own account is added to every folder, or setting the real permissions would lock the test out.
+  const sid = execFileSync("powershell.exe", ["-NoProfile", "-Command", "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], { encoding: "utf8" }).trim();
+  me = { sid, right: "FullControl" };
+  config = (await init({ name: "Lab Assets!", ports: PORTS, permissions: testPermissions() })).config;
   // Stands in for the application: the proxy forwards to whatever listens on the application's loopback port.
   upstream = http.createServer((request, response) => {
     seen.push({ host: request.headers.host, forwardedFor: String(request.headers["x-forwarded-for"]), forwardedProto: String(request.headers["x-forwarded-proto"]) });
     response.end("asset management upstream");
   });
   await new Promise<void>((resolve) => upstream.listen(PORTS.app, "127.0.0.1", resolve));
-}, 180_000);
+}, 240_000);
 afterAll(async () => {
-  proxy?.kill();
   upstream?.close();
   stopServer();
   await new Promise((resolve) => setTimeout(resolve, 500));
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 });
 
-test("set-up makes a host of its own: settings, protected credentials, a database nobody else shares", async () => {
+test("J03: a folder's permissions are replaced, children are reset, the result is verified, and links are refused", async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), "am-acl-"));
+  mkdirSync(path.join(folder, "inner"));
+  writeFileSync(path.join(folder, "inner", "old.txt"), "x");
+  // As a reused folder might be: an explicit grant to all Users on the folder and on a file inside it.
+  execFileSync("icacls.exe", [folder, "/grant", "*S-1-5-32-545:(OI)(CI)M", "/Q"], { stdio: "ignore" });
+  execFileSync("icacls.exe", [path.join(folder, "inner", "old.txt"), "/grant", "*S-1-1-0:F", "/Q"], { stdio: "ignore" });
+  expect(sids(folder)).toContain(SID.users);
+
+  restrictFolder(folder, [...ADMIN_ONLY, me], null);
+  const now = readAcl(folder);
+  expect(now.protected).toBe(true); // nothing is inherited from the parent
+  expect(now.rules.map((rule) => rule.sid).sort()).toEqual([SID.system, SID.administrators, me.sid].sort()); // exactly these: the Users grant is gone
+  const child = readAcl(path.join(folder, "inner", "old.txt"));
+  expect(child.rules.every((rule) => rule.inherited)).toBe(true); // the file's own grant to Everyone is gone
+  expect(child.rules.map((rule) => rule.sid)).not.toContain("S-1-1-0");
+
+  // a folder that is a link to somewhere else is refused
+  const link = `${folder}-link`;
+  let linked = true;
+  try {
+    symlinkSync(folder, link, "junction");
+  } catch {
+    linked = false;
+  }
+  if (linked) {
+    expect(() => restrictFolder(link, ADMIN_ONLY, null)).toThrow(/is a link/);
+    rmSync(link, { recursive: true, force: true });
+  }
+  // a failure to set permissions is an error, not a warning
+  expect(() => restrictFolder(path.join(folder, "does-not-exist"), ADMIN_ONLY, null)).toThrow(/could not be set/);
+  rmSync(folder, { recursive: true, force: true });
+
+  // the real mode, run without administrator rights, fails before a single secret is written
+  const refused = mkdtempSync(path.join(os.tmpdir(), "am-refused-"));
+  process.env.AM_DATA_DIR = refused;
+  try {
+    const elevated = (() => { try { execFileSync("net.exe", ["session"], { stdio: "ignore" }); return true; } catch { return false; } })();
+    if (!elevated) {
+      await expect(init({ ports: PORTS })).rejects.toThrow(/could not be set, so nothing protected was written/);
+      expect(existsSync(paths(refused).adminSecrets)).toBe(false);
+      expect(existsSync(paths(refused).appSecrets)).toBe(false);
+    }
+  } finally {
+    process.env.AM_DATA_DIR = dir;
+    rmSync(refused, { recursive: true, force: true });
+  }
+
+  // the host's own folders: secrets and backups are for administrators and the system (plus, here only, this test)
+  expect(sids(paths().secretsDir)).toEqual([SID.system, SID.administrators, me.sid].sort());
+  expect(sids(paths().backups)).toEqual([SID.system, SID.administrators, me.sid].sort());
+  expect(sids(paths().pgdata)).toContain(SID.networkService);
+  expect(sids(paths().pgdata)).not.toContain(SID.localService); // the application's account cannot read the database's files
+  expect(sids(paths().configDir)).toContain(SID.localService);
+  expect(sids(paths().publicDir)).toContain(SID.users);
+  for (const { folder: part } of folderPlan()) expect(sids(part)).not.toContain("S-1-1-0");
+  expect(readAcl(paths().services).rules.find((rule) => rule.sid === SID.localService)!.right).toContain("ReadAndExecute"); // may run, may not change
+});
+
+test("set-up makes a host of its own: validated settings, two protected credential files, a database nobody else shares", async () => {
   expect(readConfig()).toMatchObject({ name: "lab-assets", database: "asset_management", ports: PORTS, discovery: true });
   expect(tidyHostName("  ")).toBe("assets");
-  // the credentials file is not readable as text and holds none of the passwords in the clear
+  expect(() => validateConfig({ ...config, ports: { ...PORTS, app: PORTS.https } })).toThrow(/two are the same/);
+  expect(() => validateConfig({ ...config, database: "x; drop" })).toThrow(/database/);
   const secrets = loadSecrets();
-  const raw = readFileSync(paths().secrets);
-  for (const password of Object.values(secrets)) {
-    expect(password.length).toBeGreaterThanOrEqual(32);
-    expect(raw.includes(Buffer.from(password))).toBe(false);
+  for (const file of [paths().adminSecrets, paths().appSecrets]) {
+    const raw = readFileSync(file);
+    for (const password of Object.values(secrets)) expect(raw.includes(Buffer.from(password))).toBe(false);
   }
   expect(new Set(Object.values(secrets)).size).toBe(3);
-  expect(readFileSync(paths().config, "utf8")).not.toContain(secrets.appPassword);
-
-  // running set-up again changes nothing: same passwords, same host identity
-  const again = await init({ acl: false, ports: { https: 9999 } });
-  expect(again.created).toBe(false);
-  expect(again.config).toEqual(config);
-  expect(loadSecrets()).toEqual(secrets);
+  // the application's file holds only the application's password; the administrative ones are elsewhere
+  expect(Object.keys(loadAppSecrets())).toEqual(["appPassword"]);
+  expect(Object.keys(loadAdminSecrets()).sort()).toEqual(["ownerPassword", "superPassword"]);
+  expect(path.dirname(paths().adminSecrets)).not.toBe(path.dirname(paths().appSecrets));
 
   startServer(config);
-  // the application's role can use the data but cannot change the schema; the server listens on this computer only
   const app = new pg.Client({ connectionString: databaseUrl(APP_ROLE, secrets.appPassword, config) });
   await app.connect();
   expect((await app.query("select count(*)::int as n from ref_options")).rows[0].n).toBeGreaterThan(50);
@@ -100,161 +166,300 @@ test("set-up makes a host of its own: settings, protected credentials, a databas
   await expect(new pg.Client({ connectionString: databaseUrl(APP_ROLE, "wrong-password", config) }).connect()).rejects.toThrow();
 });
 
-test("the proxy configuration exposes HTTPS only, keeps a fixed local address, and follows the addresses it is given", () => {
+test("J10: set-up run again changes nothing and does not stop a database that was already running", async () => {
+  expect(startServer(config)).toBe(false); // already running: not ours
+  expect(isRunning()).toBe(true);
+  const secrets = loadSecrets();
+  const again = await init({ ports: { https: 9999 }, permissions: testPermissions() });
+  expect(again.created).toBe(false);
+  expect(again.config).toEqual(config);
+  expect(loadSecrets()).toEqual(secrets);
+  expect(isRunning()).toBe(true); // still serving
+  // and set-up refuses to run alongside a backup or restore
+  const release = maintenanceLock(undefined, "a test");
+  await expect(init({ permissions: testPermissions() })).rejects.toThrow(/Another maintenance task/);
+  release();
+}, 180_000);
+
+test("J02: the proxy has no control port; its configuration exposes HTTPS only and follows the addresses it is given", () => {
   const text = caddyfile(config, ["192.168.1.20", "10.0.0.5"]);
+  expect(text).toContain("\tadmin off\n");
+  expect(text).not.toMatch(/admin 127|:2019/);
   expect(text).toContain(`https://localhost:${PORTS.local}, https://127.0.0.1:${PORTS.local} {\n\tbind 127.0.0.1`);
   expect(text).toContain(`https://lab-assets.local:${PORTS.https}`);
   expect(text).toContain(`https://192.168.1.20:${PORTS.https}, https://10.0.0.5:${PORTS.https}`);
   expect(text).toContain(`reverse_proxy 127.0.0.1:${PORTS.app}`);
   expect(text).toContain("skip_install_trust");
-  expect(text).toContain(`admin 127.0.0.1:${PORTS.proxyAdmin}`);
-  expect(text).not.toMatch(/http:\/\//); // nothing is served without TLS
-  expect(text).not.toContain(String(PORTS.database)); // the database is never proxied
-  // with no network, the local address is still served
+  expect(text).not.toMatch(/http:\/\//);
+  expect(text).not.toContain(String(PORTS.database));
   expect(caddyfile(config, [])).toContain(`https://localhost:${PORTS.local}`);
-  // a name given by the network after a collision replaces the requested one
   expect(addressesOf({ ...config, advertisedName: "lab-assets-2" }, []).named).toBe(`https://lab-assets-2.local:${PORTS.https}`);
+  // when the computer's own name is the advertised name, the address is listed once
+  const mine = os.hostname().toLowerCase();
+  expect(caddyfile({ ...config, name: mine }, []).split(`https://${mine}:${PORTS.https}`).length - 1).toBe(1);
   expect(lanAddresses({ lo: [{ address: "127.0.0.1", family: "IPv4", internal: true } as never], wifi: [{ address: "192.168.1.9", family: "IPv4", internal: false } as never, { address: "fe80::1", family: "IPv6", internal: false } as never], apipa: [{ address: "169.254.3.4", family: "IPv4", internal: false } as never] })).toEqual(["192.168.1.9"]);
 });
 
-test("HTTPS works through the proxy with the host's own authority, and the authority survives a change of network", async () => {
-  const controller = await runDiscovery(undefined, { intervalMs: 200, interfaces: () => current });
-  proxy = spawn(programs().caddy, ["run", "--config", paths().caddyfile, "--adapter", "caddyfile"], { stdio: "ignore", windowsHide: true });
-  const ca = await until(() => readFileSync(paths().rootCert));
-  const local = `https://localhost:${PORTS.local}/`;
-  const answer = await until(() => get(local, ca));
-  expect(answer).toEqual({ status: 200, body: "asset management upstream" });
-  // without the authority's certificate the connection is refused: trust is explicit, never assumed
-  await expect(get(local, Buffer.from(""))).rejects.toThrow();
-  // the application is told the real caller and that the request came over HTTPS; a forged header is not passed on
-  expect(seen.at(-1)).toMatchObject({ host: `localhost:${PORTS.local}`, forwardedFor: "127.0.0.1", forwardedProto: "https" });
-  // by the advertised name (resolved here by hand to this computer) the certificate is valid for that name
-  expect((await until(() => get(`https://127.0.0.1:${PORTS.https}/`, ca, "lab-assets.local"))).status).toBe(200);
-
-  // the network changes: a new address appears
-  const before = readFileSync(paths().rootCert, "utf8");
-  current = ["127.0.0.1"].concat("10.99.0.7");
-  await until(() => {
-    if (!readFileSync(paths().caddyfile, "utf8").includes(`https://10.99.0.7:${PORTS.https}`)) throw new Error("not rewritten yet");
-  });
-  const status = await until(() => {
-    const read = JSON.parse(readFileSync(paths().status, "utf8"));
-    if (read.lan.join() !== current.join()) throw new Error("status not written yet");
-    return read;
-  });
-  expect(status.lan).toEqual(current);
-  expect(status.addresses.byAddress).toContain(`https://10.99.0.7:${PORTS.https}`);
-  // the proxy took the new configuration up without restarting, and it is still the same authority
-  expect((await until(() => get(local, ca))).status).toBe(200);
-  expect(readFileSync(paths().rootCert, "utf8")).toBe(before);
-  await controller.stop();
-}, 120_000);
 let current = ["127.0.0.1"];
-
-test("the host answers a discovery question on the local network", async () => {
-  const controller = await runDiscovery(undefined, { intervalMs: 60_000 });
+test("HTTPS works through the gateway with the host's own authority; a change of network restarts the proxy and keeps the authority", async () => {
+  const gateway = await runGateway(undefined, { intervalMs: 200, interfaces: () => current });
   try {
-    if (!controller.status().advertised) return void console.warn(`Discovery could not advertise on this machine: ${controller.status().note}`);
-    // Ask the local network, as a connection tool would: "who offers _assetmgmt._tcp?"
-    const question = Buffer.concat([
-      Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]),
-      ...`_${SERVICE_TYPE}._tcp.local`.split(".").map((label) => Buffer.concat([Buffer.from([label.length]), Buffer.from(label)])),
-      Buffer.from([0, 0, 12, 0, 1]),
-    ]);
-    const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
-    const heard = await new Promise<string>((resolve) => {
-      const timer = setTimeout(() => resolve(""), 6000);
-      socket.on("message", (message) => {
-        const text = message.toString("latin1");
-        if (text.includes("Asset Management (lab-assets)")) {
-          clearTimeout(timer);
-          resolve(text);
-        }
-      });
-      socket.bind(5353, () => {
-        try {
-          socket.addMembership("224.0.0.251");
-        } catch {
-          // no multicast on this machine
-        }
-        socket.send(question, 5353, "224.0.0.251");
-      });
-    });
-    socket.close();
-    if (!heard) return void console.warn("No mDNS answer was heard on this machine (multicast may be blocked). Not verified here.");
-    expect(heard).toContain("lab-assets");
-    expect(controller.status().addresses.named).toBe(`https://lab-assets.local:${PORTS.https}`);
-  } finally {
-    await controller.stop();
-  }
-}, 60_000);
+    const ca = await until(() => readFileSync(paths().rootCert));
+    const local = `https://localhost:${PORTS.local}/`;
+    expect(await until(() => get(local, ca))).toEqual({ status: 200, body: "asset management upstream" });
+    await expect(get(local, Buffer.from(""))).rejects.toThrow(); // without the authority's certificate: refused
+    expect(seen.at(-1)).toMatchObject({ host: `localhost:${PORTS.local}`, forwardedFor: "127.0.0.1", forwardedProto: "https" });
+    expect((await until(() => get(`https://127.0.0.1:${PORTS.https}/`, ca, "lab-assets.local"))).status).toBe(200);
+    // J02: nothing answers on Caddy's usual control port
+    await expect(new Promise((resolve, reject) => net.connect(2019, "127.0.0.1").once("connect", resolve).once("error", reject))).rejects.toThrow();
+    expect(gateway.status().proxy).toBe("running");
 
-test("the service descriptions run each program on this computer only, restart it, and roll its logs", () => {
+    const before = readFileSync(paths().rootCert, "utf8");
+    current = ["127.0.0.1", "10.99.0.7"];
+    const status = await until(() => {
+      const read = JSON.parse(readFileSync(paths().status, "utf8"));
+      if (read.lan.join() !== current.join()) throw new Error("status not written yet");
+      return read;
+    });
+    expect(status.addresses.byAddress).toContain(`https://10.99.0.7:${PORTS.https}`);
+    expect(readFileSync(paths().caddyfile, "utf8")).toContain(`https://10.99.0.7:${PORTS.https}`);
+    expect((await until(() => get(local, ca))).status).toBe(200); // the restarted proxy serves again
+    expect(readFileSync(paths().rootCert, "utf8")).toBe(before); // and it is the same authority
+    // any program on this computer can find out where the host is, and get the PUBLIC certificate
+    expect(JSON.parse(readFileSync(paths().publicInfo, "utf8")).addresses.local).toBe(`https://localhost:${PORTS.local}`);
+    expect(readFileSync(paths().publicCert, "utf8")).toBe(before);
+  } finally {
+    await gateway.stop();
+  }
+  await expect(get(`https://localhost:${PORTS.local}/`, readFileSync(paths().rootCert))).rejects.toThrow(); // stopping the gateway stops its proxy
+}, 150_000);
+
+/** Asks the local network who offers the service, as a connection tool would. Returns what was heard, or "". */
+async function ask(mustContain: string): Promise<string> {
+  const question = Buffer.concat([
+    Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]),
+    ...`_${SERVICE_TYPE}._tcp.local`.split(".").map((label) => Buffer.concat([Buffer.from([label.length]), Buffer.from(label)])),
+    Buffer.from([0, 0, 12, 0, 1]),
+  ]);
+  const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
+  const heard = await new Promise<string>((resolve) => {
+    const timer = setTimeout(() => resolve(""), 6000);
+    socket.on("message", (message) => {
+      const text = message.toString("latin1");
+      if (text.includes(mustContain)) {
+        clearTimeout(timer);
+        resolve(text);
+      }
+    });
+    socket.bind(5353, () => {
+      try {
+        socket.addMembership("224.0.0.251");
+      } catch {
+        // no multicast on this machine
+      }
+      socket.send(question, 5353, "224.0.0.251");
+    });
+  });
+  socket.close();
+  return heard;
+}
+
+test("discovery, J09 and collisions: the name the network actually gave is the one recorded, certified and shown", async () => {
+  // J09: a collision name left over from an earlier run, on a network where the original name is now free.
+  writeConfig({ ...config, advertisedName: "lab-assets-2" });
+  const first = await runGateway(undefined, { intervalMs: 60_000, proxy: false });
+  try {
+    if (!first.status().advertised) return void console.warn(`NOT VERIFIED: discovery could not advertise on this machine: ${first.status().note}`);
+    expect(first.status().advertisedName).toBe("lab-assets"); // read back after advertising, not kept from last time
+    expect(readConfig()!.advertisedName).toBe("lab-assets");
+    expect(readFileSync(paths().caddyfile, "utf8")).toContain(`https://lab-assets.local:${PORTS.https}`);
+    expect(readFileSync(paths().caddyfile, "utf8")).not.toContain("lab-assets-2.local");
+    const heard = await ask("Asset Management (lab-assets)");
+    if (!heard) console.warn("NOT VERIFIED: no mDNS answer was heard on this machine (multicast may be blocked).");
+    else expect(heard).toContain("lab-assets");
+  } finally {
+    await first.stop();
+  }
+
+  // A collision: another program on the network already answers to lab-assets.local when this host starts.
+  const other = spawn(programs().node, ["--input-type=module", "-e", `
+    import { getResponder } from "@homebridge/ciao";
+    const service = getResponder().createService({ name: "Someone else", type: "http", port: 9, hostname: "lab-assets" });
+    await service.advertise();
+    console.log("READY " + service.getHostname());
+    setInterval(() => undefined, 1000);
+  `], { cwd: project, stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const ready = await new Promise<string>((resolve) => {
+      const timer = setTimeout(() => resolve(""), 20_000);
+      other.stdout.on("data", (chunk) => String(chunk).includes("READY") && (clearTimeout(timer), resolve(String(chunk))));
+    });
+    if (!ready.includes("lab-assets")) return void console.warn("NOT VERIFIED: a second advertiser could not be started, so the collision case was not exercised.");
+    const second = await runGateway(undefined, { intervalMs: 60_000, proxy: false });
+    try {
+      const given = second.status().advertisedName;
+      if (given === "lab-assets") return void console.warn("NOT VERIFIED: this machine did not report a name collision between two programs on itself, so the collision case was not exercised.");
+      // The host was given another name: that name is recorded, said, and is the one with a certificate.
+      expect(given).toMatch(/^lab-assets-.+/);
+      expect(second.status().note).toContain("already called lab-assets.local");
+      expect(second.status().addresses.named).toBe(`https://${given}.local:${PORTS.https}`);
+      expect(readFileSync(paths().caddyfile, "utf8")).toContain(`https://${given}.local:${PORTS.https}`);
+      expect(readConfig()!.name).toBe("lab-assets"); // the name asked for is kept, to go back to when it is free
+      // and the proxy accepts a configuration with that name in it
+      execFileSync(programs().caddy, ["validate", "--config", paths().caddyfile, "--adapter", "caddyfile"], { stdio: "ignore" });
+    } finally {
+      await second.stop();
+    }
+  } finally {
+    other.kill();
+    writeConfig({ ...config, advertisedName: null });
+  }
+}, 120_000);
+
+test("J04 and J05: services run as non-administrator accounts, only what has been built, restart, and roll their logs", () => {
   const specs = serviceSpecs(config);
-  expect(specs.map((spec) => spec.id)).toEqual(["AssetManagementDatabase", "AssetManagementApp", "AssetManagementProxy", "AssetManagementDiscovery"]);
+  expect(specs.map((spec) => [spec.id, spec.account])).toEqual([["AssetManagementDatabase", "NetworkService"], ["AssetManagementApp", "LocalService"], ["AssetManagementGateway", "LocalService"]]);
   expect(specs[0]!.args.join(" ")).toContain("listen_addresses=127.0.0.1");
   expect(specs[1]!.dependsOn).toEqual(["AssetManagementDatabase"]);
-  const text = winswXml(specs[1]!, paths().logs);
-  expect(text).toContain("<startmode>Automatic</startmode>");
-  expect(text).toContain('<onfailure action="restart" delay="10 sec" />');
-  expect(text).toContain('<log mode="roll-by-size">');
-  expect(text).toContain(`<env name="AM_DATA_DIR" value="${dir.replace(/&/g, "&amp;")}" />`);
-  // no password anywhere in what is written for the services
+  expect(specs[1]!.args[0]).toBe(programs().hostCli);
+  for (const spec of specs) {
+    const text = winswXml(spec, paths().logs);
+    expect(text).toContain(`<domain>NT AUTHORITY</domain>\n    <user>${spec.account}</user>`); // never the system account
+    expect(text).toContain("<startmode>Automatic</startmode>");
+    expect(text).toContain('<onfailure action="restart" delay="10 sec" />');
+    expect(text).toContain('<log mode="roll-by-size">');
+  }
+  // an installation without the built host program gets no services
+  process.env.AM_INSTALL_DIR = mkdtempSync(path.join(os.tmpdir(), "am-empty-"));
+  try {
+    expect(() => writeServiceFiles(config)).toThrow(/has not been built/);
+  } finally {
+    rmSync(process.env.AM_INSTALL_DIR, { recursive: true, force: true });
+    process.env.AM_INSTALL_DIR = project;
+  }
+  const rules = firewallCommands(config);
+  expect(rules[0]).toContain(`-Protocol TCP -LocalPort ${PORTS.https} -Profile Private,Domain`);
+  expect(rules[1]).toContain("-Protocol UDP -LocalPort 5353");
+  expect(rules.join(" ")).not.toContain(String(PORTS.database));
+  expect(rules.join(" ")).not.toContain("Public");
+  if (!existsSync(programs().hostCli)) return void console.warn("NOT VERIFIED here: service files were not written because the host bundle is not built in this folder (npm run build:host).");
   const written = writeServiceFiles(config);
   const secrets = loadSecrets();
   for (const spec of specs) {
     const xml = readFileSync(path.join(paths().services, `${spec.id}.xml`), "utf8");
     for (const password of Object.values(secrets)) expect(xml).not.toContain(password);
   }
-  expect(written.install).toHaveLength(8);
-  expect(existsSync(written.files[0]!)).toBe(true);
-  // the only port opened to the network is HTTPS
-  expect(firewallCommand(config)).toContain(`-LocalPort ${PORTS.https} `);
-  expect(firewallCommand(config)).not.toContain(String(PORTS.database));
+  expect(written.install).toHaveLength(3);
+  expect(written.stop[0]![0]).toContain("AssetManagementGateway"); // stopped in the reverse order
 });
 
-test("a backup holds the database and the files, is checked before use, and is only restored into a host with no records", async () => {
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+test("J07 and J08: a backup always goes into a new folder, lists every file with its hash, and a changed file is caught", async () => {
   const secrets = loadSecrets();
   startServer(config);
   const owner = new pg.Client({ connectionString: databaseUrl(OWNER_ROLE, secrets.ownerPassword, config) });
   await owner.connect();
   await owner.query("insert into labs (number, code, name) values (1, 'BK1', 'Backup Lab')");
+  const user = (await owner.query("insert into users (name, login, password_hash, role) values ('Backup Admin', 'backup@host.test', 'x', 'administrator') returning id")).rows[0].id;
+  const photo = "photo bytes";
+  await owner.query("insert into files (sha256, name, mime, size, purpose, created_by) values ($1, 'evidence.png', 'image/png', $2, 'assessment', $3)", [sha(photo), photo.length, user]);
   await owner.end();
-  writeFileSync(path.join(paths().files, "evidence.bin"), "photo bytes");
+  mkdirSync(path.join(paths().files, sha(photo).slice(0, 2)), { recursive: true });
+  writeFileSync(path.join(paths().files, sha(photo).slice(0, 2), sha(photo)), photo);
 
-  const made = await backup(config, secrets);
-  expect(made.manifest).toMatchObject({ database: "asset_management", files: { count: 1, bytes: 11 } });
-  expect(made.manifest.migrations).toBeGreaterThan(20);
-  expect(verifyBackup(made.folder).dump.sha256).toBe(made.manifest.dump.sha256);
-  expect(readFileSync(path.join(made.folder, "database.dump")).includes(Buffer.from(secrets.appPassword))).toBe(false);
+  const first = await backup(config, secrets);
+  const second = await backup(config, secrets); // at once: the same second
+  expect(second.folder).not.toBe(first.folder);
+  expect(first.manifest.files.entries).toEqual([{ path: `${sha(photo).slice(0, 2)}/${sha(photo)}`, bytes: photo.length, sha256: sha(photo) }]);
+  expect(first.manifest.migrations).toBeGreaterThan(20);
+  expect(readdirSync(paths().backups).some((name) => name.endsWith(".partial"))).toBe(false); // nothing half-made is left
+  expect(readFileSync(path.join(first.folder, "database.dump")).includes(Buffer.from(secrets.appPassword))).toBe(false);
 
-  // this host holds records, so the backup is not restored over it
-  await expect(restore(made.folder, config, secrets)).rejects.toThrow(/already holds records/);
-  // a damaged backup is refused before anything is touched
-  const damaged = mkdtempSync(path.join(os.tmpdir(), "am-bad-"));
-  writeFileSync(path.join(damaged, "manifest.json"), readFileSync(path.join(made.folder, "manifest.json")));
-  writeFileSync(path.join(damaged, "database.dump"), "not the dump");
-  expect(() => verifyBackup(damaged)).toThrow(/not the one that was backed up/);
-  rmSync(damaged, { recursive: true, force: true });
+  // an existing backup is never written into: the same target is refused and the first backup is untouched
+  const before = readFileSync(path.join(first.folder, "manifest.json"), "utf8");
+  await expect(backup(config, secrets, undefined, first.folder)).rejects.toThrow(/already exists/);
+  expect(readFileSync(path.join(first.folder, "manifest.json"), "utf8")).toBe(before);
+  await verifyBackup(first.folder);
+  // two at the same moment: one is told another is running; neither mixes with the other
+  const both = await Promise.allSettled([backup(config, secrets), backup(config, secrets)]);
+  expect(both.some((result) => result.status === "fulfilled")).toBe(true);
+  for (const result of both) if (result.status === "rejected") expect(String(result.reason)).toContain("Another maintenance task");
 
-  // a new, empty host (another database of the same cluster stands in for it) takes the backup whole
-  const fresh = { ...config, database: "restored_host" };
-  const restoredFiles = mkdtempSync(path.join(os.tmpdir(), "am-restore-"));
+  // J08: a file replaced by other bytes of the SAME length is caught; so is an extra file, and a path that leaves the backup
+  const copy = mkdtempSync(path.join(os.tmpdir(), "am-copy-"));
+  cpSync(first.folder, copy, { recursive: true });
+  const stored = path.join(copy, "files", sha(photo).slice(0, 2), sha(photo));
+  writeFileSync(stored, "PHOTO BYTES");
+  await expect(verifyBackup(copy)).rejects.toThrow(/missing or damaged/);
+  writeFileSync(stored, photo);
+  writeFileSync(path.join(copy, "files", "extra.bin"), "x");
+  await expect(verifyBackup(copy)).rejects.toThrow(/does not list/);
+  rmSync(path.join(copy, "files", "extra.bin"));
+  const manifest = JSON.parse(readFileSync(path.join(copy, "manifest.json"), "utf8"));
+  writeFileSync(path.join(copy, "manifest.json"), JSON.stringify({ ...manifest, files: { ...manifest.files, entries: [{ ...manifest.files.entries[0], path: "../../outside" }] } }));
+  await expect(verifyBackup(copy)).rejects.toThrow(/outside the backup/);
+  writeFileSync(path.join(copy, "manifest.json"), JSON.stringify({ madeAt: "x", database: "y", dump: manifest.dump, files: { count: 1, bytes: 11 } }));
+  await expect(verifyBackup(copy)).rejects.toThrow(/earlier version/);
+  rmSync(copy, { recursive: true, force: true });
+}, 180_000);
+
+test("J01 and J06: restore never touches a host that has a database, and a restore that fails leaves nothing behind", async () => {
+  const secrets = loadSecrets();
+  const good = (await backup(config, secrets)).folder;
   const admin = new pg.Client({ connectionString: databaseUrl("postgres", secrets.superPassword, config, "postgres") });
   await admin.connect();
-  await admin.query("drop database if exists restored_host");
-  await admin.end();
-  process.env.AM_DATA_DIR = restoredFiles;
-  try {
-    await restore(made.folder, fresh, secrets, restoredFiles);
-  } finally {
-    process.env.AM_DATA_DIR = dir;
-  }
+  const databases = async () => (await admin.query("select datname from pg_database where datname like '%host%' or datname like 'asset%' order by 1")).rows.map((row) => row.datname);
+  const labs = async () => {
+    const check = new pg.Client({ connectionString: databaseUrl(APP_ROLE, secrets.appPassword, config) });
+    await check.connect();
+    const found = (await check.query("select count(*)::int as n from labs")).rows[0].n;
+    await check.end();
+    return found;
+  };
+
+  // J01: this host has a database. It is not inspected for "emptiness" and never dropped: the restore is refused.
+  await expect(restore(good, config, secrets)).rejects.toThrow(/already has a database/);
+  expect(await labs()).toBe(1);
+  // even when the database's tables are not what is expected (the old check would have read that as "empty")
+  await admin.query("create database broken_host owner labreport_owner");
+  await expect(restore(good, { ...config, database: "broken_host" }, secrets)).rejects.toThrow(/already has a database/);
+  expect(await databases()).toContain("broken_host");
+  await admin.query("drop database broken_host");
+
+  // A new host: no database of that name, no uploaded files.
+  const fresh = { ...config, database: "restored_host" };
+  const freshRoot = mkdtempSync(path.join(os.tmpdir(), "am-restore-"));
+  // J06: the restore fails after the database part (here, on purpose). Nothing is published and nothing is left.
+  await expect(restore(good, fresh, secrets, freshRoot, { afterDatabase: () => { throw new Error("the disk filled up"); } })).rejects.toThrow(/disk filled up/);
+  expect(await databases()).toEqual(["asset_management"]); // neither the real name nor the staging name exists
+  expect(existsSync(path.join(freshRoot, "files"))).toBe(false);
+  expect(existsSync(path.join(freshRoot, "files.restoring"))).toBe(false);
+  expect(existsSync(paths(freshRoot).lock)).toBe(false); // and the lock was released
+
+  // a backup whose database refers to a file that is not in it is not complete, and is not restored
+  const incomplete = mkdtempSync(path.join(os.tmpdir(), "am-incomplete-"));
+  cpSync(good, incomplete, { recursive: true });
+  rmSync(path.join(incomplete, "files"), { recursive: true });
+  const manifest = JSON.parse(readFileSync(path.join(incomplete, "manifest.json"), "utf8"));
+  writeFileSync(path.join(incomplete, "manifest.json"), JSON.stringify({ ...manifest, files: { count: 0, bytes: 0, entries: [] } }));
+  await expect(restore(incomplete, fresh, secrets, freshRoot)).rejects.toThrow(/refers to an uploaded file that is not in the backup/);
+  expect(await databases()).toEqual(["asset_management"]);
+  rmSync(incomplete, { recursive: true, force: true });
+
+  // The whole backup, into the new host: database and files arrive together.
+  const restored = await restore(good, fresh, secrets, freshRoot);
+  expect(restored.files.count).toBe(1);
   const check = new pg.Client({ connectionString: databaseUrl(APP_ROLE, secrets.appPassword, fresh) });
   await check.connect();
   expect((await check.query("select name from labs where code = 'BK1'")).rows[0].name).toBe("Backup Lab");
-  await expect(check.query("create table sneaky (id int)")).rejects.toThrow(); // the application's role is still limited after a restore
+  await expect(check.query("create table sneaky (id int)")).rejects.toThrow(); // the application's role is still limited
   await check.end();
-  expect(readFileSync(path.join(restoredFiles, "files", "evidence.bin"), "utf8")).toBe("photo bytes");
-  rmSync(restoredFiles, { recursive: true, force: true });
-}, 180_000);
+  const file = restored.files.entries[0]!;
+  expect(readFileSync(path.join(freshRoot, "files", ...file.path.split("/")), "utf8")).toBe("photo bytes");
+  // and a second restore into it is refused: it now has a database
+  await expect(restore(good, fresh, secrets, freshRoot)).rejects.toThrow(/already has a database/);
+  await admin.query("drop database restored_host with (force)"); // the test's own throwaway database
+  await admin.end();
+  rmSync(freshRoot, { recursive: true, force: true });
+}, 240_000);

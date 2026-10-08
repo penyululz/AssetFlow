@@ -1,29 +1,33 @@
 /**
  * The host's command line. Used by the installer, by the Windows services and by an administrator.
  *
- *   init [--name <name>] [--no-acl] [--no-discovery]   first-time set-up of the data folder (safe to run again)
+ *   install [--name <name>] [--no-discovery] [--for-restore]
+ *                      sets this computer up as a host: data folder, permissions, database, services, firewall.
+ *                      Needs an administrator window. Safe to run again (it is how an update is applied).
+ *   uninstall          stops and removes the services and firewall rules. The data folder is kept.
+ *   init ...           the set-up of the data folder alone, without services (same options as install)
  *   run-app            the application, as its service runs it
- *   run-discovery      network watching and advertising, as its service runs it
- *   run-all            everything in this window, without services (trying a host out; tests)
+ *   run-gateway        the HTTPS front door with network watching and advertising, as its service runs it
+ *   run-all            everything in this window, without services (trying a host out)
  *   status             the addresses this host can be reached at
- *   export-cert <file> the certificate other devices need in order to trust this host
- *   backup [folder]    a backup of the database and the uploaded files
- *   restore <folder>   restores a backup into a host that holds no records
- *   services           writes the service files and prints the commands that install them
+ *   export-cert <file> the public certificate other devices need in order to trust this host
+ *   backup [folder]    a backup of the database and the uploaded files, into a new folder
+ *   restore <folder>   restores a backup into a new host set up with --for-restore
  *
  * Nothing here prints a password, and none is ever passed on a command line.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { backup, restore } from "./backup";
-import { DEFAULT_PORTS, paths, programs, readConfig, tidyHostName, writeConfig, computerName, type HostConfig } from "./config";
-import { APP_ROLE, databaseUrl, initCluster, prepareDatabase, runServer, startServer, stopServer } from "./database";
-import { runDiscovery, type Status } from "./discovery";
+import { ADMIN_ONLY, restrictFolder, SID, type Grant } from "./acl";
+import { backup, maintenanceLock, restore } from "./backup";
+import { computerName, DEFAULT_PORTS, paths, programs, readConfig, requireRealFolder, tidyHostName, writeConfig, type HostConfig } from "./config";
+import { APP_ROLE, databaseUrl, initCluster, prepareDatabase, startServer, stopServer } from "./database";
+import { runGateway, type Status } from "./discovery";
 import { addressesOf, lanAddresses, writeCaddyfile } from "./proxy";
-import { loadSecrets, newSecret, restrictToAdministrators, saveSecrets } from "./secrets";
-import { firewallCommand, writeServiceFiles } from "./services";
+import { createSecrets, loadAdminSecrets, loadAppSecrets } from "./secrets";
+import { firewallCommands, firewallRemoveCommands, writeServiceFiles } from "./services";
 
 const flag = (name: string) => process.argv.includes(name);
 const option = (name: string) => {
@@ -32,55 +36,98 @@ const option = (name: string) => {
 };
 const need = (): HostConfig => {
   const config = readConfig();
-  if (!config) throw new Error("This host has not been set up. Run: init");
+  if (!config) throw new Error("This host has not been set up. Run: install");
   return config;
 };
 
-/** First-time set-up. Everything it creates is new: its own database cluster, its own passwords, its own certificate authority. */
-export async function init(options: { name?: string; acl?: boolean; discovery?: boolean; ports?: Partial<HostConfig["ports"]> } = {}) {
+/** Who may do what in each part of the data folder. Administrators and the system have full control everywhere. */
+export function folderPlan(root?: string): { folder: string; grants: Grant[] }[] {
+  const where = paths(root);
+  const also = (...grants: Grant[]) => [...ADMIN_ONLY, ...grants];
+  const app = SID.localService; // the application and the gateway
+  const database = SID.networkService;
+  return [
+    { folder: where.root, grants: also({ sid: app, right: "ReadAndExecute" }, { sid: database, right: "ReadAndExecute" }) },
+    { folder: where.secretsDir, grants: ADMIN_ONLY },
+    { folder: where.backups, grants: ADMIN_ONLY },
+    { folder: where.configDir, grants: also({ sid: app, right: "ReadAndExecute" }) },
+    { folder: where.stateDir, grants: also({ sid: app, right: "Modify" }) },
+    { folder: where.publicDir, grants: also({ sid: app, right: "Modify" }, { sid: SID.users, right: "ReadAndExecute" }) },
+    { folder: where.pgdata, grants: also({ sid: database, right: "FullControl" }) },
+    { folder: where.files, grants: also({ sid: app, right: "Modify" }) },
+    { folder: where.caddy, grants: also({ sid: app, right: "Modify" }) },
+    { folder: where.logs, grants: also({ sid: app, right: "Modify" }, { sid: database, right: "Modify" }) },
+    { folder: where.services, grants: also({ sid: app, right: "ReadAndExecute" }, { sid: database, right: "ReadAndExecute" }) },
+  ];
+}
+
+export type InitOptions = {
+  name?: string;
+  discovery?: boolean;
+  ports?: Partial<HostConfig["ports"]>;
+  /** A host that will receive a backup: everything is set up except the database itself, which the restore creates. */
+  forRestore?: boolean;
+  /**
+   * "enforce" (the default, and the only mode for a real host) sets and verifies every folder's permissions
+   * before anything is written. "test" is for automated tests in a temporary folder, where restricting the
+   * folder to administrators would lock the test itself out; `extra` is granted on top of the plan.
+   */
+  permissions?: { mode: "enforce" } | { mode: "test"; extra: Grant[] } | { mode: "none-for-tests" };
+};
+
+/** First-time set-up of the data folder. Everything it creates is new: its own database cluster, passwords and certificate authority. */
+export async function init(options: InitOptions = {}) {
   const where = paths();
-  for (const folder of [where.root, path.dirname(where.config), where.files, where.backups, where.caddy, where.logs]) mkdirSync(folder, { recursive: true });
+  const permissions = options.permissions ?? { mode: "enforce" };
+  requireRealFolder(where.root);
+  // Set-up never runs at the same time as a backup, a restore or another set-up. Taken first, before anything is changed.
+  const release = maintenanceLock(undefined, "set-up");
+  try {
+    return await initLocked(options, permissions);
+  } finally {
+    release();
+  }
+}
+
+async function initLocked(options: InitOptions, permissions: NonNullable<InitOptions["permissions"]>) {
+  const where = paths();
+  // 1. Folders, with their permissions set and verified BEFORE anything goes into them.
+  for (const { folder, grants } of folderPlan()) {
+    mkdirSync(folder, { recursive: true });
+    if (permissions.mode === "enforce") restrictFolder(folder, grants);
+    else if (permissions.mode === "test") restrictFolder(folder, [...grants, ...permissions.extra], null);
+  }
+  // 2. Settings.
   let config = readConfig();
   if (!config) {
-    config = {
-      hostId: randomBytes(3).toString("hex"),
-      name: tidyHostName(options.name ?? "assets"),
-      advertisedName: null,
-      ports: { ...DEFAULT_PORTS, ...options.ports },
-      database: "asset_management",
-      discovery: options.discovery ?? true,
-    };
+    config = { hostId: randomBytes(3).toString("hex"), name: tidyHostName(options.name ?? "assets"), advertisedName: null, ports: { ...DEFAULT_PORTS, ...options.ports }, database: "asset_management", discovery: options.discovery ?? true };
     writeConfig(config);
   }
-  if (!existsSync(where.secrets)) saveSecrets({ superPassword: newSecret(), ownerPassword: newSecret(), appPassword: newSecret() });
-  if (options.acl !== false) for (const folder of [path.dirname(where.config), where.caddy]) restrictToAdministrators(folder);
-  const secrets = loadSecrets();
+  // 3. Passwords, into folders that are already restricted.
+  createSecrets();
+  const secrets = { ...loadAdminSecrets(), ...loadAppSecrets() };
+  // 4. The database.
   const created = initCluster(secrets);
-  if (created && options.acl !== false) restrictToAdministrators(where.pgdata);
-  startServer(config);
+  const startedHere = startServer(config);
   try {
-    await prepareDatabase(config, secrets);
+    if (!options.forRestore) await prepareDatabase(config, secrets);
   } finally {
-    stopServer();
+    if (startedHere) stopServer(); // a database that was already running (the service) is left running
   }
   writeCaddyfile(config);
   return { config, created };
 }
 
-/** The application, bound to this computer only, with its credentials taken from the protected store. */
+/** The application, bound to this computer only, with its one credential taken from the protected store. */
 export function runApp(config = need()): ChildProcess {
-  const secrets = loadSecrets();
+  const { appPassword } = loadAppSecrets();
   const run = programs();
   return spawn(run.node, [run.next, "start", "-H", "127.0.0.1", "-p", String(config.ports.app)], {
     cwd: run.app,
     stdio: "inherit",
     windowsHide: true,
-    env: { ...process.env, NODE_ENV: "production", DATABASE_URL: databaseUrl(APP_ROLE, secrets.appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
+    env: { ...process.env, NODE_ENV: "production", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
   });
-}
-
-export function runProxy(): ChildProcess {
-  return spawn(programs().caddy, ["run", "--config", paths().caddyfile, "--adapter", "caddyfile"], { stdio: "inherit", windowsHide: true });
 }
 
 function printStatus(config: HostConfig) {
@@ -95,27 +142,81 @@ function printStatus(config: HostConfig) {
   if (status?.note) console.log(status.note);
 }
 
+const elevated = () => {
+  try {
+    execFileSync("net.exe", ["session"], { stdio: "ignore", windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+};
+const powershell = (command: string) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command], { stdio: "inherit", windowsHide: true });
+const tryRun = (command: string[]) => {
+  try {
+    execFileSync(command[0]!, command.slice(1), { stdio: "ignore", windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Sets this computer up as a host, with services and firewall rules. Run by a person, as an administrator. */
+async function install() {
+  if (!elevated()) throw new Error("Setting up a host changes Windows services and the firewall, so it needs an administrator window. Right-click and choose \"Run as administrator\".");
+  // An update: the services are stopped first so the programs can be replaced and the database migrated quietly.
+  const existing = readConfig();
+  if (existing && existsSync(paths().services)) for (const command of writeServiceFiles(existing).stop) tryRun(command);
+  const { config, created } = await init({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") });
+  const files = writeServiceFiles(config);
+  for (const command of files.install) tryRun(command); // already installed is fine
+  for (const command of firewallRemoveCommands()) powershell(command);
+  for (const command of firewallCommands(config)) powershell(command);
+  if (flag("--for-restore")) {
+    tryRun(files.start[0]!); // the database only: the application waits until a backup has been restored
+    console.log("This host is ready to receive a backup. Run: restore <folder>, then: install");
+    return;
+  }
+  for (const command of files.start) if (!tryRun(command)) throw new Error(`The service ${path.basename(command[0]!, ".exe")} could not be started. Look in ${paths().logs}.`);
+  console.log(created ? "This computer is now an Asset Management host." : "This host has been updated.");
+  printStatus(config);
+}
+
+function uninstall() {
+  if (!elevated()) throw new Error("Removing the services needs an administrator window.");
+  const config = need();
+  const files = writeServiceFiles(config);
+  for (const command of [...files.stop, ...files.uninstall]) tryRun(command);
+  for (const command of firewallRemoveCommands()) powershell(command);
+  console.log(`The services and firewall rules have been removed. This host's data is kept in ${paths().root}.`);
+}
+
 async function main(command: string | undefined) {
-  if (command === "init") {
-    const { config, created } = await init({ name: option("--name"), acl: !flag("--no-acl"), discovery: !flag("--no-discovery") });
+  if (command === "install") await install();
+  else if (command === "uninstall") uninstall();
+  else if (command === "init") {
+    const { config, created } = await init({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") });
     console.log(created ? "A new host has been set up." : "This host was already set up; its database is up to date.");
     console.log(`Computer: ${computerName()}. Data folder: ${paths().root}`);
     printStatus(config);
   } else if (command === "run-app") {
     const child = runApp();
     child.on("exit", (code) => process.exit(code ?? 1));
-  } else if (command === "run-discovery") {
-    await runDiscovery();
+  } else if (command === "run-gateway") {
+    const gateway = await runGateway();
+    const stop = () => void gateway.stop().then(() => process.exit(0));
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
   } else if (command === "run-all") {
     const config = need();
-    const children = [runServer(config)];
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    children.push(runApp(config), runProxy());
-    const discovery = await runDiscovery();
+    // pg_ctl drops administrator rights before starting PostgreSQL, so this works from any window.
+    const startedHere = startServer(config);
+    const app = runApp(config);
+    const gateway = await runGateway();
     printStatus(config);
     const stop = async () => {
-      await discovery.stop();
-      for (const child of children.reverse()) child.kill();
+      await gateway.stop();
+      app.kill();
+      if (startedHere) stopServer();
       process.exit(0);
     };
     process.on("SIGINT", () => void stop());
@@ -125,28 +226,20 @@ async function main(command: string | undefined) {
   } else if (command === "export-cert") {
     const target = process.argv[3];
     if (!target) throw new Error("Say where to put the certificate, for example: export-cert C:\\Users\\Public\\asset-management-ca.crt");
-    if (!existsSync(paths().rootCert)) throw new Error("The certificate authority has not been created yet. It is created the first time the HTTPS service starts.");
+    if (!existsSync(paths().rootCert)) throw new Error("The certificate authority has not been created yet. It is created the first time the gateway starts.");
     copyFileSync(paths().rootCert, target);
     console.log(`The public certificate of this host's authority is in ${target}. It holds no secret. Give it to the devices that will use this host.`);
   } else if (command === "backup") {
     const config = need();
-    const made = await backup(config, loadSecrets(), undefined, process.argv[3]);
+    const made = await backup(config, loadAdminSecrets(), undefined, process.argv[3]);
     console.log(`Backup made in ${made.folder}: database ${made.manifest.dump.bytes} bytes, ${made.manifest.files.count} uploaded files.`);
   } else if (command === "restore") {
     const folder = process.argv[3];
     if (!folder) throw new Error("Say which backup folder to restore.");
-    const manifest = await restore(folder, need(), loadSecrets());
-    console.log(`Restored the backup made at ${manifest.madeAt}.`);
-  } else if (command === "services") {
-    const config = need();
-    const written = writeServiceFiles(config);
-    console.log("Service files written. To install and start the services, run these in an administrator PowerShell window, in this order:");
-    for (const line of written.install) console.log(`  & ${line}`);
-    console.log(`  ${firewallCommand(config)}`);
-    console.log("To remove them:");
-    for (const line of written.uninstall) console.log(`  & ${line}`);
+    const manifest = await restore(folder, need(), loadAdminSecrets());
+    console.log(`Restored the backup made at ${manifest.madeAt}. Now run: install`);
   } else {
-    console.log("Usage: init | run-app | run-discovery | run-all | status | export-cert <file> | backup [folder] | restore <folder> | services");
+    console.log("Usage: install | uninstall | init | run-app | run-gateway | run-all | status | export-cert <file> | backup [folder] | restore <folder>");
     process.exitCode = 1;
   }
 }

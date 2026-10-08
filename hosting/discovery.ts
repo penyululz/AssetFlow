@@ -1,51 +1,93 @@
 /**
- * Keeps the host reachable as the network changes, and lets other devices find it.
+ * The gateway: the HTTPS front door, kept right as the network changes, and advertised so devices can find it.
  *
- * Two jobs, in one long-running process:
- *  1. Watch this computer's network addresses. When they change (Wi-Fi joined, cable unplugged, a new
- *     address from the router), rewrite the proxy's configuration for the new addresses and tell the proxy
- *     to take it up. The certificate authority is not touched, so devices that trusted it still do.
- *  2. Advertise the host on the local network with mDNS / DNS-SD as "<name>.local", so another device can
- *     open https://<name>.local:<port> without knowing an address. If another device already has the name,
- *     the network gives this host a different one; that actual name is recorded and shown, and the proxy is
- *     given a certificate for it.
+ * One long-running process does three things:
+ *  1. Runs the proxy (Caddy) as its own child. The proxy has no control port; when its configuration must
+ *     change, this process rewrites the file and restarts its child. Nothing else on the computer can.
+ *  2. Watches this computer's network addresses. When they change, the configuration is rewritten for the
+ *     new addresses and the proxy restarted. The certificate authority is not touched, so devices that
+ *     trusted it still do.
+ *  3. Advertises the host with mDNS / DNS-SD as "<name>.local". The name the network actually granted is read
+ *     back after every advertisement (another device may already have the one asked for), recorded, shown,
+ *     and given a certificate.
  *
  * This is local discovery only. Nothing is registered anywhere on the Internet. On a network that blocks
  * multicast or isolates clients, advertising reaches nobody; the addresses on the status screen still work.
  */
+import { spawn, type ChildProcess } from "node:child_process";
+import { copyFileSync, existsSync } from "node:fs";
 import { getResponder, type CiaoService, type Responder } from "@homebridge/ciao";
-import { paths, readConfig, writeConfig, writeJson, type HostConfig } from "./config";
-import { addressesOf, lanAddresses, reloadProxy, writeCaddyfile } from "./proxy";
+import { paths, programs, readConfig, writeConfig, writeJson, type HostConfig } from "./config";
+import { addressesOf, lanAddresses, writeCaddyfile } from "./proxy";
 
 export const SERVICE_TYPE = "assetmgmt";
 
-export type Status = { at: string; addresses: ReturnType<typeof addressesOf>; lan: string[]; advertised: boolean; advertisedName: string | null; note: string | null };
+export type Status = { at: string; addresses: ReturnType<typeof addressesOf>; lan: string[]; advertised: boolean; advertisedName: string | null; proxy: "running" | "stopped" | "failed"; note: string | null };
 
-function record(config: HostConfig, lan: string[], advertised: boolean, note: string | null, root?: string) {
-  const status: Status = { at: new Date().toISOString(), addresses: addressesOf(config, lan), lan, advertised, advertisedName: config.advertisedName, note };
-  writeJson(paths(root).status, status);
-  return status;
-}
+export type GatewayOptions = {
+  intervalMs?: number;
+  /** The LAN addresses, for tests. */
+  interfaces?: () => string[];
+  /** False runs without the proxy child (tests of advertising alone). */
+  proxy?: boolean;
+};
 
-/** Brings the proxy's configuration in line with the current addresses and name. */
-export function applyNetwork(config: HostConfig, lan = lanAddresses(), root?: string) {
-  writeCaddyfile(config, lan, root);
-  reloadProxy(config, root);
-}
-
-export async function runDiscovery(root?: string, options: { intervalMs?: number; interfaces?: () => string[] } = {}): Promise<{ stop: () => Promise<void>; status: () => Status }> {
-  let config = readConfig(root);
+export async function runGateway(root?: string, options: GatewayOptions = {}): Promise<{ stop: () => Promise<void>; status: () => Status; settled: () => Promise<void> }> {
+  let config: HostConfig | null = readConfig(root);
   if (!config) throw new Error("This host has not been set up.");
+  const where = paths(root);
   const read = options.interfaces ?? (() => lanAddresses());
   let lan = read();
   let responder: Responder | null = null;
   let service: CiaoService | null = null;
   let advertised = false;
+  let proxy: ChildProcess | null = null;
+  let proxyState: Status["proxy"] = "stopped";
+  let stopping = false;
   let note: string | null = config.discovery ? null : "Advertising on the network is turned off for this host.";
-  let last = record(config, lan, advertised, note, root);
-  applyNetwork(config, lan, root);
+  let last: Status;
 
-  const publish = async () => {
+  const record = () => {
+    last = { at: new Date().toISOString(), addresses: addressesOf(config!, lan), lan, advertised, advertisedName: config!.advertisedName, proxy: proxyState, note };
+    writeJson(where.status, last);
+    // What any program on this computer may know: where the host is, and the public certificate of its authority.
+    writeJson(where.publicInfo, { name: config!.advertisedName ?? config!.name, hostId: config!.hostId, addresses: last.addresses, advertised, at: last.at });
+    if (existsSync(where.rootCert)) copyFileSync(where.rootCert, where.publicCert);
+  };
+
+  /** Stops the proxy child, if any, and waits for it to be gone. */
+  const stopProxy = () =>
+    new Promise<void>((resolve) => {
+      const child = proxy;
+      proxy = null;
+      if (!child || child.exitCode !== null) return resolve();
+      child.once("exit", () => resolve());
+      child.kill();
+    });
+  /** Rewrites the configuration for the present name and addresses and starts a proxy on it. The outcome is kept, never assumed. */
+  const applyNetwork = async () => {
+    writeCaddyfile(config!, lan, root);
+    if (options.proxy === false) return;
+    await stopProxy();
+    if (stopping) return;
+    const child = spawn(programs().caddy, ["run", "--config", where.caddyfile, "--adapter", "caddyfile"], { stdio: "ignore", windowsHide: true, env: { ...process.env, XDG_DATA_HOME: where.caddy, XDG_CONFIG_HOME: where.caddy } });
+    proxy = child;
+    proxyState = "running";
+    child.once("error", () => {
+      if (proxy === child) proxyState = "failed";
+    });
+    child.once("exit", (code) => {
+      // It stopped by itself: this process ends too, so that the Windows service is restarted and tries again.
+      if (proxy !== child || stopping) return;
+      proxyState = "failed";
+      note = `The HTTPS service stopped unexpectedly (code ${code}). It is being restarted.`;
+      record();
+      process.exitCode = 1;
+      setTimeout(() => process.exit(1), 200).unref();
+    });
+  };
+
+  const advertise = async () => {
     if (!config!.discovery) return;
     if (lan.length === 0) {
       note = "This computer is not connected to a network, so other devices cannot reach it. It is still available on this computer.";
@@ -54,59 +96,70 @@ export async function runDiscovery(root?: string, options: { intervalMs?: number
     }
     try {
       responder ??= getResponder();
-      service ??= responder.createService({
-        name: `Asset Management (${config!.name})`,
-        type: SERVICE_TYPE,
-        port: config!.ports.https,
-        hostname: config!.name,
-        // What a connection tool needs to tell hosts apart and to open the right address. No secret is advertised.
-        txt: { host: config!.hostId, path: "/", scheme: "https" },
-      });
-      // Another device on the network already uses the name: the name this host was given instead is the true one.
-      service.on("hostname-change", (hostname: string) => {
-        const actual = hostname.replace(/\.local\.?$/i, "");
-        config = { ...config!, advertisedName: actual };
-        writeConfig(config, root);
-        note = actual === config.name ? null : `Another device on this network is already called ${config.name}.local, so this host is ${actual}.local here.`;
-        applyNetwork(config, lan, root);
-        last = record(config, lan, advertised, note, root);
-      });
+      if (!service) {
+        service = responder.createService({
+          name: `Asset Management (${config!.name})`,
+          type: SERVICE_TYPE,
+          port: config!.ports.https,
+          hostname: config!.name,
+          // What a connection tool needs to tell hosts apart and to open the right address. No secret is advertised.
+          txt: { host: config!.hostId, path: "/", scheme: "https" },
+        });
+        // The display name may be changed by the network too; nothing depends on it, but the library expects a listener.
+        service.on("name-change", () => undefined);
+        service.on("hostname-change", () => undefined); // the granted hostname is read back after advertising, below
+      }
       await service.advertise();
       advertised = true;
-      if (!config!.advertisedName) {
-        config = { ...config!, advertisedName: config!.name };
+      // The name asked for is not always the name given. What the network granted this time is the truth, whether
+      // it differs because of a collision now or is back to the original after an earlier collision has gone.
+      const actual = service.getHostname().replace(/\.local\.?$/i, "");
+      note = actual === config!.name ? null : `Another device on this network is already called ${config!.name}.local, so this host is ${actual}.local here.`;
+      if (config!.advertisedName !== actual) {
+        config = { ...config!, advertisedName: actual };
         writeConfig(config, root);
+        await applyNetwork(); // a certificate for the name actually in use
       }
-      note = config!.advertisedName && config!.advertisedName !== config!.name ? note : null;
     } catch (error) {
       advertised = false;
       note = `Advertising on the network failed (${(error as Error).message}). Other devices can still use the addresses shown.`;
     }
   };
-  await publish();
-  last = record(config, lan, advertised, note, root);
+
+  // One change is handled at a time, in order: a second change waits for the first to finish.
+  let queue: Promise<void> = Promise.resolve();
+  const enqueue = (work: () => Promise<void>) => (queue = queue.then(work).catch((error: unknown) => void (note = `The network could not be followed: ${(error as Error).message}`)).then(record));
+
+  await enqueue(async () => {
+    await applyNetwork();
+    await advertise();
+  });
 
   // Addresses are compared every few seconds: Node has no event for a network change on Windows.
   const timer = setInterval(() => {
     const now = read();
     if (now.join(",") === lan.join(",")) return;
-    lan = now;
-    applyNetwork(config!, lan, root);
-    void (async () => {
+    void enqueue(async () => {
+      lan = now;
+      await applyNetwork();
       // The advertisement carries addresses, so it is withdrawn and made again for the new ones.
       if (service && advertised) await service.end().catch(() => undefined);
       advertised = false;
-      await publish();
-      last = record(config!, lan, advertised, note, root);
-    })();
+      await advertise();
+    });
   }, options.intervalMs ?? 5000);
 
   return {
     status: () => last,
+    settled: () => queue,
     async stop() {
+      stopping = true;
       clearInterval(timer);
+      await queue;
       if (service) await service.destroy().catch(() => undefined);
       if (responder) await responder.shutdown().catch(() => undefined);
+      await stopProxy();
+      proxyState = "stopped";
     },
   };
 }

@@ -2,7 +2,7 @@
  * The host's own PostgreSQL: created at installation, with generated passwords, listening on this computer only.
  * It never connects to, reads from or reuses any other PostgreSQL installation on the machine.
  */
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -10,7 +10,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { seedReferenceData } from "../lib/db/seed/reference";
 import { paths, programs, type HostConfig } from "./config";
-import type { Secrets } from "./secrets";
+import type { AdminSecrets, Secrets } from "./secrets";
 
 export const OWNER_ROLE = "labreport_owner";
 export const APP_ROLE = "labreport_app";
@@ -23,11 +23,11 @@ export const databaseUrl = (role: "postgres" | typeof OWNER_ROLE | typeof APP_RO
 export const serverOptions = (config: HostConfig) => ["-p", String(config.ports.database), "-c", "listen_addresses=127.0.0.1", "-c", "max_connections=60", "-c", "logging_collector=off"];
 
 /** Creates the database cluster if there is none. Returns true if it was created now. */
-export function initCluster(secrets: Secrets, root?: string): boolean {
+export function initCluster(secrets: AdminSecrets, root?: string): boolean {
   const where = paths(root);
   if (existsSync(path.join(where.pgdata, "PG_VERSION"))) return false;
   mkdirSync(where.pgdata, { recursive: true });
-  const pwFile = path.join(where.root, "config", "pw.tmp");
+  const pwFile = path.join(where.secretsDir, "pw.tmp");
   mkdirSync(path.dirname(pwFile), { recursive: true });
   writeFileSync(pwFile, secrets.superPassword);
   try {
@@ -40,20 +40,20 @@ export function initCluster(secrets: Secrets, root?: string): boolean {
 
 export const isRunning = (root?: string) => spawnSync(bin("pg_ctl"), ["status", "-D", paths(root).pgdata], { stdio: "ignore", windowsHide: true }).status === 0;
 
-/** Starts the server in the background and waits until it accepts connections. For setup, backup and tests; in service the Windows service runs it. */
-export function startServer(config: HostConfig, root?: string) {
+/**
+ * Starts the server in the background (through pg_ctl, which drops administrator rights, as PostgreSQL requires)
+ * and waits until it accepts connections. Returns true only if THIS call started it: a caller stops the server
+ * afterwards only in that case, so set-up run again on a working host never stops its database.
+ */
+export function startServer(config: HostConfig, root?: string): boolean {
   const where = paths(root);
   mkdirSync(where.logs, { recursive: true });
-  if (isRunning(root)) return;
+  if (isRunning(root)) return false; // someone else started it (the service, usually): it is not ours to stop
   execFileSync(bin("pg_ctl"), ["start", "-D", where.pgdata, "-w", "-l", path.join(where.logs, "database-setup.log"), "-o", serverOptions(config).join(" ")], { stdio: "ignore", windowsHide: true });
+  return true;
 }
 export function stopServer(root?: string) {
   if (isRunning(root)) execFileSync(bin("pg_ctl"), ["stop", "-D", paths(root).pgdata, "-m", "fast", "-w"], { stdio: "ignore", windowsHide: true });
-}
-
-/** Runs the server in the foreground, as the Windows service does. */
-export function runServer(config: HostConfig, root?: string): ChildProcess {
-  return spawn(bin("postgres"), ["-D", paths(root).pgdata, ...serverOptions(config)], { stdio: "inherit", windowsHide: true });
 }
 
 /** Creates the two roles and the database if they are missing, and brings the schema up to date. Safe to run again. */

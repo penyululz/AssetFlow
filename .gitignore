@@ -15,3 +15,6 @@ release/
 .verify-result.txt
 .verify-output.txt
 .files/
+host/
+dist/
+desktop/node_modules/

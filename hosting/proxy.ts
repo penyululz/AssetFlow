@@ -8,11 +8,10 @@
  * folder, so the authority (and the trust other devices have given it) survives restarts, updates and
  * changes of network. The application and the database listen on 127.0.0.1 only.
  */
-import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { computerName, paths, programs, type HostConfig } from "./config";
+import { computerName, paths, type HostConfig } from "./config";
 
 /** The IPv4 addresses other devices on a LAN could use: not loopback, not link-local, not a virtual adapter that is down. */
 export function lanAddresses(interfaces = os.networkInterfaces()): string[] {
@@ -43,7 +42,8 @@ const quoted = (value: string) => `"${value.replace(/\\/g, "/").replace(/"/g, ""
 export function caddyfile(config: HostConfig, lan: string[], root?: string): string {
   const where = paths(root);
   const addresses = addressesOf(config, lan);
-  const sites = [addresses.named, addresses.byName, ...addresses.byAddress].map((url) => url.replace(/^https:\/\//, "https://")).join(", ");
+  // The computer's own name is left out when it is the same as the advertised name, so no address is listed twice.
+  const sites = [...new Set([addresses.named, addresses.byName, ...addresses.byAddress])].join(", ");
   const upstream = `127.0.0.1:${config.ports.app}`;
   const site = `	tls internal
 	encode zstd gzip
@@ -54,7 +54,9 @@ export function caddyfile(config: HostConfig, lan: string[], root?: string): str
 	}`;
   return `# Written by Asset Management. Do not edit: it is rewritten whenever the network changes.
 {
-	admin 127.0.0.1:${config.ports.proxyAdmin}
+	# No control port at all. A control port on this computer would let any local program rewrite the front door.
+	# The configuration is changed by rewriting this file and restarting the proxy, which only its own service can do.
+	admin off
 	storage file_system ${quoted(path.join(where.caddy, "storage"))}
 	# The private certificate authority is trusted device by device, on purpose; nothing is installed silently.
 	skip_install_trust
@@ -94,12 +96,3 @@ export function writeCaddyfile(config: HostConfig, lan = lanAddresses(), root?: 
   return text;
 }
 
-/** Tells a running Caddy to take up the configuration file as it is now. Certificates and the authority are kept. */
-export function reloadProxy(config: HostConfig, root?: string): boolean {
-  try {
-    execFileSync(programs().caddy, ["reload", "--config", paths(root).caddyfile, "--adapter", "caddyfile", "--address", `127.0.0.1:${config.ports.proxyAdmin}`], { windowsHide: true, stdio: "ignore", timeout: 20_000 });
-    return true;
-  } catch {
-    return false; // not running yet: it reads the file when it starts
-  }
-}
