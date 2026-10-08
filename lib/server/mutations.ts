@@ -4,7 +4,9 @@ import {
   parseAssignmentSet, parseId, parseLabCreate, parseLabUpdate, parsePasswordReset, parseUserCreate, parseUserUpdate,
   runAssignmentSet, runLabArchive, runLabCreate, runLabRestore, runLabUpdate, runPasswordReset, runUserCreate, runUserUpdate,
 } from "./actions/admin";
-import { parseItemId, parseItemUpdate, runItemArchive, runItemRestore, runItemUpdate } from "./actions/item-edit";
+import { parseBatchCreate, runBatchCreate } from "./actions/batch";
+import { parseItemId, parseItemTransfer, parseItemUpdate, runItemArchive, runItemRestore, runItemTransfer, runItemUpdate } from "./actions/item-edit";
+import { parseAdjust, parseMove, runAdjust, runReceive, runUse } from "./actions/stock";
 import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
@@ -22,6 +24,11 @@ const handlers: Record<string, Handler<unknown>> = {
   "item.update": define({ parse: parseItemUpdate, run: runItemUpdate }),
   "item.archive": define({ parse: parseItemId, run: runItemArchive }),
   "item.restore": define({ parse: parseItemId, run: runItemRestore }),
+  "item.transfer": define({ parse: parseItemTransfer, run: runItemTransfer }),
+  "item.batchCreate": define({ parse: parseBatchCreate, run: runBatchCreate }),
+  "stock.receive": define({ parse: parseMove, run: runReceive }),
+  "stock.use": define({ parse: parseMove, run: runUse }),
+  "stock.adjust": define({ parse: parseAdjust, run: runAdjust }),
   "lab.create": define({ parse: parseLabCreate, run: runLabCreate }),
   "lab.update": define({ parse: parseLabUpdate, run: runLabUpdate }),
   "lab.archive": define({ parse: parseId, run: runLabArchive }),

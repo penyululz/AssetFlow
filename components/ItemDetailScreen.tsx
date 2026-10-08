@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { ItemDetail } from "@/lib/client/types";
+import type { Movement } from "@/lib/server/stock";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { ItemEditPanel } from "./ItemEditPanel";
@@ -16,6 +17,11 @@ const HISTORY_LABEL: Record<string, string> = {
   "item.update": "Details changed",
   "item.archive": "Archived",
   "item.restore": "Restored",
+  "item.transfer": "Moved to this lab",
+  "item.transferOut": "Moved to another lab",
+  "stock.receive": "Stock received",
+  "stock.use": "Stock used",
+  "stock.adjust": "Count corrected",
 };
 
 export function ItemDetailScreen({ id }: { id: string }) {
@@ -23,7 +29,14 @@ export function ItemDetailScreen({ id }: { id: string }) {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState<"details" | "history">("details");
+  const [tab, setTab] = useState<"details" | "history" | "stock">("details");
+  const [movements, setMovements] = useState<Movement[] | null>(null);
+  useEffect(() => {
+    if (tab !== "stock") return;
+    read<{ movements: Movement[] }>(`/api/items/${id}/movements`)
+      .then((result) => setMovements(result.movements))
+      .catch(() => setMovements([]));
+  }, [tab, id]);
 
   const load = useCallback(async () => {
     try {
@@ -91,8 +104,8 @@ export function ItemDetailScreen({ id }: { id: string }) {
       </header>
 
       <div className="tabs" role="tablist" aria-label="Item sections">
-        {([["details", "Details"], ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
-          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key === "ArrowRight" || event.key === "ArrowLeft") { const next = key === "details" ? "history" : "details"; setTab(next); document.getElementById(`tab-${next}`)?.focus(); } }}>
+        {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : []), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const order: ("details" | "history" | "stock")[] = ["details", ...(item.tracking === "stock" ? (["stock"] as const) : []), "history"]; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
             {label}
           </button>
         ))}
@@ -124,7 +137,37 @@ export function ItemDetailScreen({ id }: { id: string }) {
           )}
         </section>
 
-        <section className="card" aria-labelledby="history-title" role="tabpanel" id="panel-history" hidden={tab !== "history"}>
+        <section className="card" aria-labelledby="stock-title" role="tabpanel" id="panel-stock" hidden={tab !== "stock"}>
+          <h2 id="stock-title">Stock movements</h2>
+          {movements === null ? (
+            <div className="skeleton" aria-busy="true" aria-label="Loading movements" />
+          ) : (
+            <table className="plain-table" data-testid="movements">
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">Who</th>
+                  <th scope="col">What</th>
+                  <th scope="col" className="num">Change</th>
+                  <th scope="col" className="num">Balance</th>
+                  <th scope="col">Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {movements.map((move) => (
+                  <tr key={move.id}>
+                    <td data-label="When">{formatDateTime(move.at)}</td>
+                    <td data-label="Who">{move.actor}</td>
+                    <td data-label="What">{{ opening: "Opening quantity", receive: "Received", use: "Used", adjust: "Count corrected" }[move.kind]}</td>
+                    <td data-label="Change" className="num">{move.delta > 0 ? `+${move.delta}` : move.delta}</td>
+                    <td data-label="Balance" className="num">{move.balanceAfter}</td>
+                    <td data-label="Note">{move.note ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>        <section className="card" aria-labelledby="history-title" role="tabpanel" id="panel-history" hidden={tab !== "history"}>
           <h2 id="history-title">History</h2>
           <ol className="timeline">
             {item.history.map((entry, index) => (

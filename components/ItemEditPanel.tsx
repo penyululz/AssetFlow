@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write, type Issue } from "@/lib/client/api";
 import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
+import { useEscape } from "@/lib/client/useEscape";
 import type { ItemDetail, ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -139,6 +140,8 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
     onClose();
   }
 
+  useEscape(close);
+
   const issueFor = (path: string) => issues.find((issue) => issue.path === path)?.message;
   const differences =
     latest && values
@@ -155,9 +158,6 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
       className="panel"
       role="dialog"
       aria-labelledby={fieldId("title")}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !conflictRef.current?.open) close();
-      }}
     >
       <header className="panel-head">
         <h2 id={fieldId("title")}>Edit item</h2>

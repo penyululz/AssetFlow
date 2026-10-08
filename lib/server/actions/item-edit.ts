@@ -92,3 +92,43 @@ async function setArchived(tx: Tx, actor: Actor, id: string, archived: boolean):
 }
 export const runItemArchive = (tx: Tx, actor: Actor, input: ItemIdInput) => setArchived(tx, actor, input.id, true);
 export const runItemRestore = (tx: Tx, actor: Actor, input: ItemIdInput) => setArchived(tx, actor, input.id, false);
+
+// ---- item.transfer ----------------------------------------------------------
+
+const transferShape = z.object({
+  id: z.uuid("That item no longer exists."),
+  expectedVersion: z.number("The page is out of date. Reload and try again.").int(),
+  toLabId: z.uuid("Choose the lab to move it to."),
+  note: z.preprocess((value) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") || undefined : (value ?? undefined)), z.string().max(300, "Use 300 characters or fewer.").optional()),
+});
+export type ItemTransferInput = z.infer<typeof transferShape>;
+export function parseItemTransfer(payload: unknown): ItemTransferInput {
+  const parsed = transferShape.safeParse(payload);
+  if (!parsed.success) throw validation(fieldIssues(parsed.error));
+  return parsed.data;
+}
+
+/** Moves an item to another lab. Its tag, identity, history and any open work travel with it. */
+export async function runItemTransfer(tx: Tx, actor: Actor, input: ItemTransferInput): Promise<{ item: ItemRow }> {
+  const current = await lockItem(tx, input.id);
+  await requireLabWrite(tx, actor, current.lab_id);
+  if (current.lab_id === input.toLabId) throw validation([{ path: "toLabId", message: "The item is already in that lab." }]);
+  const target = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${input.toLabId}`))[0];
+  if (!target || target.archived) throw validation([{ path: "toLabId", message: "Choose a lab that is in use." }]);
+  await requireLabWrite(tx, actor, input.toLabId);
+  if (current.version !== input.expectedVersion) throw versionConflict("item");
+  if (current.archived) throw conflict("ARCHIVED", "This item is archived. Restore it before moving it.");
+
+  await tx.execute(sql`update items set lab_id = ${input.toLabId} where id = ${input.id}`);
+  await tx.execute(sql`
+    insert into transfers (item_id, from_lab_id, to_lab_id, quantity, note, actor_id)
+    values (${input.id}, ${current.lab_id}, ${input.toLabId}, ${current.quantity}, ${input.note ?? null}, ${actor.id})`);
+  // Recorded against both labs, so each lab's activity shows the move.
+  for (const labId of [current.lab_id, input.toLabId]) {
+    await tx.execute(sql`
+      insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+      values (${actor.id}, ${labId === input.toLabId ? "item.transfer" : "item.transferOut"}, 'item', ${input.id}, ${labId},
+        ${JSON.stringify({ tag: current.tag, from: current.lab_id, to: input.toLabId, note: input.note ?? null })}::jsonb)`);
+  }
+  return { item: (await getItemRow(tx, input.id))! };
+}

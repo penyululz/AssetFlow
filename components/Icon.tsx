@@ -17,6 +17,8 @@ const paths = {
   archive: "M3 5h18v4H3zM5 9v10h14V9M10 13h4",
   undo: "M9 7 4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2",
   back: "M15 5l-7 7 7 7",
+  move: "M4 8h13l-3-3M20 16H7l3 3",
+  minus: "M5 12h14",
 } as const;
 
 export type IconName = keyof typeof paths;

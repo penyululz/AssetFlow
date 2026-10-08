@@ -230,3 +230,52 @@ export const changes = pgTable(
   },
   (t) => [index("changes_lab_idx").on(t.labId, t.id)],
 );
+
+// Every change to a supply's balance. The balance on the item is the sum of these rows.
+export const stockMovements = pgTable(
+  "stock_movements",
+  {
+    id: id(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    kind: text("kind").notNull(),
+    delta: integer("delta").notNull(),
+    balanceAfter: integer("balance_after").notNull(),
+    note: text("note"),
+    effectiveDate: date("effective_date").notNull().defaultNow(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("stock_movements_item_idx").on(t.itemId, t.createdAt),
+    check("stock_movements_kind_ck", sql`${t.kind} in ('opening','receive','use','adjust')`),
+    check("stock_movements_balance_ck", sql`${t.balanceAfter} >= 0`),
+  ],
+);
+
+// A move of an item from one lab to another. Location changes; identity, tag and ownership do not.
+export const transfers = pgTable(
+  "transfers",
+  {
+    id: id(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    fromLabId: uuid("from_lab_id")
+      .notNull()
+      .references(() => labs.id),
+    toLabId: uuid("to_lab_id")
+      .notNull()
+      .references(() => labs.id),
+    quantity: integer("quantity").notNull(),
+    note: text("note"),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("transfers_item_idx").on(t.itemId, t.createdAt), check("transfers_labs_ck", sql`${t.fromLabId} <> ${t.toLabId}`)],
+);

@@ -7,7 +7,9 @@ import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import type { InventoryPage, ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
+import { BatchPanel } from "./BatchPanel";
 import { ItemEditPanel } from "./ItemEditPanel";
+import { StockPanel, TransferDialog } from "./StockPanel";
 
 export const KIND_LABEL = { equipment: "Equipment", tool: "Tool", supply: "Supply" } as const;
 
@@ -44,6 +46,9 @@ export function InventoryScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [fresh, setFresh] = useState<Set<string>>(new Set(highlight ? [highlight] : []));
   const [editing, setEditing] = useState<string | null>(null);
+  const [stock, setStock] = useState<{ item: ItemRow; mode: "receive" | "use" } | null>(null);
+  const [moving, setMoving] = useState<ItemRow | null>(null);
+  const [batch, setBatch] = useState(false);
   const generation = useRef(0);
   const lastQuery = useRef<string | null>(null);
   const freshRef = useRef(fresh);
@@ -83,7 +88,10 @@ export function InventoryScreen() {
   /** Puts a saved or changed row into the list at once, whatever the next refresh does. */
   const merge = useCallback(
     (item: ItemRow) => {
-      if (filter.lab && item.labId !== filter.lab) return;
+      if (filter.lab && item.labId !== filter.lab) {
+        setItems((current) => (current ?? []).filter((row) => row.id !== item.id));
+        return;
+      }
       setItems((current) => {
         const list = current ?? [];
         const exists = list.some((row) => row.id === item.id);
@@ -147,9 +155,14 @@ export function InventoryScreen() {
           <h1>Inventory</h1>
           <p className="muted">Equipment, tools and supplies in {summary.labs.length === 1 ? summary.labs[0]!.name : "your labs"}.</p>
         </div>
-        <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="" disabled={!canWrite}>
-          <Icon name="plus" /> Add item
-        </button>
+        <div className="actions">
+          <button type="button" className="button" onClick={() => setBatch(true)} disabled={!canWrite}>
+            <Icon name="stack" /> Add multiple assets
+          </button>
+          <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="" disabled={!canWrite}>
+            <Icon name="plus" /> Add item
+          </button>
+        </div>
       </header>
 
       <form
@@ -283,7 +296,7 @@ export function InventoryScreen() {
                     <Link href={`/inventory/${item.id}`}>{item.name}</Link>
                     {item.archived && (
                       <span className="chip-status">
-                        <Icon name="archive" size={16} /> Archived
+                        <Icon name="archive" size={16} /> <span className="action-text">Archive</span>d
                       </span>
                     )}
                   </th>
@@ -298,16 +311,31 @@ export function InventoryScreen() {
                   {canWrite && (
                     <td className="row-actions">
                       {/* Positions are fixed: Edit first, then Archive or Restore. */}
-                      <button type="button" className="button small" onClick={() => setEditing(item.id)} disabled={item.archived} aria-label={`Edit ${item.name} ${item.tag}`}>
-                        <Icon name="pencil" size={16} /> Edit
+                      {item.tracking === "stock" && !item.archived && (
+                        <>
+                          <button type="button" className="button small" onClick={() => setStock({ item, mode: "receive" })} aria-label={`Receive stock of ${item.name} ${item.tag}`} title="Receive stock of">
+                            <Icon name="plus" size={16} /> <span className="action-text">Receive</span>
+                          </button>
+                          <button type="button" className="button small" onClick={() => setStock({ item, mode: "use" })} aria-label={`Use stock of ${item.name} ${item.tag}`} title="Use stock of">
+                            <Icon name="minus" size={16} /> <span className="action-text">Use</span>
+                          </button>
+                        </>
+                      )}
+                      <button type="button" className="button small" onClick={() => setEditing(item.id)} disabled={item.archived} aria-label={`Edit ${item.name} ${item.tag}`} title="Edit">
+                        <Icon name="pencil" size={16} /> <span className="action-text">Edit</span>
                       </button>
+                      {summary.labs.length > 1 && (
+                        <button type="button" className="button small" onClick={() => setMoving(item)} disabled={item.archived} aria-label={`Transfer ${item.name} ${item.tag}`} title="Transfer">
+                          <Icon name="move" size={16} /> <span className="action-text">Transfer</span>
+                        </button>
+                      )}
                       {item.archived ? (
-                        <button type="button" className="button small" onClick={() => void setArchived(item, false)} aria-label={`Restore ${item.name} ${item.tag}`}>
-                          <Icon name="undo" size={16} /> Restore
+                        <button type="button" className="button small" onClick={() => void setArchived(item, false)} aria-label={`Restore ${item.name} ${item.tag}`} title="Restore">
+                          <Icon name="undo" size={16} /> <span className="action-text">Restore</span>
                         </button>
                       ) : (
-                        <button type="button" className="button small" onClick={() => void setArchived(item, true)} aria-label={`Archive ${item.name} ${item.tag}`}>
-                          <Icon name="archive" size={16} /> Archive
+                        <button type="button" className="button small" onClick={() => void setArchived(item, true)} aria-label={`Archive ${item.name} ${item.tag}`} title="Archive">
+                          <Icon name="archive" size={16} /> <span className="action-text">Archive</span>
                         </button>
                       )}
                     </td>
@@ -325,6 +353,9 @@ export function InventoryScreen() {
       )}
 
       {editing && <ItemEditPanel itemId={editing} onClose={() => setEditing(null)} onSaved={merge} />}
+      {stock && <StockPanel item={stock.item} initialMode={stock.mode} onClose={() => setStock(null)} onSaved={merge} />}
+      {moving && <TransferDialog item={moving} onClose={() => setMoving(null)} onSaved={merge} />}
+      {batch && <BatchPanel onClose={() => setBatch(false)} />}
     </div>
   );
 }

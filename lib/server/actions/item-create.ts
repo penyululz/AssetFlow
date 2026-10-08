@@ -204,6 +204,10 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'item.create', 'item', ${created.id}, ${lab.id}, ${JSON.stringify({ tag, name: input.name, kind: input.kind, quantity: input.quantity })}::jsonb)`);
+  if (input.tracking === "stock") {
+    // The ledger starts with the opening quantity, so the balance is always the sum of its movements.
+    await tx.execute(sql`insert into stock_movements (item_id, kind, delta, balance_after, actor_id) values (${created.id}, 'opening', ${input.quantity}, ${input.quantity}, ${actor.id})`);
+  }
   const item = await getItemRow(tx, created.id);
   if (!item) throw new Error("Created item could not be read back");
   return { item };

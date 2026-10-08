@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, NetworkError, newRequestId, read, write, type Issue } from "@/lib/client/api";
 import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
+import { useEscape } from "@/lib/client/useEscape";
 import type { ItemRow, Kind, LabRef } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
@@ -134,12 +135,9 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
     if (opener.current instanceof HTMLElement) opener.current.focus();
   }
 
+  useEscape(close, open);
+
   function onKeyDown(event: React.KeyboardEvent) {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      close();
-      return;
-    }
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && formRef.current && anotherRef.current) {
       event.preventDefault();
       formRef.current.requestSubmit(anotherRef.current);
