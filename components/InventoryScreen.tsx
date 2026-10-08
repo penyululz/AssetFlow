@@ -5,7 +5,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { useClassification } from "@/lib/client/reference";
-import type { InventoryPage, ItemRow } from "@/lib/client/types";
+import { formatDate } from "@/lib/client/format";
+import type { InventoryPage, ItemRow, RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { BatchPanel } from "./BatchPanel";
@@ -17,7 +18,14 @@ export const KIND_LABEL = { equipment: "Equipment", tool: "Tool", supply: "Suppl
 export const quantityText = (item: ItemRow) =>
   item.tracking === "individual" ? "1" : item.tracking === "stock" ? `${item.quantity} ${item.stockUnit ?? ""}`.trim() : `${item.quantity} in group`;
 
-const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "sort", "archived"] as const;
+const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "cond", "issue", "action", "sort", "archived"] as const;
+
+/** One line for the list: the conditions found in the latest assessment, with unit counts when they differ. */
+export function conditionText(assessment: NonNullable<ItemRow["assessment"]>): string {
+  const counts = new Map<string, number>();
+  for (const group of assessment.groups) counts.set(group.functional ?? "Not recorded", (counts.get(group.functional ?? "Not recorded") ?? 0) + group.quantity);
+  return counts.size === 1 ? [...counts.keys()][0]! : [...counts].map(([label, quantity]) => `${quantity} ${label}`).join(", ");
+}
 
 export function InventoryScreen() {
   const shell = useShell();
@@ -41,6 +49,13 @@ export function InventoryScreen() {
   const showArchived = filter.archived === "1";
   const canWrite = summary.canAddItems;
   const reference = useClassification();
+  // The choices for the assessment filters. If they cannot be loaded the filters are simply not offered; the list still works.
+  const [findings, setFindings] = useState<{ conditions: RefOption[]; issueTypes: RefOption[]; actions: RefOption[] } | null>(null);
+  useEffect(() => {
+    read<{ options: RefOption[] }>("/api/reference?field=functional_condition,issue_types,required_actions", { timeoutMs: 8_000 })
+      .then(({ options }) => setFindings({ conditions: options.filter((o) => o.field === "functional_condition"), issueTypes: options.filter((o) => o.field === "issue_types"), actions: options.filter((o) => o.field === "required_actions") }))
+      .catch(() => undefined);
+  }, []);
 
   const [items, setItems] = useState<ItemRow[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -262,6 +277,50 @@ export function InventoryScreen() {
             )}
           </>
         )}
+        {findings && filter.kind !== "supply" && (
+          <>
+            <div className="field">
+              <label className="label" htmlFor="inventory-cond">
+                Condition
+              </label>
+              <select id="inventory-cond" value={filter.cond} onChange={(event) => setFilter({ cond: event.target.value })} aria-describedby="inventory-cond-hint">
+                <option value="">Any condition</option>
+                <option value="none">Not assessed yet</option>
+                {findings.conditions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="inventory-issue">
+                Issue type
+              </label>
+              <select id="inventory-issue" value={filter.issue} onChange={(event) => setFilter({ issue: event.target.value })}>
+                <option value="">Any or none</option>
+                {findings.issueTypes.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="inventory-action">
+                Action needed
+              </label>
+              <select id="inventory-action" value={filter.action} onChange={(event) => setFilter({ action: event.target.value })}>
+                <option value="">Any or none</option>
+                {findings.actions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
         <div className="field">
           <label className="label" htmlFor="inventory-sort">
             Sort by
@@ -273,6 +332,11 @@ export function InventoryScreen() {
             <option value="updated">Last updated</option>
           </select>
         </div>
+        {findings && (filter.cond || filter.issue || filter.action) && (
+          <p className="hint" id="inventory-cond-hint">
+            Condition, issue type and action all look at each item&apos;s latest assessment, the same one for all three.
+          </p>
+        )}
         <label className="choice">
           <input type="checkbox" checked={showArchived} onChange={(event) => setFilter({ archived: event.target.checked ? "1" : "" })} />
           Show archived and retired
@@ -332,6 +396,7 @@ export function InventoryScreen() {
                 <th scope="col">Lab</th>
                 <th scope="col">Category</th>
                 <th scope="col">Model and location</th>
+                <th scope="col">Condition</th>
                 <th scope="col" className="num">
                   Quantity
                 </th>
@@ -368,6 +433,19 @@ export function InventoryScreen() {
                   </td>
                   <td data-label="Category">{KIND_LABEL[item.kind]}</td>
                   <td data-label="Model and location">{[item.model, item.location].filter(Boolean).join(", ") || "Not recorded"}</td>
+                  <td data-label="Condition">
+                    {item.tracking === "stock" ? (
+                      <span className="muted">Not applicable</span>
+                    ) : item.assessment ? (
+                      <>
+                        {conditionText(item.assessment)}
+                        {item.assessment.issueTypes.length > 0 && <span className="muted">; {item.assessment.issueTypes.join(", ")}</span>}
+                        <span className="muted assessed-on"> Assessed {formatDate(item.assessment.assessedAt)}</span>
+                      </>
+                    ) : (
+                      <span className="muted">Not assessed</span>
+                    )}
+                  </td>
                   <td data-label="Quantity" className="num">
                     {quantityText(item)}
                   </td>

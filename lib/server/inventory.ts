@@ -33,6 +33,17 @@ export type ItemRow = {
   version: number;
   createdAt: string;
   updatedAt: string;
+  /**
+   * The latest current assessment of the item, or null when it has never been assessed. Condition, issue
+   * types and actions all come from this one assessment, never mixed from several.
+   */
+  assessment: {
+    id: string;
+    assessedAt: string;
+    groups: { quantity: number; functional: string | null; physical: string | null }[];
+    issueTypes: string[];
+    actions: string[];
+  } | null;
 };
 
 const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -42,9 +53,22 @@ const itemColumns = sql`
   i.kind, i.tracking, i.quantity, i.stock_unit as "stockUnit", i.model, i.location, i.serial,
   i.product_type_id as "productTypeId", pt.label as "productType", pc.label as "productCategory", pg.label as "productGroup",
   (i.archived_at is not null) as archived, i.lifecycle, (i.transit_order_id is not null) as "inTransit", i.version,
-  ${iso(sql`i.created_at`)} as "createdAt", ${iso(sql`i.updated_at`)} as "updatedAt"`;
+  ${iso(sql`i.created_at`)} as "createdAt", ${iso(sql`i.updated_at`)} as "updatedAt",
+  case when la.id is null then null else jsonb_build_object(
+    'id', la.id,
+    'assessedAt', ${iso(sql`la.assessed_at`)},
+    'groups', (select coalesce(jsonb_agg(jsonb_build_object('quantity', g.quantity, 'functional', f.label, 'physical', p.label) order by g.sort_order, g.id), '[]'::jsonb)
+      from assessment_groups g left join ref_options f on f.id = g.functional_condition_id left join ref_options p on p.id = g.physical_condition_id where g.assessment_id = la.id),
+    'issueTypes', (select coalesce(jsonb_agg(o.label order by o.sort_order), '[]'::jsonb) from assessment_findings x join ref_options o on o.id = x.option_id where x.assessment_id = la.id and o.field = 'issue_types'),
+    'actions', (select coalesce(jsonb_agg(o.label order by o.sort_order), '[]'::jsonb) from assessment_findings x join ref_options o on o.id = x.option_id where x.assessment_id = la.id and o.field = 'required_actions')
+  ) end as assessment`;
 const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
-  left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id`;
+  left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id
+  left join lateral (
+    -- the latest applicable assessment: assessment time, then when it was recorded, then id, so ties always fall the same way
+    select a.id, a.assessed_at from assessments a where a.item_id = i.id and a.superseded_at is null
+    order by a.assessed_at desc, a.created_at desc, a.id desc limit 1
+  ) la on true`;
 
 export async function getItemRow(tx: Tx, id: string): Promise<ItemRow | null> {
   return rows<ItemRow>(await tx.execute(sql`select ${itemColumns} ${itemJoins} where i.id = ${id}`))[0] ?? null;
@@ -62,6 +86,15 @@ export type InventoryQuery = {
   productGroups?: string[];
   productCategories?: string[];
   productTypes?: string[];
+  /**
+   * Assessment filters. Each matches against the item's latest assessment only, the same one for every
+   * filter, so "Working" and "Damaged" can never be matched from two different assessments.
+   * In `conditions`, "none" matches items that have never been assessed.
+   */
+  conditions?: string[];
+  physicalConditions?: string[];
+  issueTypes?: string[];
+  actions?: string[];
   /** Include archived items (they are marked). */
   archived?: boolean;
   cursor?: string;
@@ -102,6 +135,21 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery)
     if (ids.length) any.push(sql`${column} in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`);
     if (list.includes("none")) any.push(sql`i.product_type_id is null`);
     filters.push(any.length ? sql`(${sql.join(any, sql` or `)})` : sql`false`);
+  }
+  const uuidsOf = (list: string[]) => sql`(${sql.join(list.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => sql`${id}::uuid`), sql`, `)})`;
+  const some = (list?: string[]) => (list ?? []).some((id) => /^[0-9a-f-]{36}$/i.test(id));
+  if (query.conditions?.length) {
+    const any: SQL[] = [];
+    if (some(query.conditions)) any.push(sql`exists (select 1 from assessment_groups g where g.assessment_id = la.id and g.functional_condition_id in ${uuidsOf(query.conditions)})`);
+    if (query.conditions.includes("none")) any.push(sql`(la.id is null and i.kind <> 'supply')`);
+    filters.push(any.length ? sql`(${sql.join(any, sql` or `)})` : sql`false`);
+  }
+  if (query.physicalConditions?.length) {
+    filters.push(some(query.physicalConditions) ? sql`exists (select 1 from assessment_groups g where g.assessment_id = la.id and g.physical_condition_id in ${uuidsOf(query.physicalConditions)})` : sql`false`);
+  }
+  for (const list of [query.issueTypes, query.actions]) {
+    if (!list?.length) continue;
+    filters.push(some(list) ? sql`exists (select 1 from assessment_findings x where x.assessment_id = la.id and x.option_id in ${uuidsOf(list)})` : sql`false`);
   }
   const q = query.q?.trim();
   if (q) {

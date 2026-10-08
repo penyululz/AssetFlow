@@ -616,3 +616,6 @@ p.saved-note { align-items: center; }
 .check-edit li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .check-edit input[type="text"] { flex: 1 1 280px; }
 .bullets.numbered { list-style: decimal; }
+
+/* inventory list: when the condition shown was assessed */
+.assessed-on { display: block; font-size: 14px; }
