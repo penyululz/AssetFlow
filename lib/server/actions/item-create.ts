@@ -48,6 +48,8 @@ const shape = z.object({
   kind: z.enum(KINDS, "Choose equipment, tool or supply."),
   tracking: z.enum(["individual", "group"], "Choose one individual asset or a grouped quantity.").optional(),
   stockUnit: text(30),
+  // For a record of something the lab already had: the date from which the lab says it has had it.
+  inLabSince: z.preprocess((value) => (value === "" ? undefined : (value ?? undefined)), z.iso.date("Enter the date as year-month-day.").optional()),
   ...detailFields,
 });
 
@@ -189,6 +191,12 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
 
   const nameId = await resolveName(tx, actor, input.name);
   const productTypeId = await resolveProductType(tx, input.productTypeId, null);
+  if (input.inLabSince) {
+    // It changes what earlier weeks are taken to have had to cover, so only an administrator may state it.
+    if (actor.role !== "administrator") throw validation([{ path: "inLabSince", message: "Only an administrator can record that the lab already had an item on an earlier date." }]);
+    const today = rows<{ ok: boolean }>(await tx.execute(sql`select ${input.inLabSince}::date <= (now() at time zone 'Asia/Kuala_Lumpur')::date as ok`))[0]!;
+    if (!today.ok) throw validation([{ path: "inLabSince", message: "That date is in the future." }]);
+  }
   const custom = await resolveCustom(tx, productTypeId, input.custom ?? {}, null);
 
   let tag: string;
@@ -203,11 +211,11 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
   const created = rows<{ id: string }>(
     await tx.execute(sql`
       insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, location, model, serial,
-        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, product_type_id, custom, created_by)
+        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, product_type_id, custom, in_lab_since, created_by)
       values (${lab.id}, ${nameId}, ${input.kind}, ${input.tracking}, ${input.quantity}, ${input.stockUnit ?? null}, ${tag},
         ${input.location ?? null}, ${input.model ?? null}, ${input.serial ?? null}, ${input.purchaseDate ?? null},
         ${input.notes ?? null}, ${input.teachingUse ?? null}, ${input.coreRole ?? null},
-        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${productTypeId}, ${custom ? JSON.stringify(custom) : null}::jsonb, ${actor.id})
+        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${productTypeId}, ${custom ? JSON.stringify(custom) : null}::jsonb, ${input.inLabSince ?? null}, ${actor.id})
       returning id`),
   )[0]!;
   await tx.execute(sql`

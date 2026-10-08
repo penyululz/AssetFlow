@@ -1,6 +1,7 @@
-﻿/**
+/**
  * The kinds of background work this version can do. Importing this file registers them.
  */
+import "./workbook-import";
 import { snapshot } from "./db";
 import { validation } from "./errors";
 import { periodName, periodToExcel, periodToPdf } from "./export-period";

@@ -138,6 +138,9 @@ export const items = pgTable(
     placeId: uuid("place_id"),
     // Values of the custom fields defined for its product type, keyed by custom field ID.
     custom: jsonb("custom"),
+    // Stated when a record is made for something the lab already had (an import of earlier weekly reports):
+    // the date from which the lab says it has had it. Its history before the record was made is marked as assumed.
+    inLabSince: date("in_lab_since"),
     id: id(),
     labId: uuid("lab_id")
       .notNull()
