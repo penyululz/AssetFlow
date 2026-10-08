@@ -210,7 +210,7 @@ export async function reportHistory(tx: Tx, actor: Actor, labId?: string): Promi
 export async function getRevision(tx: Tx, actor: Actor, inspectionId: string, revision?: number): Promise<{ meta: RevisionMeta; report: WeekReport }> {
   const pick = revision ? sql`and r.revision = ${revision}` : sql``;
   const found = rows<Omit<RevisionMeta, "ref"> & { labCode: string; snapshot: WeekReport }>(
-    await tx.execute(sql`select ${metaColumns}, r.snapshot where r.inspection_id = ${inspectionId} ${pick} order by r.revision desc limit 1`),
+    await tx.execute(sql`select r.snapshot, ${metaColumns} where r.inspection_id = ${inspectionId} ${pick} order by r.revision desc limit 1`),
   )[0];
   if (!found) throw notFound("That report has not been submitted.");
   await requireLabRead(tx, actor, found.labId);
