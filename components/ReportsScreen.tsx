@@ -411,9 +411,17 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
             Submitted by {meta.submittedBy}, {formatDateTime(meta.submittedAt)}. This is the report as submitted; later changes to the inventory do not alter it.
           </p>
         </div>
-        <button type="button" className="button" onClick={() => window.print()}>
-          Print
-        </button>
+        <div className="actions">
+          <a className="button" href={`/api/reports/${inspectionId}/export?format=pdf&revision=${meta.revision}`} download>
+            Download PDF
+          </a>
+          <a className="button" href={`/api/reports/${inspectionId}/export?format=xlsx&revision=${meta.revision}`} download>
+            Download Excel
+          </a>
+          <button type="button" className="button quiet" onClick={() => window.print()}>
+            Print
+          </button>
+        </div>
       </header>
 
       {meta.decision ? (
