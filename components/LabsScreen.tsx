@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write, type Issue } from "@/lib/client/api";
 import type { LabRow } from "@/lib/client/types";
+import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 
@@ -150,9 +151,14 @@ export function LabsScreen() {
                   </dl>
                   <div className="actions">
                     {!lab.archived && (
-                      <Link className="button small" href={`/inventory?lab=${lab.id}`}>
-                        <Icon name="box" size={16} /> Open inventory
-                      </Link>
+                      <>
+                        <Link className="button small primary" href={`/labs/${lab.id}/week/${fridayOnOrAfter(todayIn())}`} aria-label={`Weekly inspection of ${lab.name}`}>
+                          <Icon name="check" size={16} /> Weekly inspection
+                        </Link>
+                        <Link className="button small" href={`/inventory?lab=${lab.id}`}>
+                          <Icon name="box" size={16} /> Open inventory
+                        </Link>
+                      </>
                     )}
                     {isAdmin && !lab.archived && (
                       <button type="button" className="button small" onClick={() => setEditing(lab.id)} aria-label={`Edit ${lab.name}`}>

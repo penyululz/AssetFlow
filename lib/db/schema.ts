@@ -342,3 +342,63 @@ export const transferLines = pgTable(
     check("transfer_lines_accounted_ck", sql`${t.receivedQuantity} >= 0 and ${t.returnedQuantity} >= 0 and ${t.receivedQuantity} + ${t.returnedQuantity} <= ${t.quantity}`),
   ],
 );
+
+// One weekly inspection of one lab. The week is identified by its Friday.
+export const inspections = pgTable(
+  "inspections",
+  {
+    id: id(),
+    labId: uuid("lab_id")
+      .notNull()
+      .references(() => labs.id),
+    weekEnding: date("week_ending").notNull(),
+    status: text("status").notNull().default("draft"),
+    notes: text("notes"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("inspections_lab_week_uq").on(t.labId, t.weekEnding),
+    check("inspections_status_ck", sql`${t.status} in ('draft','submitted','returned','approved')`),
+    check("inspections_friday_ck", sql`extract(isodow from ${t.weekEnding}) = 5`),
+  ],
+);
+
+// What was seen for one non-overlapping group of units of an item at one check.
+// Presence and condition are separate facts. A replaced entry is kept and marked superseded.
+export const observations = pgTable(
+  "observations",
+  {
+    id: id(),
+    inspectionId: uuid("inspection_id")
+      .notNull()
+      .references(() => inspections.id),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    quantity: integer("quantity").notNull(),
+    presence: text("presence").notNull(),
+    condition: text("condition").notNull(),
+    note: text("note"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+    checkedBy: uuid("checked_by")
+      .notNull()
+      .references(() => users.id),
+    // Set when this entry was made by "Confirm unchanged" from an earlier observation.
+    carriedFrom: uuid("carried_from"),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("observations_inspection_item_idx").on(t.inspectionId, t.itemId),
+    index("observations_item_idx").on(t.itemId),
+    check("observations_quantity_ck", sql`${t.quantity} >= 1`),
+    check("observations_presence_ck", sql`${t.presence} in ('present','missing','loaned','under_repair')`),
+    check("observations_condition_ck", sql`${t.condition} in ('working','needs_repair','not_working','incomplete','not_tested')`),
+    check("observations_missing_ck", sql`${t.presence} <> 'missing' or ${t.condition} = 'not_tested'`),
+  ],
+);

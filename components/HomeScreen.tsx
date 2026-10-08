@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatDateTime } from "@/lib/client/format";
 import type { ItemRow } from "@/lib/client/types";
+import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
 
@@ -69,6 +70,11 @@ export function HomeScreen() {
           <Link className="button large" href="/inventory">
             <Icon name="box" /> Open inventory
           </Link>
+          {summary.labs.length > 0 && (
+            <Link className="button large" href={summary.labs.length === 1 ? `/labs/${summary.labs[0]!.id}/week/${fridayOnOrAfter(todayIn())}` : "/labs"}>
+              <Icon name="check" /> Start weekly report
+            </Link>
+          )}
         </div>
       </header>
 

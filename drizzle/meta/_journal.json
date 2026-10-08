@@ -36,6 +36,13 @@
       "when": 1791438432388,
       "tag": "0004_transfer_orders_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1791439841975,
+      "tag": "0005_inspections",
+      "breakpoints": true
     }
   ]
 }

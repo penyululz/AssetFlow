@@ -9,3 +9,4 @@ export type { ChangePage } from "@/lib/server/changes";
 export type { Kind } from "@/lib/domain/tags";
 export type { TransferOrder, TransferLine } from "@/lib/server/transfers";
 export type { Movement } from "@/lib/server/stock";
+export type { WeekView, WeekRow, ObservedGroup, Presence, Condition } from "@/lib/server/inspections";

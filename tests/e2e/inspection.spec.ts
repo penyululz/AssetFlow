@@ -1,0 +1,125 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import { fridayOnOrAfter, previousFriday, todayIn } from "../../lib/domain/weeks";
+import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, mutate, ownerPool, signIn, unique } from "./helpers";
+
+const owner = ownerPool();
+test.afterAll(async () => owner.end());
+
+type Item = { item: { id: string; tag: string } };
+type Opened = { inspection: { id: string } };
+const thisFriday = fridayOnOrAfter(todayIn());
+const lastFriday = previousFriday(thisFriday);
+
+test("scenario J in the browser: 25 workstations recorded as 19 + 2 + 3 + 1, and an overlap is blocked", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const name = unique("Workstation");
+  const group = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "group", quantity: 25 });
+  await mutate(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Projector"), tracking: "individual" });
+  await admin.dispose();
+
+  await signIn(page, tech.login, tech.password);
+  await page.getByRole("link", { name: "Start weekly report" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Weekly inspection" })).toBeVisible();
+  await expect(page.getByTestId("progress")).toContainText("0 of 2 items checked (0 of 26 units)");
+
+  const row = page.getByTestId("inspect-list").locator(`> li[data-item="${group.item.tag}"]`);
+  await expect(row.getByTestId("result")).toContainText("Not checked this week");
+  await row.getByRole("button", { name: /^Record/ }).click();
+
+  const fill = async (index: number, quantity: string, condition: string, note?: string) => {
+    const fieldset = row.getByRole("group", { name: `Group ${index}`, exact: true });
+    await fieldset.getByLabel("How many units").fill(quantity);
+    await fieldset.getByRole("radio", { name: condition, exact: true }).check();
+    if (note) await fieldset.getByLabel(/Fault or note/).fill(note);
+  };
+  await fill(1, "19", "Working");
+  await row.getByRole("button", { name: "Add a group in a different condition" }).click();
+  await fill(2, "2", "Not working", "No power");
+  await row.getByRole("button", { name: "Add a group in a different condition" }).click();
+  await fill(3, "3", "Not working", "No display");
+  await row.getByRole("button", { name: "Add a group in a different condition" }).click();
+  await fill(4, "1", "Needs repair", "CMOS battery");
+  await expect(row.getByTestId("group-total")).toHaveText("25 of 25 units accounted for");
+
+  // One too many: the overlap is explained and cannot be saved.
+  await fill(1, "20", "Working");
+  await expect(row.getByTestId("group-total")).toContainText("These groups add up to 26, but there are only 25.");
+  await expect(row.getByRole("button", { name: "Save result" })).toBeDisabled();
+  await fill(1, "19", "Working");
+  await row.getByRole("button", { name: "Save result" }).click();
+
+  await expect(row.getByTestId("result")).toContainText("19 Working");
+  await expect(row.getByTestId("result")).toContainText("2 Not working: No power");
+  await expect(row.getByTestId("result")).toContainText("1 Needs repair: CMOS battery");
+  await expect(page.getByTestId("progress")).toContainText("1 of 2 items checked (25 of 26 units), 1 with issues");
+
+  const stored = await owner.query("select sum(quantity)::int total, count(*)::int groups from observations where item_id = $1 and superseded_at is null", [group.item.id]);
+  expect(stored.rows[0]).toEqual({ total: 25, groups: 4 });
+  await expectNoSidewaysScroll(page);
+});
+
+test("last week's results are shown as not checked, then confirmed unchanged in one action; a missing unit cannot be marked tested", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const good = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Good PC"), tracking: "individual" });
+  const noisy = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Noisy PC"), tracking: "individual" });
+  const fresh = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "tool", name: unique("New Meter"), tracking: "individual" });
+  const earlier = await mutate<Opened>(admin, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
+  await mutate(admin, "inspection.observe", { inspectionId: earlier.inspection.id, itemId: good.item.id, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
+  await mutate(admin, "inspection.observe", { inspectionId: earlier.inspection.id, itemId: noisy.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
+  await admin.dispose();
+
+  await signIn(page, tech.login, tech.password);
+  await page.goto(`/labs/${lab.id}/week/${thisFriday}`);
+  const rowOf = (tag: string) => page.getByTestId("inspect-list").locator(`> li[data-item="${tag}"]`);
+  await expect(rowOf(noisy.item.tag).getByTestId("result")).toContainText("Not checked this week");
+  await expect(rowOf(noisy.item.tag).getByTestId("result")).toContainText("Needs repair: Fan noise");
+  await expect(rowOf(fresh.item.tag).getByTestId("result")).toContainText("No earlier result.");
+  await expect(page.getByTestId("progress")).toContainText("0 of 3 items checked");
+  // Only items with a complete earlier result can be confirmed.
+  await expect(rowOf(fresh.item.tag).getByRole("checkbox")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Select all 2 that can be confirmed" }).click();
+  await page.getByRole("button", { name: "Confirm 2 unchanged" }).click();
+  await expect(page.getByTestId("progress")).toContainText("2 of 3 items checked, 1 with issues");
+  await expect(rowOf(good.item.tag).getByTestId("result")).toContainText("confirmed unchanged");
+
+  // The new meter is missing: its condition is fixed at Not tested.
+  await rowOf(fresh.item.tag).getByRole("button", { name: /^Record/ }).click();
+  await rowOf(fresh.item.tag).getByRole("radio", { name: "Missing" }).check();
+  await expect(rowOf(fresh.item.tag).getByRole("radio", { name: "Not tested" })).toBeChecked();
+  await expect(rowOf(fresh.item.tag).getByRole("radio", { name: "Working", exact: true })).toBeDisabled();
+  await rowOf(fresh.item.tag).getByRole("button", { name: "Save result" }).click();
+  await expect(rowOf(fresh.item.tag).getByTestId("result")).toContainText("Missing");
+  await expect(page.getByTestId("progress")).toContainText("3 of 3 items checked, 2 with issues");
+
+  // Last week is unchanged by this week's confirmations.
+  await page.getByRole("link", { name: "Previous week" }).click();
+  await expect(page.getByTestId("progress")).toContainText("2 of 3 items checked");
+  const weeks = await owner.query(
+    "select to_char(ins.week_ending, 'YYYY-MM-DD') w, count(*)::int n from observations o join inspections ins on ins.id = o.inspection_id where ins.lab_id = $1 and o.superseded_at is null group by 1 order by 1",
+    [lab.id],
+  );
+  expect(weeks.rows).toEqual([{ w: lastFriday, n: 2 }, { w: thisFriday, n: 3 }]);
+});
+
+test("accessibility: the weekly inspection screen has no WCAG 2.2 AA violations that axe can detect", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const group = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "tool", name: unique("Axe Screwdriver"), tracking: "group", quantity: 6 });
+  const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe PC"), tracking: "individual" });
+  const opened = await mutate<Opened>(admin, "inspection.open", { labId: lab.id, weekEnding: thisFriday });
+  await mutate(admin, "inspection.observe", { inspectionId: opened.inspection.id, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "not_working", note: "No power" }] });
+  await admin.dispose();
+  await signIn(page, ADMIN.login, ADMIN.password);
+  await page.goto(`/labs/${lab.id}/week/${thisFriday}`);
+  await page.getByTestId("inspect-list").locator(`> li[data-item="${group.item.tag}"]`).getByRole("button", { name: /^Record/ }).click();
+  await expect(page.getByTestId("group-total")).toBeVisible();
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations.map((v) => `${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
+  await expectNoSidewaysScroll(page);
+});

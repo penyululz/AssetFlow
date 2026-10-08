@@ -1,0 +1,173 @@
+import { sql } from "drizzle-orm";
+import { isDate, isFriday, weekLabel } from "@/lib/domain/weeks";
+import { requireLabWrite } from "../access";
+import type { Actor } from "../auth";
+import { rows, type Tx } from "../db";
+import { conflict, notFound, validation, type Issue } from "../errors";
+import { CONDITIONS, PRESENCES, type Condition, type Presence } from "../inspections";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+
+// ---- inspection.open --------------------------------------------------------
+
+export type OpenInput = { labId: string; weekEnding: string };
+
+export function parseOpen(payload: unknown): OpenInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose a lab." });
+  if (!isDate(source.weekEnding) || !isFriday(source.weekEnding)) issues.push({ path: "weekEnding", message: "Reporting weeks end on a Friday." });
+  if (issues.length) throw validation(issues);
+  return { labId: source.labId as string, weekEnding: source.weekEnding as string };
+}
+
+/** Starts the week's inspection for a lab, or returns the one that already exists. There is only ever one. */
+export async function runOpen(tx: Tx, actor: Actor, input: OpenInput) {
+  await requireLabWrite(tx, actor, input.labId);
+  const lab = rows<{ code: string; archived: boolean }>(await tx.execute(sql`select code, archived_at is not null as archived from labs where id = ${input.labId}`))[0];
+  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a lab that is in use." }]);
+  const created = rows<{ id: string }>(
+    await tx.execute(sql`
+      insert into inspections (lab_id, week_ending, created_by) values (${input.labId}, ${input.weekEnding}, ${actor.id})
+      on conflict (lab_id, week_ending) do nothing returning id`),
+  )[0];
+  const found = rows<{ id: string; status: string; version: number }>(
+    await tx.execute(sql`select id, status, version from inspections where lab_id = ${input.labId} and week_ending = ${input.weekEnding}`),
+  )[0]!;
+  if (created) {
+    await tx.execute(sql`
+      insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+      values (${actor.id}, 'inspection.open', 'inspection', ${found.id}, ${input.labId}, ${JSON.stringify({ weekEnding: input.weekEnding })}::jsonb)`);
+  }
+  return { inspection: { ...found, ref: weekLabel(lab.code, input.weekEnding), weekEnding: input.weekEnding } };
+}
+
+// ---- shared: an inspection that can still be edited -------------------------
+
+type InspectionState = { id: string; lab_id: string; status: string };
+
+async function editable(tx: Tx, actor: Actor, id: string): Promise<InspectionState> {
+  const inspection = rows<InspectionState>(await tx.execute(sql`select id, lab_id, status from inspections where id = ${id} for share`))[0];
+  if (!inspection) throw notFound("That inspection no longer exists.");
+  await requireLabWrite(tx, actor, inspection.lab_id);
+  if (inspection.status !== "draft" && inspection.status !== "returned") {
+    throw conflict("INSPECTION_LOCKED", "This week has been submitted. It can be changed only if it is returned for changes.");
+  }
+  return inspection;
+}
+
+type InspectedItem = { id: string; lab_id: string; quantity: number; tracking: string; kind: string; usable: boolean };
+
+/** Locks the item row, so two people recording the same item take turns. */
+async function lockItem(tx: Tx, itemId: string, labId: string): Promise<InspectedItem> {
+  const item = rows<InspectedItem>(
+    await tx.execute(sql`
+      select id, lab_id, quantity, tracking, kind, (archived_at is null and lifecycle = 'active') as usable from items where id = ${itemId} for update`),
+  )[0];
+  if (!item || item.lab_id !== labId || !item.usable || item.kind === "supply") {
+    throw validation([{ path: "itemId", message: "This item is not part of this lab's inspection." }]);
+  }
+  return item;
+}
+
+// ---- inspection.observe -----------------------------------------------------
+
+type GroupInput = { quantity: number; presence: Presence; condition: Condition; note: string | null };
+export type ObserveInput = { inspectionId: string; itemId: string; groups: GroupInput[] };
+
+export function parseObserve(payload: unknown): ObserveInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
+  if (!isUuid(source.itemId)) issues.push({ path: "itemId", message: "Choose an item." });
+  const list = Array.isArray(source.groups) ? source.groups : [];
+  if (list.length < 1 || list.length > 20) issues.push({ path: "groups", message: "Record at least one result for this item." });
+  const groups = list.map((entry, row) => {
+    const g = (entry ?? {}) as Record<string, unknown>;
+    if (!Number.isInteger(g.quantity) || (g.quantity as number) < 1) issues.push({ path: "quantity", message: "Enter a whole number of 1 or more.", row });
+    if (!PRESENCES.includes(g.presence as Presence)) issues.push({ path: "presence", message: "Choose whether it is present, missing, on loan or away for repair.", row });
+    if (!CONDITIONS.includes(g.condition as Condition)) issues.push({ path: "condition", message: "Choose its condition.", row });
+    else if (g.presence === "missing" && g.condition !== "not_tested") {
+      issues.push({ path: "condition", message: "A missing unit cannot be tested. Choose Not tested.", row });
+    }
+    const note = typeof g.note === "string" ? g.note.trim().replace(/\s+/g, " ").slice(0, 500) || null : null;
+    return { quantity: Number(g.quantity), presence: g.presence as Presence, condition: g.condition as Condition, note };
+  });
+  if (issues.length) throw validation(issues);
+  return { inspectionId: source.inspectionId as string, itemId: source.itemId as string, groups };
+}
+
+async function replaceObservations(tx: Tx, actor: Actor, inspection: InspectionState, itemId: string, groups: (GroupInput & { carriedFrom?: string })[]) {
+  await tx.execute(sql`update observations set superseded_at = now() where inspection_id = ${inspection.id} and item_id = ${itemId} and superseded_at is null`);
+  for (const g of groups) {
+    await tx.execute(sql`
+      insert into observations (inspection_id, item_id, quantity, presence, condition, note, checked_by, carried_from)
+      values (${inspection.id}, ${itemId}, ${g.quantity}, ${g.presence}, ${g.condition}, ${g.note}, ${actor.id}, ${g.carriedFrom ?? null})`);
+  }
+}
+
+/** Records what was seen for one item this week. Groups must not overlap: together they cannot exceed the item's quantity. */
+export async function runObserve(tx: Tx, actor: Actor, input: ObserveInput) {
+  const inspection = await editable(tx, actor, input.inspectionId);
+  const item = await lockItem(tx, input.itemId, inspection.lab_id);
+  const total = input.groups.reduce((sum, g) => sum + g.quantity, 0);
+  if (item.tracking === "individual" && (input.groups.length !== 1 || total !== 1)) {
+    throw validation([{ path: "groups", message: "This is one individual asset: record one result for it." }]);
+  }
+  if (total > item.quantity) {
+    throw validation([{ path: "quantity", message: `These groups add up to ${total}, but there are only ${item.quantity}.` }]);
+  }
+  await replaceObservations(tx, actor, inspection, item.id, input.groups);
+  await tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+    values (${actor.id}, 'inspection.observe', 'item', ${item.id}, ${inspection.lab_id}, ${JSON.stringify({ inspectionId: inspection.id, groups: input.groups })}::jsonb)`);
+  return { inspectionId: inspection.id, itemId: item.id, checkedUnits: total, uncheckedQuantity: item.quantity - total };
+}
+
+// ---- inspection.confirmUnchanged --------------------------------------------
+
+export type ConfirmInput = { inspectionId: string; itemIds: string[] };
+
+export function parseConfirm(payload: unknown): ConfirmInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
+  if (!Array.isArray(source.itemIds) || source.itemIds.length < 1 || source.itemIds.length > 500 || !source.itemIds.every(isUuid)) {
+    issues.push({ path: "itemIds", message: "Choose the items you checked and found unchanged." });
+  }
+  if (issues.length) throw validation(issues);
+  return { inspectionId: source.inspectionId as string, itemIds: [...new Set(source.itemIds as string[])].sort() };
+}
+
+/**
+ * "I looked, and it is as it was." Copies the last complete result into this week as a check made now.
+ * Refused for items that have no earlier result, or whose earlier result does not account for every unit.
+ */
+export async function runConfirm(tx: Tx, actor: Actor, input: ConfirmInput) {
+  const inspection = await editable(tx, actor, input.inspectionId);
+  const week = rows<{ week_ending: string }>(await tx.execute(sql`select to_char(week_ending, 'YYYY-MM-DD') as week_ending from inspections where id = ${inspection.id}`))[0]!;
+  const confirmed: string[] = [];
+  for (const itemId of input.itemIds) {
+    const item = await lockItem(tx, itemId, inspection.lab_id);
+    const previous = rows<GroupInput & { id: string }>(
+      await tx.execute(sql`
+        select o.id, o.quantity, o.presence, o.condition, o.note from observations o join inspections ins on ins.id = o.inspection_id
+        where o.item_id = ${itemId} and o.superseded_at is null and ins.week_ending = (
+          select max(i2.week_ending) from observations o2 join inspections i2 on i2.id = o2.inspection_id
+          where o2.item_id = ${itemId} and o2.superseded_at is null and i2.week_ending < ${week.week_ending})
+        order by o.created_at, o.id`),
+    );
+    if (previous.length === 0 || previous.reduce((sum, g) => sum + g.quantity, 0) !== item.quantity) {
+      throw conflict("NOTHING_TO_CONFIRM", "There is no complete earlier result for this item to confirm. Record what you see instead.", [
+        { path: "itemIds", message: "No complete earlier result to confirm." },
+      ]);
+    }
+    await replaceObservations(tx, actor, inspection, itemId, previous.map((g) => ({ ...g, carriedFrom: g.id })));
+    confirmed.push(itemId);
+  }
+  await tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+    values (${actor.id}, 'inspection.confirmUnchanged', 'inspection', ${inspection.id}, ${inspection.lab_id}, ${JSON.stringify({ items: confirmed.length })}::jsonb)`);
+  return { inspectionId: inspection.id, confirmed };
+}
