@@ -68,7 +68,8 @@ export function paths(root = dataDir()) {
 
 /** The programs this host runs. In a development checkout they are under .tools; in an installation, under runtime. */
 export function programs(root = installDir()) {
-  const tools = existsSync(path.join(root, "runtime")) ? path.join(root, "runtime") : path.join(root, ".tools");
+  // AM_TOOLS_DIR is for development copies of the project that share one set of tools (the snapshot used for verification).
+  const tools = process.env.AM_TOOLS_DIR ?? (existsSync(path.join(root, "runtime")) ? path.join(root, "runtime") : path.join(root, ".tools"));
   return {
     node: path.join(tools, "node", "node.exe"),
     pgBin: path.join(tools, "pgsql", "bin"),
