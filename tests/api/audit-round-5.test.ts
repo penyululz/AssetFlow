@@ -1,4 +1,4 @@
-﻿/** The six findings of the audit of 5bf03c3 (H01 to H06). H04 is in tests/unit/uploads.test.ts. */
+/** The six findings of the audit of 5bf03c3 (H01 to H06). H04 is in tests/unit/uploads.test.ts. */
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -106,10 +106,10 @@ test("H02: an archive whose directory does not say exactly what it holds is refu
 
 test("H06: a room written once in a merged cell is the room of every row it covers", async () => {
   const bytes = await sheetBytes((sheet) => {
-    sheet.getRow(1).values = ["Week ending", null, new Date("2026-09-18T00:00:00Z"), "Prepared by", "faris"];
+    sheet.getRow(1).values = ["Week ending", null, new Date("2026-09-18T00:00:00Z"), "Prepared by", "sam"];
     sheet.mergeCells("A1:B1"); // the label spans two cells; the date is the next cell that holds something of its own
     sheet.getRow(3).values = ["Room", "Equipment / item", "Quantity", "Availability", "Condition"];
-    sheet.getRow(4).values = ["C7-3-C", "Monitor", 8, "Available", "Working"];
+    sheet.getRow(4).values = ["ROOM-B", "Monitor", 8, "Available", "Working"];
     sheet.getRow(5).values = [null, "Keyboard", 8, "Available", "Working"];
     sheet.getRow(6).values = [null, "Mouse", 7, "Available", "Not tested"];
     sheet.mergeCells("A4:A6");
@@ -117,8 +117,8 @@ test("H06: a room written once in a merged cell is the room of every row it cove
   });
   const book = await readWorkbook(bytes);
   const week = book.weeks[0]!;
-  expect(week.rows.map((row) => [row.room, row.item, row.quantity])).toEqual([["C7-3-C", "Monitor", 8], ["C7-3-C", "Keyboard", 8], ["C7-3-C", "Mouse", 7]]);
-  expect(week).toMatchObject({ statedDate: "2026-09-18", weekEnding: "2026-09-18", preparedBy: "faris", skipped: 1 });
+  expect(week.rows.map((row) => [row.room, row.item, row.quantity])).toEqual([["ROOM-B", "Monitor", 8], ["ROOM-B", "Keyboard", 8], ["ROOM-B", "Mouse", 7]]);
+  expect(week).toMatchObject({ statedDate: "2026-09-18", weekEnding: "2026-09-18", preparedBy: "sam", skipped: 1 });
   // a blank room cell that is not part of a merge is not filled in from the row above
   expect(book.problems.map((problem) => problem.message)).toEqual(["No room at all has no room, so it cannot be placed in a lab."]);
 });

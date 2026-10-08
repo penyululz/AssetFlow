@@ -1,4 +1,4 @@
-﻿import ExcelJS from "exceljs";
+import ExcelJS from "exceljs";
 import { expect, test } from "@playwright/test";
 import { ADMIN, apiAs, createLab, signIn, unique } from "./helpers";
 
@@ -14,7 +14,7 @@ test("a weekly-report workbook is read, previewed with its problems, and importe
   const item = unique("Imported monitor");
   const book = new ExcelJS.Workbook();
   const sheet = book.addWorksheet("WEEK 2026-09-18");
-  sheet.getRow(1).values = ["Week ending", new Date("2026-09-18T00:00:00Z"), null, "Prepared by", "faris"];
+  sheet.getRow(1).values = ["Week ending", new Date("2026-09-18T00:00:00Z"), null, "Prepared by", "sam"];
   sheet.getRow(3).values = ["Room", "Equipment / item", "Quantity", "Availability", "Condition", "Date checked"];
   sheet.getRow(4).values = [room, item, 4, "Available", "Working", new Date("2026-09-18T00:00:00Z")];
   sheet.getRow(5).values = [null, `${item} stand`, 4, "Available", "Not tested", new Date("2026-09-18T00:00:00Z")];

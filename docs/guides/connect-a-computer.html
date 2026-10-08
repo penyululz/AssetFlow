@@ -1,0 +1,29 @@
+﻿<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect another computer</title><style>body{font:17px/1.55 "Segoe UI",system-ui,sans-serif;color:#17212b;max-width:42rem;margin:2rem auto;padding:0 1.25rem}h1{font-size:1.7rem;line-height:1.2}h2{font-size:1.2rem;margin-top:2rem}code{font-family:Consolas,monospace;background:#eef1f4;padding:.1em .3em;border-radius:4px}li{margin:.4rem 0}.note{background:#fff1e0;border:1px solid #e0b98a;padding:.75rem 1rem;border-radius:6px}</style></head><body>
+<h1>Connect another Windows computer to Asset Management</h1>
+<p>You need the <strong>certificate file</strong>, <code>asset-management-ca.crt</code>, from the person who runs the host. The computer must be on the same network as the host.</p>
+<h2>With the Asset Management program (easiest)</h2>
+<ol>
+<li>Install Asset Management on this computer with the same installer the host used. Installing does <em>not</em> make this computer a host.</li>
+<li>Open <strong>Asset Management</strong> and choose <strong>Connect to a host</strong>.</li>
+<li>Choose the certificate file.</li>
+<li>Press <strong>Look for hosts on this network</strong> and pick yours, or type the address shown on the host's screen.</li>
+<li>Press <strong>Check and open</strong>. The program opens the host only if it proves it is the one the certificate belongs to.</li>
+</ol>
+<p>To use your usual browser instead, press <strong>Trust this certificate on this computer</strong> first. Windows asks you to confirm. It is added for your Windows account only.</p>
+<h2>Without installing anything</h2>
+<ol>
+<li>Double-click the certificate file and choose <strong>Install Certificate</strong>.</li>
+<li>Choose <strong>Current User</strong>, then <strong>Place all certificates in the following store</strong>, <strong>Browse</strong>, <strong>Trusted Root Certification Authorities</strong>.</li>
+<li>Finish, and answer <strong>Yes</strong> to the Windows warning.</li>
+<li>Open your browser at the host's address.</li>
+</ol>
+<p>Firefox keeps its own list: Settings, Privacy and Security, Certificates, View Certificates, Authorities, Import.</p>
+<h2>If it does not open</h2>
+<ul>
+<li><strong>No host is found.</strong> Some networks stop devices finding each other. Type the address in numbers from the host's screen.</li>
+<li><strong>"It could not prove it is the host".</strong> The address or the certificate is wrong. Do not continue. Check both with the person who runs the host.</li>
+<li><strong>Nothing answers.</strong> The host is off or asleep, on a different network, or its firewall rule is missing (the host's launcher can repair it).</li>
+</ul>
+<h2>To stop trusting the host</h2>
+<p>Start menu, type <strong>Manage user certificates</strong>, open Trusted Root Certification Authorities, Certificates, and delete the Asset Management authority.</p>
+</body></html>

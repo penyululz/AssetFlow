@@ -15,7 +15,8 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 
-const project = path.resolve(import.meta.dirname, "..");
+// AM_SMOKE_INSTALL points this at a staged installation (dist/stage/app) instead of the project folder.
+const project = process.env.AM_SMOKE_INSTALL ? path.resolve(process.env.AM_SMOKE_INSTALL) : path.resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(path.join(os.tmpdir(), "am-smoke-"));
 process.env.AM_DATA_DIR = dir;
 process.env.AM_INSTALL_DIR = project;
