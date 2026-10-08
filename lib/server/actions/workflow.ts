@@ -6,7 +6,7 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, forbidden, notFound, validation, type Issue } from "../errors";
 import { activeTemplate, buildWeekReport, type ChecklistItem } from "../reports";
-import { editable } from "./inspections";
+import { editable, touchInspection } from "./inspections";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
@@ -124,6 +124,7 @@ export async function runAnswer(tx: Tx, actor: Actor, input: AnswerInput) {
   if (saved.length === 0) {
     throw conflict("VERSION_CONFLICT", "Someone else answered this check after you opened it. Their answer is kept. Look at it, then change it if it is still wrong.");
   }
+  await touchInspection(tx, inspection.id);
   // Every answer, including each one that is later replaced, stays in the audit trail with its note.
   await audit(tx, actor, "inspection.answer", "inspection", inspection.id, inspection.lab_id, { itemKey: input.itemKey, result: input.result, note: input.note, templateId: template.id, version: saved[0]!.version });
   return { inspectionId: inspection.id, itemKey: input.itemKey, result: input.result, note: input.note, version: saved[0]!.version };
@@ -166,14 +167,16 @@ async function lockInspection(tx: Tx, id: string, expectedVersion: number): Prom
   return found;
 }
 
-export type SubmitInput = { inspectionId: string; expectedVersion: number };
+/** `previewToken` identifies the content of the preview the submitter was looking at. */
+export type SubmitInput = { inspectionId: string; expectedVersion: number; previewToken: string };
 export function parseSubmit(payload: unknown): SubmitInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: Issue[] = [];
   if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
   if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
+  if (typeof source.previewToken !== "string" || !/^[0-9a-f]{64}$/.test(source.previewToken)) issues.push({ path: "previewToken", message: "The page is out of date. Reload and try again." });
   if (issues.length) throw validation(issues);
-  return { inspectionId: source.inspectionId as string, expectedVersion: source.expectedVersion as number };
+  return { inspectionId: source.inspectionId as string, expectedVersion: source.expectedVersion as number, previewToken: source.previewToken as string };
 }
 
 /**
@@ -186,6 +189,11 @@ export async function runSubmit(tx: Tx, actor: Actor, input: SubmitInput) {
   if (inspection.status !== "draft" && inspection.status !== "returned") throw conflict("ALREADY_SUBMITTED", "This week has already been submitted.");
   await pinTemplate(tx, inspection.id, inspection.lab_id);
   const report = await buildWeekReport(tx, actor, inspection.lab_id, inspection.week_ending);
+  // What is stored must be what the submitter saw. The version covers results and answers; the token also
+  // covers everything else a report is built from (the equipment list, issues, work orders, the checklist version).
+  if (report.token !== input.previewToken) {
+    throw conflict("PREVIEW_CHANGED", "This week's report changed after you opened the preview. Nothing was submitted. Review the report as it is now, then submit again.");
+  }
   if (report.blockers.length > 0) {
     throw new AppError(
       400,

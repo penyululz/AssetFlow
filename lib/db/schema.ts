@@ -130,6 +130,8 @@ export const itemNames = pgTable(
 export const items = pgTable(
   "items",
   {
+    // Goes up every time the number of units in the record changes, so an assessment can tell whether it still describes the same pool.
+    poolRevision: integer("pool_revision").notNull().default(1),
     id: id(),
     labId: uuid("lab_id")
       .notNull()
@@ -537,6 +539,8 @@ export const issueTypeLinks = pgTable(
 export const issueEvents = pgTable(
   "issue_events",
   {
+    // The lab the item was in when this happened. Null only for events recorded before this was kept.
+    labId: uuid("lab_id").references(() => labs.id),
     id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
     issueId: uuid("issue_id")
       .notNull()
@@ -608,6 +612,8 @@ export const workOrderActions = pgTable(
 export const workOrderEvents = pgTable(
   "work_order_events",
   {
+    // The lab the item was in when this happened. Null only for events recorded before this was kept.
+    labId: uuid("lab_id").references(() => labs.id),
     id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
     workOrderId: uuid("work_order_id")
       .notNull()
@@ -717,6 +723,9 @@ export const assessments = pgTable(
     // The labels of every chosen option as they read when this revision was saved.
     labels: jsonb("labels").notNull().default({}),
     amendReason: text("amend_reason"),
+    // How many units the record held, and which pool revision it was, when this was assessed.
+    assessedQuantity: integer("assessed_quantity"),
+    poolRevision: integer("pool_revision"),
     supersededAt: timestamp("superseded_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
@@ -850,4 +859,33 @@ export const checkoutReturns = pgTable(
     reason: text("reason").notNull().default("return"),
   },
   (t) => [index("checkout_returns_checkout_idx").on(t.checkoutId), check("checkout_returns_quantity_ck", sql`${t.quantity} >= 1`), check("checkout_returns_reason_ck", sql`${t.reason} in ('return','declined','recovery')`)],
+);
+// Where each item was, how many units it held and whether it was in service, over time. A row is the
+// state from valid_from until valid_to (null = still the case). Kept by a database trigger on items, so
+// every change, whatever made it, is recorded in the same transaction.
+export const itemStateHistory = pgTable(
+  "item_state_history",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    labId: uuid("lab_id")
+      .notNull()
+      .references(() => labs.id),
+    quantity: integer("quantity").notNull(),
+    lifecycle: text("lifecycle").notNull(),
+    archived: boolean("archived").notNull(),
+    kind: text("kind").notNull(),
+    tracking: text("tracking").notNull(),
+    validFrom: timestamp("valid_from", { withTimezone: true }).notNull(),
+    validTo: timestamp("valid_to", { withTimezone: true }),
+    // True for the single row created for an item that existed before history was kept: its state before
+    // that moment is not known, only assumed to be what it was then.
+    assumed: boolean("assumed").notNull().default(false),
+    // When this row was written. For an assumed row that is later than valid_from, which is how a report can
+    // tell that a date falls in the part that was assumed rather than recorded.
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("item_state_history_item_idx").on(t.itemId, t.validFrom), index("item_state_history_lab_idx").on(t.labId, t.validFrom)],
 );

@@ -1,3 +1,4 @@
+import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
 import { buildWeekReport, reportHistory } from "@/lib/server/reports";
 
@@ -6,8 +7,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   return route(request, async ({ db, actor }) => {
     const { id, friday } = await params;
     const labId = /^[0-9a-f-]{36}$/i.test(id) ? id : "00000000-0000-0000-0000-000000000000";
-    const report = await buildWeekReport(db, actor, labId, friday);
-    const revisions = await reportHistory(db, actor, labId, { weekEnding: friday });
-    return { report, revisions };
+    // The preview and its revisions are read from one committed state of the database.
+    return snapshot(db, async (tx) => ({ report: await buildWeekReport(tx, actor, labId, friday), revisions: await reportHistory(tx, actor, labId, { weekEnding: friday }) }));
   });
 }

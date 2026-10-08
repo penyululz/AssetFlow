@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter, isFriday, previousFriday, weekLabel } from "@/lib/domain/weeks";
 import { AppError } from "@/lib/server/errors";
 import { getWeek } from "@/lib/server/inspections";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, addUser, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type Opened = { inspection: { id: string; ref: string; status: string; weekEnding: string } };
@@ -16,6 +16,7 @@ const W3 = "2026-10-16";
 
 beforeAll(async () => {
   t = await openTestDb("lr3_inspect");
+  await itemsExistSince(t, "2026-01-01"); // these tests record earlier weeks, so the equipment has to have existed then
   lab = (await addLab(t, "Electronics")).lab;
   other = (await addLab(t, "Networking")).lab.id;
 });

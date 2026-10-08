@@ -40,6 +40,14 @@ export type ItemRow = {
   assessment: {
     id: string;
     assessedAt: string;
+    /** How many units the record held when it was assessed. Null for assessments made before that was kept. */
+    assessedQuantity: number | null;
+    /**
+     * True while the record still holds the same pool of units that was assessed. False once its number of
+     * units has changed (a split, a transfer of part of it, a recount): the assessment is then evidence about
+     * a different set of units and cannot establish availability.
+     */
+    matchesPool: boolean;
     groups: { quantity: number; functional: string | null; functionalKey: string | null; physical: string | null }[];
     issueTypes: string[];
     actions: string[];
@@ -60,6 +68,8 @@ const itemColumns = sql`
   ${iso(sql`i.created_at`)} as "createdAt", ${iso(sql`i.updated_at`)} as "updatedAt",
   case when la.id is null then null else jsonb_build_object(
     'id', la.id,
+    'assessedQuantity', la.assessed_quantity,
+    'matchesPool', (la.pool_revision is not null and la.pool_revision = i.pool_revision),
     'assessedAt', ${iso(sql`la.assessed_at`)},
     'groups', (select coalesce(jsonb_agg(jsonb_build_object('quantity', g.quantity, 'functional', f.label, 'functionalKey', f.seed_key, 'physical', p.label) order by g.sort_order, g.id), '[]'::jsonb)
       from assessment_groups g left join ref_options f on f.id = g.functional_condition_id left join ref_options p on p.id = g.physical_condition_id where g.assessment_id = la.id),
@@ -73,7 +83,7 @@ const itemJoins = sql`from items i join item_names n on n.id = i.name_id join la
   left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id
   left join lateral (
     -- the latest applicable assessment: assessment time, then when it was recorded, then id, so ties always fall the same way
-    select a.id, a.assessed_at from assessments a where a.item_id = i.id and a.superseded_at is null
+    select a.id, a.assessed_at, a.assessed_quantity, a.pool_revision from assessments a where a.item_id = i.id and a.superseded_at is null
     order by a.assessed_at desc, a.created_at desc, a.id desc limit 1
   ) la on true`;
 

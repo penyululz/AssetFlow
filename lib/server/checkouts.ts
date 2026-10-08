@@ -88,11 +88,11 @@ export async function listCheckouts(tx: Tx, actor: Actor, query: CheckoutQuery):
   const today = todayIn();
   const found = rows<Omit<Checkout, "returns" | "outstanding" | "overdue">>(
     await tx.execute(sql`
-      select c.id, 'CO-' || lpad(c.number::text, 5, '0') as ref, c.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
+      select c.id, 'CO-' || lpad(c.number::text, greatest(5, length(c.number::text)), '0') as ref, c.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
         c.quantity, c.returned_quantity as "returnedQuantity", c.recipient_kind as "recipientKind", c.recipient_user_id as "recipientUserId",
         c.recipient_name as recipient, c.purpose, to_char(c.due_date, 'YYYY-MM-DD') as "dueDate", ${iso("c.checked_out_at")} as "checkedOutAt",
         u.name as "checkedOutBy", c.status, ${iso("c.closed_at")} as "closedAt",
-        case when r.id is null then null else 'RQ-' || lpad(r.number::text, 5, '0') end as "requestRef",
+        case when r.id is null then null else 'RQ-' || lpad(r.number::text, greatest(5, length(r.number::text)), '0') end as "requestRef",
         c.acceptance, ${iso("c.acceptance_at")} as "acceptanceAt", c.acceptance_note as "acceptanceNote", c.version,
         (c.status = 'returned')::int || '|' || c.number as cursor
       from checkouts c join items i on i.id = c.item_id join item_names n on n.id = i.name_id join users u on u.id = c.checked_out_by
@@ -123,7 +123,7 @@ export async function listRequests(tx: Tx, actor: Actor, query: { labId?: string
   if (query.ids) filters.push(query.ids.length ? sql`r.id in ${uuids(query.ids)}` : sql`false`);
   return rows<Omit<CheckoutRequest, "outstanding">>(
     await tx.execute(sql`
-      select r.id, 'RQ-' || lpad(r.number::text, 5, '0') as ref, r.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
+      select r.id, 'RQ-' || lpad(r.number::text, greatest(5, length(r.number::text)), '0') as ref, r.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
         r.quantity, r.fulfilled_quantity as "fulfilledQuantity", u.name as requester, r.requester_id as "requesterId", r.purpose,
         to_char(r.needed_by, 'YYYY-MM-DD') as "neededBy", r.status, r.close_note as "closeNote", r.version, ${iso("r.created_at")} as "createdAt"
       from checkout_requests r join items i on i.id = r.item_id join item_names n on n.id = i.name_id join users u on u.id = r.requester_id

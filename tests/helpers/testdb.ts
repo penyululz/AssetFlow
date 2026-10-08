@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import pg from "pg";
 import { makeDb, type Db } from "@/lib/server/db";
 import { executeMutation } from "@/lib/server/mutations";
+import { buildWeekReport } from "@/lib/server/reports";
 import { runSetup } from "@/lib/server/setup";
 import { loadActor, type Actor } from "@/lib/server/auth";
 import { createDatabase, dropDatabase, uniqueDatabaseName } from "../../scripts/devdb";
@@ -50,7 +51,30 @@ export async function mutate<T = Record<string, unknown>>(
   payload: unknown,
   requestId: string = randomUUID(),
 ): Promise<T> {
-  return (await executeMutation(db, actor, { action, requestId, payload: await asScreen(db, action, payload) })) as T;
+  return (await executeMutation(db, actor, { action, requestId, payload: await asScreen(db, actor, action, payload) })) as T;
+}
+
+/**
+ * Says an item has been in its lab, as it is now, since a date. Items made in a test are created "now",
+ * so a test about an earlier week first has to make them exist then, as real equipment would have.
+ */
+/**
+ * For a whole test file about earlier weeks: every item created from now on is recorded as having
+ * existed since `date`. (A trigger in the disposable test database; the application has nothing like it.)
+ */
+export async function itemsExistSince(t: TestDb, date: string) {
+  await t.owner.query(`
+    create or replace function test_backdate_item() returns trigger language plpgsql as $$
+    begin
+      if not exists (select 1 from item_state_history where item_id = NEW.item_id) then NEW.valid_from := '${date}'::date; end if;
+      return NEW;
+    end $$;
+    drop trigger if exists test_backdate_item on item_state_history;
+    create trigger test_backdate_item before insert on item_state_history for each row execute function test_backdate_item();`);
+}
+
+export async function existedSince(t: TestDb, date: string, ...itemIds: string[]) {
+  await t.owner.query("update item_state_history set valid_from = $1::date where item_id = any($2::uuid[]) and valid_from = (select min(valid_from) from item_state_history h where h.item_id = item_state_history.item_id)", [date, itemIds]);
 }
 
 /**
@@ -58,14 +82,26 @@ export async function mutate<T = Record<string, unknown>>(
  * leave those fields out, and they are filled in here from the database, as a freshly loaded screen would.
  * Tests about stale screens pass the fields themselves and are sent unchanged.
  */
-async function asScreen(db: Db, action: string, payload: unknown): Promise<unknown> {
+async function asScreen(db: Db, actor: Actor, action: string, payload: unknown): Promise<unknown> {
   const p = { ...((payload ?? {}) as Record<string, unknown>) };
-  const one = async (query: ReturnType<typeof sql>) => ((await db.execute(query)) as unknown as { rows: Record<string, unknown>[] }).rows[0];
+  const all = async (query: ReturnType<typeof sql>) => ((await db.execute(query)) as unknown as { rows: Record<string, unknown>[] }).rows;
+  const one = async (query: ReturnType<typeof sql>) => (await all(query))[0];
   const revision = async (itemId: unknown) => Number((await one(sql`select count(*)::int as n from observations where inspection_id = ${p.inspectionId as string} and item_id = ${itemId as string}`))?.n ?? 0);
   if (action === "inspection.observe" && p.expectedRevision === undefined && p.inspectionId && p.itemId) p.expectedRevision = await revision(p.itemId);
   if (action === "inspection.confirmUnchanged" && Array.isArray(p.itemIds) && p.items === undefined) {
-    p.items = await Promise.all((p.itemIds as string[]).map(async (itemId) => ({ itemId, expectedRevision: await revision(itemId) })));
+    // The earlier result a freshly loaded screen would be showing for each item.
+    const shown = async (itemId: string) =>
+      (await all(sql`
+        select o.id from observations o join inspections ins on ins.id = o.inspection_id
+        where o.item_id = ${itemId} and o.superseded_at is null and ins.week_ending = (
+          select max(i2.week_ending) from observations o2 join inspections i2 on i2.id = o2.inspection_id
+          where o2.item_id = ${itemId} and o2.superseded_at is null and i2.week_ending < (select week_ending from inspections where id = ${p.inspectionId as string}))`)).map((row) => String(row.id));
+    p.items = await Promise.all((p.itemIds as string[]).map(async (itemId) => ({ itemId, expectedRevision: await revision(itemId), sourceObservationIds: await shown(itemId) })));
     delete p.itemIds;
+  }
+  if (action === "inspection.submit" && p.previewToken === undefined && p.inspectionId) {
+    const week = await one(sql`select lab_id, to_char(week_ending, 'YYYY-MM-DD') as week from inspections where id = ${p.inspectionId as string}`);
+    if (week) p.previewToken = (await buildWeekReport(db, actor, String(week.lab_id), String(week.week))).token;
   }
   if (action === "inspection.answer" && p.inspectionId) {
     if (p.templateId === undefined) {

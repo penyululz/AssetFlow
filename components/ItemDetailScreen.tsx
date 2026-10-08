@@ -174,7 +174,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
         <p className="availability-line" data-testid="item-availability">
           <AvailabilityChip item={item} />
           <span className="muted">
-            {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, groups: item.assessment?.groups ?? null }).reason}
+            {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, matchesPool: item.assessment?.matchesPool, groups: item.assessment?.groups ?? null }).reason}
             {item.assessment ? ` Assessed ${formatDate(item.assessment.assessedAt)}.` : ""}
           </span>
         </p>

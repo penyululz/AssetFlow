@@ -34,6 +34,11 @@ import { AppError, conflict, pgCode, validation } from "./errors";
 type Handler<I> = {
   parse: (payload: unknown) => I;
   run: (tx: Tx, actor: Actor, input: I) => Promise<Record<string, unknown>>;
+  /**
+   * "repeatable read" makes every statement of the write see one and the same committed state of the
+   * database. Used where a write reads many tables and stores what it read (submitting a report).
+   */
+  isolation?: "repeatable read";
 };
 const define = <I>(handler: Handler<I>) => handler as Handler<unknown>;
 
@@ -67,7 +72,7 @@ const handlers: Record<string, Handler<unknown>> = {
   "inspection.open": define({ parse: parseOpen, run: runOpen }),
   "inspection.answer": define({ parse: parseAnswer, run: runAnswer }),
   "inspection.declare": define({ parse: parseDeclare, run: runDeclare }),
-  "inspection.submit": define({ parse: parseSubmit, run: runSubmit }),
+  "inspection.submit": define({ parse: parseSubmit, run: runSubmit, isolation: "repeatable read" }),
   "inspection.review": define({ parse: parseReview, run: runReview }),
   "checklist.saveTemplate": define({ parse: parseTemplate, run: runSaveTemplate }),
   "inspection.observe": define({ parse: parseObserve, run: runObserve }),
@@ -112,6 +117,7 @@ export async function executeMutation(db: Db, actor: Actor, request: MutationReq
   const print = fingerprint(action, request.payload);
   const input = handler.parse(request.payload);
 
+  for (let attempt = 0; ; attempt++) {
   try {
     return await db.transaction(async (tx) => {
       const claimed = await tx.execute(sql`
@@ -132,15 +138,23 @@ export async function executeMutation(db: Db, actor: Actor, request: MutationReq
         update mutation_requests set result = ${JSON.stringify(result)}::jsonb
         where actor_id = ${actor.id} and request_id = ${requestId}`);
       return result;
-    });
+    }, handler.isolation ? { isolationLevel: handler.isolation } : undefined);
   } catch (error) {
     if (error instanceof AppError) throw error;
     const pg = pgCode(error);
+    // The database stopped this transaction because another one got in its way (a serialization failure
+    // or a deadlock). Nothing was saved, so the very same request is simply run again. If it keeps
+    // happening the error goes out as an unknown failure, never as "not saved".
+    if ((pg.code === "40001" || pg.code === "40P01") && attempt < 5) {
+      await new Promise((resolve) => setTimeout(resolve, 15 * (attempt + 1) + Math.floor(Math.random() * 25)));
+      continue;
+    }
     // Two people typed the same manual tag at the same moment: the unique index decides.
     if (pg.code === "23505" && (pg.constraint === "items_tag_lower_uq" || pg.constraint === "item_tags_pkey")) {
       throw duplicateTag((input as { tag?: string }).tag ?? "");
     }
     throw error;
+  }
   }
 }
 

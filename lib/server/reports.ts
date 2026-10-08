@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { isDate, weekLabel } from "@/lib/domain/weeks";
 import { requireAdministrator, type LabRef } from "./access";
@@ -27,6 +28,8 @@ export type WeekReport = {
   ref: string;
   inspection: { id: string; status: string; version: number; revision: number } | null;
   generatedAt: string;
+  /** The moment the equipment list was taken at. Absent in reports stored earlier. */
+  rosterAt?: string;
   rows: WeekView["rows"];
   progress: WeekView["progress"];
   totals: WeekView["totals"];
@@ -47,6 +50,12 @@ export type WeekReport = {
   noIncidentsDeclared: boolean;
   checklist: { templateId: string; name: string; version: number; items: ChecklistAnswer[] } | null;
   summary: { status: "GOOD" | "WATCH" | "CRITICAL" | "UNAVAILABLE"; headline: string; attention: string[] };
+  /**
+   * Identifies the content of this report: the equipment list and results, issues, work orders, activity,
+   * checklist and declaration. Two previews with the same token say the same thing. Sent back on submit,
+   * so what is stored is what the submitter was looking at. Absent in reports stored earlier.
+   */
+  token?: string;
   /** Things that must be completed before the week can be submitted. */
   blockers: Gap[];
   /** Things worth a look that do not stop submission: an honest report may contain open problems. */
@@ -136,6 +145,7 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
       warnings.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name} was checked this week and ${row.departed} since. Its result is kept in this report but is not counted in the figures.` });
       continue;
     }
+    if (row.since) warnings.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name} ${row.since}. This report shows it as it was at the end of the week.` });
     if (row.overQuantity > 0) {
       // The record now holds fewer units than were checked (part of it was moved, split or written off after the check).
       // Counting the old result would overstate the lab, so the week cannot be submitted until it is recorded again.
@@ -172,12 +182,28 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     ...openIssues.filter((issue) => issue.ageDays >= 14).slice(0, 3).map((issue) => `${issue.tag} ${issue.itemName}: ${issue.summary}, open ${issue.ageDays} days.`),
   ];
 
+  const assumed = week.rows.filter((row) => row.assumed).length;
+  if (assumed > 0) {
+    warnings.push({ step: 1, message: `For ${assumed} ${assumed === 1 ? "item" : "items"}, which lab held it and how many units it had on this date are assumed from today's record: the date is before changes to items were kept.` });
+  }
+  const facts = {
+    rows: week.rows.map((row) => [row.item.id, row.item.quantity, row.departed, (row.current?.groups ?? []).map((entry) => [entry.quantity, entry.presence, entry.condition, entry.note])]),
+    issues: openIssues,
+    workOrders,
+    activity,
+    checklist: checklist && [checklist.templateId, checklist.items.map((item) => [item.key, item.result, item.note])],
+    declared: state.no_incidents_declared,
+  };
+  const token = createHash("sha256").update(JSON.stringify(facts)).digest("hex");
+
   return {
+    token,
     lab: week.lab,
     weekEnding,
     ref: weekLabel(week.lab.code, weekEnding),
     inspection: week.inspection ? { ...week.inspection, revision: state.revision } : null,
     generatedAt: new Date().toISOString(),
+    rosterAt: week.rosterAt,
     rows: week.rows,
     progress: week.progress,
     totals: week.totals,
@@ -233,16 +259,30 @@ export async function reviewQueue(tx: Tx, actor: Actor): Promise<RevisionMeta[]>
 }
 
 /** Every submitted revision of the weeks a person may see, newest first. */
-export async function reportHistory(tx: Tx, actor: Actor, labId?: string, options: { weekEnding?: string; before?: string; limit?: number } = {}): Promise<RevisionMeta[]> {
+/** Without `limit`, every matching revision is returned. */
+export async function reportHistory(tx: Tx, actor: Actor, labId?: string, options: { weekEnding?: string; after?: string; limit?: number } = {}): Promise<RevisionMeta[]> {
   const scope = actor.role === "technician" ? sql`and ins.lab_id in (select lab_id from lab_assignments where user_id = ${actor.id})` : sql``;
   const lab = labId ? sql`and ins.lab_id = ${labId}` : sql``;
   // One week's revisions are asked for directly, so an old week is never lost behind newer ones.
   const week = isDate(options.weekEnding) ? sql`and ins.week_ending = ${options.weekEnding}::date` : sql``;
-  const older = isDate(options.before) ? sql`and ins.week_ending < ${options.before}::date` : sql``;
-  const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
+  // The cursor names the last row already shown by every field of the order, so the next page starts
+  // exactly after it even when many reports share a date. Ids break ties; names can change, ids cannot.
+  const cursor = /^(\d{4}-\d{2}-\d{2})\|([0-9a-f-]{36})\|(\d{1,6})$/i.exec(options.after ?? "");
+  const older = cursor ? sql`and (ins.week_ending, ins.id, r.revision) < (${cursor[1]}::date, ${cursor[2]}::uuid, ${Number(cursor[3])})` : sql``;
+  const limit = options.limit ? sql`limit ${Math.min(Math.max(options.limit, 1), 501)}` : sql``;
   return rows<Omit<RevisionMeta, "ref"> & { labCode: string }>(
-    await tx.execute(sql`select ${metaColumns} where true ${scope} ${lab} ${week} ${older} order by ins.week_ending desc, l.code, r.revision desc limit ${limit}`),
+    await tx.execute(sql`select ${metaColumns} where true ${scope} ${lab} ${week} ${older} order by ins.week_ending desc, ins.id desc, r.revision desc ${limit}`),
   ).map(withRef);
+}
+
+const HISTORY_PAGE = 100;
+/** One page of submitted reports, newest first, with the cursor for the next page (null on the last). */
+export async function reportHistoryPage(tx: Tx, actor: Actor, after?: string): Promise<{ rows: RevisionMeta[]; nextCursor: string | null }> {
+  const found = await reportHistory(tx, actor, undefined, { after, limit: HISTORY_PAGE + 1 });
+  if (found.length <= HISTORY_PAGE) return { rows: found, nextCursor: null };
+  const shown = found.slice(0, HISTORY_PAGE);
+  const last = shown.at(-1)!;
+  return { rows: shown, nextCursor: `${last.weekEnding}|${last.inspectionId}|${last.revision}` };
 }
 
 /** One stored revision exactly as it was submitted. */

@@ -129,7 +129,12 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork }: { item: Targe
               {latest.ref}
               {latest.revision > 1 ? `, revision ${latest.revision}` : ""}. Assessed {formatDateTime(latest.assessedAt)} by {latest.assessor}.
             </p>
-            <AssessmentSummary assessment={latest} total={item.quantity} />
+            <AssessmentSummary assessment={latest} total={latest.assessedQuantity ?? item.quantity} />
+            {latest.assessedQuantity !== null && latest.assessedQuantity !== item.quantity && (
+              <p className="notice" role="status">
+                <Icon name="warning" /> This record held {latest.assessedQuantity} units when it was assessed and holds {item.quantity} now. Assess the units that are there now.
+              </p>
+            )}
           </div>
         )}
         {saved && saved.actions.some((action) => action.key !== NO_ACTION) && (
@@ -174,7 +179,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork }: { item: Targe
                   {entry.revision > 1 && entry.current && <span className="status-chip" data-tone="info">Revision {entry.revision}: {entry.amendReason}</span>}
                   {!entry.current && <span className="status-chip" data-tone="muted">Revision {entry.revision}, replaced by a later revision</span>}
                 </div>
-                <AssessmentSummary assessment={entry} total={item.quantity} />
+                <AssessmentSummary assessment={entry} total={entry.assessedQuantity ?? item.quantity} />
                 {entry.current && entry.workOrders.length > 0 && <p className="muted">Work raised from this assessment: {entry.workOrders.join(", ")}.</p>}
                 {entry.current && canWrite && lists && !open && (
                   <div className="actions">

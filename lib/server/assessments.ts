@@ -35,6 +35,8 @@ export type Assessment = {
   actions: { id: string; label: string; key: string | null }[];
   issueTypes: { id: string; label: string; key: string | null; evidence: "suspected" | "confirmed" | null }[];
   amendReason: string | null;
+  /** How many units the record held when this was assessed; group counts are out of this number. Null for older assessments. */
+  assessedQuantity: number | null;
   recordedAt: string;
   /** Work orders raised from this assessment (any revision of it). */
   workOrders: string[];
@@ -48,9 +50,9 @@ type Row = Omit<Assessment, "groups" | "actions" | "issueTypes" | "workOrders" |
 async function load(tx: Tx, where: SQL, order: SQL): Promise<Assessment[]> {
   const found = rows<Row>(
     await tx.execute(sql`
-      select a.id, a.chain_id as "chainId", 'ASM-' || lpad(a.number::text, 5, '0') as ref, a.revision, a.superseded_at is null as current,
+      select a.id, a.chain_id as "chainId", 'ASM-' || lpad(a.number::text, greatest(5, length(a.number::text)), '0') as ref, a.revision, a.superseded_at is null as current,
         a.item_id as "itemId", a.inspection_id as "inspectionId", ${iso("a.assessed_at")} as "assessedAt", u.name as assessor, a.scope, a.notes,
-        a.recommendation_id as "recommendationId", r.label as "recommendationNow", a.labels, a.amend_reason as "amendReason", ${iso("a.created_at")} as "recordedAt"
+        a.recommendation_id as "recommendationId", r.label as "recommendationNow", a.labels, a.amend_reason as "amendReason", a.assessed_quantity as "assessedQuantity", ${iso("a.created_at")} as "recordedAt"
       from assessments a join users u on u.id = a.assessor_id left join ref_options r on r.id = a.recommendation_id
       where ${where} ${order}`),
   );
@@ -72,7 +74,7 @@ async function load(tx: Tx, where: SQL, order: SQL): Promise<Assessment[]> {
   const chains = sql`(${sql.join([...new Set(found.map((entry) => entry.chainId))].map((id) => sql`${id}::uuid`), sql`, `)})`;
   const orders = rows<{ chainId: string; ref: string }>(
     await tx.execute(sql`
-      select a.chain_id as "chainId", 'WO-' || lpad(w.number::text, 5, '0') as ref
+      select a.chain_id as "chainId", 'WO-' || lpad(w.number::text, greatest(5, length(w.number::text)), '0') as ref
       from work_orders w join assessments a on a.id = w.assessment_id where a.chain_id in ${chains} order by w.number`),
   );
   return found.map(({ labels, recommendationNow, ...entry }) => {

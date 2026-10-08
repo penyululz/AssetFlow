@@ -97,7 +97,7 @@ export async function listIssues(db: Tx, actor: Actor, query: IssueQuery): Promi
   const limit = query.limit ? sql`limit ${Math.min(Math.max(query.limit, 1), 501)}` : sql``;
   const found = rows<Omit<Issue, "events" | "issueTypes" | "outstandingQuantity">>(
     await db.execute(sql`
-      select s.id, 'ISS-' || lpad(s.number::text, 5, '0') as ref, s.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
+      select s.id, 'ISS-' || lpad(s.number::text, greatest(5, length(s.number::text)), '0') as ref, s.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
         to_char(s.first_identified, 'YYYY-MM-DD') || '|' || s.number as cursor,
         s.summary, s.affected_quantity as "affectedQuantity", s.resolved_quantity as "resolvedQuantity", s.status,
         to_char(s.first_identified, 'YYYY-MM-DD') as "firstIdentified", (${asOf}::date - s.first_identified) as "ageDays", s.version
@@ -152,9 +152,9 @@ export async function listWorkOrders(db: Tx, actor: Actor, query: WorkOrderQuery
   const limit = query.limit ? sql`limit ${Math.min(Math.max(query.limit, 1), 501)}` : sql``;
   const found = rows<Omit<WorkOrder, "events" | "actions">>(
     await db.execute(sql`
-      select w.id, 'WO-' || lpad(w.number::text, 5, '0') as ref, w.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
+      select w.id, 'WO-' || lpad(w.number::text, greatest(5, length(w.number::text)), '0') as ref, w.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
         pr.sort_order || '|' || to_char(coalesce(w.due_date, ${NO_DUE}::date), 'YYYY-MM-DD') || '|' || w.number as cursor,
-        w.issue_id as "issueId", case when s.id is null then null else 'ISS-' || lpad(s.number::text, 5, '0') end as "issueRef",
+        w.issue_id as "issueId", case when s.id is null then null else 'ISS-' || lpad(s.number::text, greatest(5, length(s.number::text)), '0') end as "issueRef",
         w.title, w.description, pr.label as priority, w.priority_id as "priorityId", st.label as status, st.seed_key as "statusKey",
         ow.name as owner, w.owner_id as "ownerId", to_char(w.due_date, 'YYYY-MM-DD') as "dueDate", w.hold_reason as "holdReason",
         w.requires_test as "requiresTest", w.test_result as "testResult", w.outcome, w.completion_note as "completionNote",

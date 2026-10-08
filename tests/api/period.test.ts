@@ -5,7 +5,7 @@ import { periodFacts, periodToExcel, periodToPdf } from "@/lib/server/export-per
 import { buildPeriodReport } from "@/lib/server/period";
 import { buildWeekReport } from "@/lib/server/reports";
 import type { Actor } from "@/lib/server/auth";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, addUser, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 let t: TestDb;
@@ -54,6 +54,7 @@ async function submitWeek(week: string, working: number, approve: boolean) {
 
 beforeAll(async () => {
   t = await openTestDb("lr3_period");
+  await itemsExistSince(t, "2026-01-01");
   lab = (await addLab(t, "Electronics")).lab.id;
   tech = await addUser(t, "technician", "Period Tech", [lab]);
   approver = await addUser(t, "approver", "Period Approver");

@@ -9,9 +9,9 @@
  */
 import { sql } from "drizzle-orm";
 import { isDate, nextFriday, fridayOnOrAfter, weekLabel } from "@/lib/domain/weeks";
-import { TERMINAL } from "@/lib/domain/work-status";
 import type { LabRef } from "./access";
 import type { Actor } from "./auth";
+import { reconcile, type Backlog } from "./backlog";
 import { rows, type Tx } from "./db";
 import { notFound, validation } from "./errors";
 import { requireLabRead } from "./inventory";
@@ -58,14 +58,9 @@ export type PeriodReport = {
     registeredAsOf: string | null;
     rows: { itemId: string; tag: string; name: string; units: number; weeksChecked: number; latestWeek: string | null; working: number; notWorking: number; missing: number; note: string | null }[];
   };
-  issues: {
-    opening: number; raised: number; reopened: number; resolved: number; closing: number; balanced: boolean;
-    rows: { ref: string; tag: string; itemName: string; summary: string; firstIdentified: string; raisedInPeriod: boolean; reopened: number; resolved: number; openAtEnd: boolean; ageDays: number | null }[];
-  };
-  workOrders: {
-    opening: number; created: number; reopened: number; completed: number; cancelled: number; closing: number; overdueAtEnd: number; balanced: boolean;
-    rows: { ref: string; title: string; tag: string; itemName: string; priority: string; owner: string | null; createdOn: string; createdInPeriod: boolean; statusAtEnd: string; openAtEnd: boolean; dueDate: string | null; overdueAtEnd: boolean; finishedOn: string | null }[];
-  };
+  /** Reconciled against the lab each item was in at each moment: see lib/server/backlog.ts. */
+  issues: Backlog["issues"];
+  workOrders: Backlog["workOrders"];
 };
 
 export function parsePeriod(labId: unknown, from: unknown, to: unknown): { labId: string; from: string; to: string } {
@@ -145,84 +140,8 @@ export async function buildPeriodReport(tx: Tx, actor: Actor, labId: string, fro
   const last = [...stored].reverse().find((entry) => entry.snapshot);
   const equipmentRows = [...records.values()].sort((a, b) => a.tag.localeCompare(b.tag, "en", { numeric: true }));
 
-  // ---- issues: backlog at the start + raised + reopened - resolved = backlog at the end ----
-  const issueList = rows<{ id: string; ref: string; tag: string; itemName: string; summary: string; firstIdentified: string }>(
-    await tx.execute(sql`
-      select s.id, 'ISS-' || lpad(s.number::text, 5, '0') as ref, i.tag, n.name as "itemName", s.summary, to_char(s.first_identified, 'YYYY-MM-DD') as "firstIdentified"
-      from issues s join items i on i.id = s.item_id join item_names n on n.id = i.name_id
-      where i.lab_id = ${labId} and s.first_identified <= ${to}::date order by s.first_identified, s.number`),
-  );
-  const issueEvents = rows<{ issueId: string; kind: "resolved" | "reopened"; on: string }>(
-    await tx.execute(sql`
-      select e.issue_id as "issueId", e.kind, ${localDate("e.at")} as "on"
-      from issue_events e join issues s on s.id = e.issue_id join items i on i.id = s.item_id
-      where i.lab_id = ${labId} and e.kind in ('resolved', 'reopened') and (e.at at time zone ${ZONE})::date <= ${to}::date order by e.id`),
-  );
-  const issues = { opening: 0, raised: 0, reopened: 0, resolved: 0, closing: 0, balanced: true, rows: [] as PeriodReport["issues"]["rows"] };
-  for (const issue of issueList) {
-    const events = issueEvents.filter((event) => event.issueId === issue.id);
-    const before = events.filter((event) => event.on < from);
-    const during = events.filter((event) => event.on >= from);
-    const raisedInPeriod = issue.firstIdentified >= from;
-    const openAtStart = !raisedInPeriod && before.at(-1)?.kind !== "resolved";
-    const openAtEnd = events.at(-1)?.kind !== "resolved";
-    const reopened = during.filter((event) => event.kind === "reopened").length;
-    const resolved = during.filter((event) => event.kind === "resolved").length;
-    if (openAtStart) issues.opening += 1;
-    if (raisedInPeriod) issues.raised += 1;
-    issues.reopened += reopened;
-    issues.resolved += resolved;
-    if (openAtEnd) issues.closing += 1;
-    if (openAtEnd || raisedInPeriod || during.length > 0) {
-      issues.rows.push({ ref: issue.ref, tag: issue.tag, itemName: issue.itemName, summary: issue.summary, firstIdentified: issue.firstIdentified, raisedInPeriod, reopened, resolved, openAtEnd, ageDays: openAtEnd ? days(issue.firstIdentified, to) : null });
-    }
-  }
-  issues.balanced = issues.opening + issues.raised + issues.reopened - issues.resolved === issues.closing;
-
-  // ---- work orders: the same reconciliation, with completed and cancelled kept apart ----
-  const orderList = rows<{ id: string; ref: string; title: string; tag: string; itemName: string; priority: string; owner: string | null; createdOn: string; dueDate: string | null }>(
-    await tx.execute(sql`
-      select w.id, 'WO-' || lpad(w.number::text, 5, '0') as ref, w.title, i.tag, n.name as "itemName", p.label as priority, u.name as owner,
-        ${localDate("w.created_at")} as "createdOn", to_char(w.due_date, 'YYYY-MM-DD') as "dueDate"
-      from work_orders w join items i on i.id = w.item_id join item_names n on n.id = i.name_id
-      join ref_options p on p.id = w.priority_id left join users u on u.id = w.owner_id
-      where i.lab_id = ${labId} and (w.created_at at time zone ${ZONE})::date <= ${to}::date order by w.number`),
-  );
-  const orderEvents = rows<{ orderId: string; fromKey: string | null; toKey: string | null; toLabel: string; on: string }>(
-    await tx.execute(sql`
-      select e.work_order_id as "orderId", f.seed_key as "fromKey", t.seed_key as "toKey", t.label as "toLabel", ${localDate("e.at")} as "on"
-      from work_order_events e join work_orders w on w.id = e.work_order_id join items i on i.id = w.item_id
-      join ref_options t on t.id = e.to_status_id left join ref_options f on f.id = e.from_status_id
-      where i.lab_id = ${labId} and (e.at at time zone ${ZONE})::date <= ${to}::date order by e.id`),
-  );
-  const finished = (key: string | null | undefined) => key != null && TERMINAL.includes(key);
-  const workOrders = { opening: 0, created: 0, reopened: 0, completed: 0, cancelled: 0, closing: 0, overdueAtEnd: 0, balanced: true, rows: [] as PeriodReport["workOrders"]["rows"] };
-  for (const order of orderList) {
-    const events = orderEvents.filter((event) => event.orderId === order.id);
-    const before = events.filter((event) => event.on < from);
-    const during = events.filter((event) => event.on >= from);
-    const createdInPeriod = order.createdOn >= from;
-    const openAtStart = !createdInPeriod && !finished(before.at(-1)?.toKey);
-    const openAtEnd = !finished(events.at(-1)?.toKey);
-    const overdueAtEnd = openAtEnd && order.dueDate !== null && order.dueDate < to;
-    if (openAtStart) workOrders.opening += 1;
-    if (createdInPeriod) workOrders.created += 1;
-    for (const event of during) {
-      if (finished(event.toKey) && !finished(event.fromKey)) event.toKey === TERMINAL[0] ? (workOrders.completed += 1) : (workOrders.cancelled += 1);
-      if (finished(event.fromKey) && !finished(event.toKey)) workOrders.reopened += 1;
-    }
-    if (openAtEnd) workOrders.closing += 1;
-    if (overdueAtEnd) workOrders.overdueAtEnd += 1;
-    if (openAtEnd || createdInPeriod || during.length > 0) {
-      const lastFinish = [...during].reverse().find((event) => finished(event.toKey));
-      workOrders.rows.push({
-        ref: order.ref, title: order.title, tag: order.tag, itemName: order.itemName, priority: order.priority, owner: order.owner, createdOn: order.createdOn, createdInPeriod,
-        statusAtEnd: events.at(-1)?.toLabel ?? "Pending", openAtEnd, dueDate: order.dueDate, overdueAtEnd, finishedOn: !openAtEnd && lastFinish ? lastFinish.on : null,
-      });
-    }
-  }
-  workOrders.balanced = workOrders.opening + workOrders.created + workOrders.reopened - workOrders.completed - workOrders.cancelled === workOrders.closing;
-
+  // ---- issues and work orders: reconciled against where each item was at each moment ----
+  const { issues, workOrders } = await reconcile(tx, labId, from, to);
   return {
     lab,
     from,

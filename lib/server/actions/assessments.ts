@@ -86,7 +86,7 @@ export function parseAssessmentAmend(payload: unknown): AmendInput {
   return { id: source.id as string, reason: reason!, ...body };
 }
 
-type Item = { id: string; lab_id: string; quantity: number; tracking: string; kind: string };
+type Item = { id: string; lab_id: string; quantity: number; tracking: string; kind: string; pool_revision: number };
 
 /** Checks the findings against the item and the reference lists, and returns the chosen options with their labels. */
 async function check(tx: Tx, item: Item, input: Omit<AssessmentInput, "itemId" | "inspectionId">, alreadyOn: string[]) {
@@ -119,10 +119,10 @@ async function check(tx: Tx, item: Item, input: Omit<AssessmentInput, "itemId" |
 async function insertRevision(tx: Tx, actor: Actor, item: Item, input: Omit<AssessmentInput, "itemId">, labels: Record<string, string>, chain: { chainId: string; number: number; revision: number; reason: string } | null) {
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into assessments (id, chain_id, number, revision, item_id, inspection_id, assessed_at, assessor_id, scope, notes, recommendation_id, labels, amend_reason)
+      insert into assessments (id, chain_id, number, revision, item_id, inspection_id, assessed_at, assessor_id, scope, notes, recommendation_id, labels, amend_reason, assessed_quantity, pool_revision)
       select n.id, ${chain ? sql`${chain.chainId}::uuid` : sql`n.id`}, ${chain ? sql`${chain.number}` : sql`nextval('assessments_number_seq')`}, ${chain?.revision ?? 1},
         ${item.id}, ${input.inspectionId}, ${input.assessedAt ? sql`${input.assessedAt}::timestamptz` : sql`now()`}, ${actor.id}, ${input.scope}, ${input.notes},
-        ${input.recommendationId}, ${JSON.stringify(labels)}::jsonb, ${chain?.reason ?? null}
+        ${input.recommendationId}, ${JSON.stringify(labels)}::jsonb, ${chain?.reason ?? null}, ${item.quantity}, ${item.pool_revision}
       from (select gen_random_uuid() as id) n returning id`),
   )[0]!;
   let order = 0;
@@ -138,7 +138,7 @@ async function insertRevision(tx: Tx, actor: Actor, item: Item, input: Omit<Asse
 
 async function lockItem(tx: Tx, actor: Actor, itemId: string): Promise<Item> {
   const item = rows<Item & { usable: boolean }>(
-    await tx.execute(sql`select id, lab_id, quantity, tracking, kind, (archived_at is null and lifecycle = 'active') as usable from items where id = ${itemId} for update`),
+    await tx.execute(sql`select id, lab_id, quantity, tracking, kind, pool_revision, (archived_at is null and lifecycle = 'active') as usable from items where id = ${itemId} for update`),
   )[0];
   if (!item) throw notFound("That item no longer exists.");
   await requireLabWrite(tx, actor, item.lab_id);
@@ -152,6 +152,9 @@ const audit = (tx: Tx, actor: Actor, action: string, id: string, labId: string, 
   tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail) values (${actor.id}, ${action}, 'assessment', ${id}, ${labId}, ${JSON.stringify(detail)}::jsonb)`);
 
 export async function runAssessmentCreate(tx: Tx, actor: Actor, input: AssessmentInput) {
+  // Locks are always taken in the same order: the week (if one is linked), then the item, then the assessment.
+  // Inspection writes take the week and then the item, so taking them the other way round here could deadlock.
+  if (input.inspectionId) await tx.execute(sql`select id from inspections where id = ${input.inspectionId} for no key update`);
   const item = await lockItem(tx, actor, input.itemId);
   if (input.inspectionId) {
     const week = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from inspections where id = ${input.inspectionId}`))[0];
@@ -168,14 +171,19 @@ export async function runAssessmentCreate(tx: Tx, actor: Actor, input: Assessmen
  * superseded; only the current revision can be amended, so two people amending at once cannot both succeed.
  */
 export async function runAssessmentAmend(tx: Tx, actor: Actor, input: AmendInput) {
+  // Which item and week the assessment belongs to never changes, so that is read without a lock; then the
+  // locks are taken in the fixed order (week, item, assessment) and the assessment is read again under them.
+  const pointer = rows<{ item_id: string; inspection_id: string | null }>(await tx.execute(sql`select item_id, inspection_id from assessments where id = ${input.id}`))[0];
+  if (!pointer) throw notFound("That assessment no longer exists.");
+  if (pointer.inspection_id) await tx.execute(sql`select id from inspections where id = ${pointer.inspection_id} for no key update`);
+  const item = await lockItem(tx, actor, pointer.item_id);
+  // "No key update": other writers of this assessment wait, but a work order that merely points at it does not conflict.
   const previous = rows<{ id: string; chain_id: string; number: number; revision: number; item_id: string; inspection_id: string | null; superseded: boolean; assessed_at: string }>(
     await tx.execute(sql`
       select id, chain_id, number, revision, item_id, inspection_id, superseded_at is not null as superseded,
         to_char(assessed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as assessed_at
-      from assessments where id = ${input.id} for update`),
-  )[0];
-  if (!previous) throw notFound("That assessment no longer exists.");
-  const item = await lockItem(tx, actor, previous.item_id);
+      from assessments where id = ${input.id} for no key update`),
+  )[0]!;
   if (previous.superseded) throw conflict("VERSION_CONFLICT", "Someone else has already amended this assessment. Review the latest revision before amending again.");
   const alreadyOn = rows<{ id: string }>(
     await tx.execute(sql`

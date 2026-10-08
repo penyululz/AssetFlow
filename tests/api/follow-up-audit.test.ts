@@ -7,7 +7,8 @@ import { changePassword, hashPassword, signIn, type Actor } from "@/lib/server/a
 import { AppError } from "@/lib/server/errors";
 import { issueSummary, listIssues, page } from "@/lib/server/issues";
 import { buildWeekReport, listChecklistTemplates } from "@/lib/server/reports";
-import { addLab, addUser, mutate, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
+import { randomUUID } from "node:crypto";
+import { addLab, addUser, itemsExistSince, mutate, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 type Opened = { inspection: { id: string } };
@@ -57,6 +58,7 @@ async function whileLocked<T>(lock: string, id: string, during: () => Promise<T>
 
 beforeAll(async () => {
   t = await openTestDb("lr3_followup");
+  await itemsExistSince(t, "2026-01-01");
   labA = (await addLab(t, "Electronics")).lab.id;
   labB = (await addLab(t, "Mechanics")).lab.id;
   tech = await addUser(t, "technician", "Audit Tech", [labA]);
@@ -116,7 +118,7 @@ describe("R03: a stale screen cannot overwrite a newer answer or result", () => 
     const now = await row();
     expect(now.revision).toBe(3);
     expect(now.current!.groups.map((group) => [group.quantity, group.condition])).toEqual([[8, "working"], [2, "not_working"]]);
-    expect((await failure(mutate(t.db, tech, "inspection.confirmUnchanged", { inspectionId, items: [{ itemId: bench, expectedRevision: 1 }] }))).code).toBe("VERSION_CONFLICT");
+    expect((await failure(mutate(t.db, tech, "inspection.confirmUnchanged", { inspectionId, items: [{ itemId: bench, expectedRevision: 1, sourceObservationIds: [randomUUID()] }] }))).code).toBe("VERSION_CONFLICT");
     expect((await failure(mutate(t.db, tech, "inspection.observe", { inspectionId, itemId: bench, groups: [] }))).status).toBe(400);
   });
 });

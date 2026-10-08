@@ -23,7 +23,7 @@ const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "cond", "issue",
 
 /** The availability summary, with the fact it rests on as a tooltip and for screen readers. */
 export function AvailabilityChip({ item }: { item: Pick<ItemRow, "lifecycle" | "inTransit" | "quantity" | "activeWork" | "checkedOut" | "assessment"> }) {
-  const availability = deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, groups: item.assessment?.groups ?? null });
+  const availability = deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, matchesPool: item.assessment?.matchesPool, groups: item.assessment?.groups ?? null });
   const tone = availability.key === "available" ? "good" : availability.key === null ? "muted" : availability.key === "limited_use" || availability.key === "under_maintenance" ? "warn" : availability.key === "in_use" ? "info" : "bad";
   return (
     <span className="status-chip assessed-on" data-tone={tone} title={availability.reason} data-testid="availability">

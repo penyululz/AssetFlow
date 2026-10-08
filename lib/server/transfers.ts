@@ -39,6 +39,8 @@ export type TransferOrder = {
   createdAt: string;
   completedAt: string | null;
   version: number;
+  /** The transfer's sequence number. Paging continues from this, not from the displayed reference. */
+  cursorNumber: number;
   /** Closed under the earlier rule that restored undelivered units to the sender without evidence. */
   legacyRestored: boolean;
   lines: TransferLine[];
@@ -51,7 +53,7 @@ const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', '
 async function load(tx: Tx, where: ReturnType<typeof sql>, limit: number | null): Promise<TransferOrder[]> {
   const orders = rows<Omit<TransferOrder, "lines" | "fromLab" | "toLab" | "resolutions"> & { fromId: string; fromCode: string; fromName: string; toId: string; toCode: string; toName: string }>(
     await tx.execute(sql`
-      select o.id, 'TR-' || lpad(o.number::text, 5, '0') as ref, o.status, o.discrepancy, o.note, o.close_note as "closeNote",
+      select o.id, 'TR-' || lpad(o.number::text, greatest(5, length(o.number::text)), '0') as ref, o.number as "cursorNumber", o.status, o.discrepancy, o.note, o.close_note as "closeNote",
         f.id as "fromId", f.code as "fromCode", f.name as "fromName", d.id as "toId", d.code as "toCode", d.name as "toName",
         u.name as "createdBy", ${iso("o.created_at")} as "createdAt", ${iso("o.completed_at")} as "completedAt", o.version, o.legacy_restored as "legacyRestored"
       from transfer_orders o join labs f on f.id = o.from_lab_id join labs d on d.id = o.to_lab_id join users u on u.id = o.created_by
@@ -119,5 +121,5 @@ export async function listTransfers(db: Db, actor: Actor, before?: number): Prom
   const more = finished.length > FINISHED_PAGE;
   const shown = more ? finished.slice(0, FINISHED_PAGE) : finished;
   const unresolved = before ? [] : await load(db, sql`${scope} and ${UNRESOLVED}`, null);
-  return { transfers: [...unresolved, ...shown], nextCursor: more ? Number(shown.at(-1)!.ref.replace(/\D/g, "")) : null };
+  return { transfers: [...unresolved, ...shown], nextCursor: more ? shown.at(-1)!.cursorNumber : null };
 }

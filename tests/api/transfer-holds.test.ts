@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppError } from "@/lib/server/errors";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import type { TransferOrder } from "@/lib/server/transfers";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { itemsExistSince, addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number; labId: string } };
 type Order = { transfer: TransferOrder };
@@ -13,6 +13,7 @@ let labB: string;
 
 beforeAll(async () => {
   t = await openTestDb("lr3_holds");
+  await itemsExistSince(t, "2026-01-01");
   labA = (await addLab(t, "Electronics")).lab.id;
   labB = (await addLab(t, "Networking")).lab.id;
 });

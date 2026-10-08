@@ -1,3 +1,4 @@
+import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
 import { buildPeriodReport, parsePeriod } from "@/lib/server/period";
 
@@ -6,6 +7,7 @@ export async function GET(request: Request) {
   return route(request, async ({ db, actor }) => {
     const query = new URL(request.url).searchParams;
     const { labId, from, to } = parsePeriod(query.get("lab"), query.get("from"), query.get("to"));
-    return { report: await buildPeriodReport(db, actor, labId, from, to) };
+    // Every part of the report is read from one committed state of the database, so they cannot disagree.
+    return { report: await snapshot(db, (tx) => buildPeriodReport(tx, actor, labId, from, to)) };
   });
 }

@@ -40,4 +40,12 @@ describe("availability is derived from facts and never assumed", () => {
     expect(key({ quantity: 10, checkedOut: 10, activeWork: 2, groups: null })).toBe("in_use");
     expect(key({ quantity: 10, checkedOut: 4, groups: [{ quantity: 10, functionalKey: W }] })).toBe("available");
   });
+  test("audit A01: an assessment of a pool that has since changed does not establish availability", () => {
+    // 15 assessed as 10 working + 5 not working, then the record is reduced to 10
+    const old = [{ quantity: 10, functionalKey: W }, { quantity: 5, functionalKey: N }];
+    expect(deriveAvailability({ ...base, quantity: 10, groups: old })).toMatchObject({ key: null, reason: "The number of units changed after the latest assessment. Assess the units that are there now." });
+    // 20 of 25 assessed as working, then the record shrinks to 20: the sum fits, but it is not the same pool
+    expect(key({ quantity: 20, matchesPool: false, groups: [{ quantity: 20, functionalKey: W }] })).toBeNull();
+    expect(key({ quantity: 20, matchesPool: true, groups: [{ quantity: 20, functionalKey: W }] })).toBe("available");
+  });
 });

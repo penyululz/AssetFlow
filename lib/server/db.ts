@@ -27,3 +27,11 @@ export function getDb(): Db {
 export function rows<T>(result: { rows: unknown[] }): T[] {
   return result.rows as T[];
 }
+
+/**
+ * Runs a read that makes several queries against one committed state of the database, so its parts
+ * cannot disagree with each other because something was saved in between.
+ */
+export function snapshot<T>(db: Db, run: (tx: Tx) => Promise<T>): Promise<T> {
+  return db.transaction((tx) => run(tx), { isolationLevel: "repeatable read", accessMode: "read only" });
+}

@@ -27,6 +27,8 @@ export type AvailabilityFacts = {
   activeWork: number;
   /** Units in someone's hands. Omitted means none. */
   checkedOut?: number;
+  /** False when the number of units in the record has changed since the latest assessment. Omitted means it has not. */
+  matchesPool?: boolean;
   /** Groups of the latest assessment, or null when the item has never been assessed. */
   groups: { quantity: number; functionalKey: string | null }[] | null;
 };
@@ -47,6 +49,11 @@ export function deriveAvailability(facts: AvailabilityFacts): Availability {
   if (out >= facts.quantity && out > 0) return of("in_use", facts.quantity === 1 ? "Checked out." : `All ${units(facts.quantity)} are checked out.`);
   if (facts.activeWork > 0) return of("under_maintenance", `${facts.activeWork} work ${facts.activeWork === 1 ? "order is" : "orders are"} under way.`);
   if (!facts.groups) return unknown("Not assessed yet.");
+  // An assessment describes the units that were there when it was made. After the pool has changed it is
+  // still evidence, but it no longer says which of today's units work.
+  if (facts.matchesPool === false || facts.groups.reduce((sum, group) => sum + group.quantity, 0) > facts.quantity) {
+    return unknown("The number of units changed after the latest assessment. Assess the units that are there now.");
+  }
 
   const count = (keys: string[]) => facts.groups!.filter((group) => group.functionalKey !== null && keys.includes(group.functionalKey)).reduce((sum, group) => sum + group.quantity, 0);
   const working = count(["functional_condition.working"]);

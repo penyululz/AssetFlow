@@ -4,7 +4,7 @@ import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue } from "../errors";
-import { CONDITIONS, PRESENCES, type Condition, type Presence } from "../inspections";
+import { CONDITIONS, onRoster, PRESENCES, rosterMoment, type Condition, type Presence } from "../inspections";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
@@ -61,19 +61,33 @@ export async function editable(tx: Tx, actor: Actor, id: string): Promise<Inspec
   return inspection;
 }
 
-type InspectedItem = { id: string; lab_id: string; quantity: number; tracking: string; kind: string; usable: boolean };
+type InspectedItem = { id: string; quantity: number; tracking: string };
 
-/** Locks the item row, so two people recording the same item take turns. */
-async function lockItem(tx: Tx, itemId: string, labId: string): Promise<InspectedItem> {
-  const item = rows<InspectedItem>(
-    await tx.execute(sql`
-      select id, lab_id, quantity, tracking, kind, (archived_at is null and lifecycle = 'active') as usable from items where id = ${itemId} for update`),
-  )[0];
-  if (!item || item.lab_id !== labId || !item.usable || item.kind === "supply") {
-    throw validation([{ path: "itemId", message: "This item is not part of this lab's inspection." }]);
-  }
+/**
+ * Locks the item row, so two people recording the same item take turns, and returns the item as it stood
+ * on the week's report date. An item belongs to a week's inspection if the lab had it then, whatever has
+ * happened to it since; its quantity for that week is the quantity it had then.
+ */
+async function lockItem(tx: Tx, itemId: string, inspection: InspectionState): Promise<InspectedItem> {
+  const locked = rows<{ id: string }>(await tx.execute(sql`select id from items where id = ${itemId} for update`))[0];
+  const item = locked
+    ? rows<InspectedItem>(
+        await tx.execute(sql`
+          select h.item_id as id, h.quantity, h.tracking from item_state_history h
+          where h.item_id = ${itemId} and ${onRoster(inspection.lab_id, rosterMoment(sql`(select week_ending from inspections where id = ${inspection.id})`))}
+          order by h.valid_from desc limit 1`),
+      )[0]
+    : undefined;
+  if (!item) throw validation([{ path: "itemId", message: "This item was not part of this lab's inspection that week." }]);
   return item;
 }
+
+/**
+ * Every accepted change to a week's results or answers moves the inspection's version on (the row's
+ * trigger does the counting). Submitting sends the version that was previewed, so a report cannot be
+ * submitted after its content changed without the submitter seeing the change.
+ */
+export const touchInspection = (tx: Tx, inspectionId: string) => tx.execute(sql`update inspections set updated_at = now() where id = ${inspectionId}`);
 
 // ---- inspection.observe -----------------------------------------------------
 
@@ -131,7 +145,7 @@ async function replaceObservations(tx: Tx, actor: Actor, inspection: InspectionS
 /** Records what was seen for one item this week. Groups must not overlap: together they cannot exceed the item's quantity. */
 export async function runObserve(tx: Tx, actor: Actor, input: ObserveInput) {
   const inspection = await editable(tx, actor, input.inspectionId);
-  const item = await lockItem(tx, input.itemId, inspection.lab_id);
+  const item = await lockItem(tx, input.itemId, inspection);
   await requireRevision(tx, inspection.id, item.id, input.expectedRevision);
   const total = input.groups.reduce((sum, g) => sum + g.quantity, 0);
   if (item.tracking === "individual" && (input.groups.length !== 1 || total !== 1)) {
@@ -141,6 +155,7 @@ export async function runObserve(tx: Tx, actor: Actor, input: ObserveInput) {
     throw validation([{ path: "quantity", message: `These groups add up to ${total}, but there are only ${item.quantity}.` }]);
   }
   await replaceObservations(tx, actor, inspection, item.id, input.groups);
+  await touchInspection(tx, inspection.id);
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'inspection.observe', 'item', ${item.id}, ${inspection.lab_id}, ${JSON.stringify({ inspectionId: inspection.id, groups: input.groups })}::jsonb)`);
@@ -149,7 +164,11 @@ export async function runObserve(tx: Tx, actor: Actor, input: ObserveInput) {
 
 // ---- inspection.confirmUnchanged --------------------------------------------
 
-export type ConfirmInput = { inspectionId: string; items: { itemId: string; expectedRevision: number }[] };
+/**
+ * `sourceObservationIds` are the ids of the earlier result exactly as it was shown to the person who is
+ * confirming it. What gets copied is that result and no other.
+ */
+export type ConfirmInput = { inspectionId: string; items: { itemId: string; expectedRevision: number; sourceObservationIds: string[] }[] };
 
 export function parseConfirm(payload: unknown): ConfirmInput {
   const source = (payload ?? {}) as Record<string, unknown>;
@@ -160,10 +179,12 @@ export function parseConfirm(payload: unknown): ConfirmInput {
     issues.push({ path: "itemIds", message: "Choose the items you checked and found unchanged." });
   } else if (!list.every((entry) => isRevision(entry.expectedRevision))) {
     issues.push({ path: "expectedRevision", message: OUT_OF_DATE });
+  } else if (!list.every((entry) => Array.isArray(entry.sourceObservationIds) && entry.sourceObservationIds.length <= 20 && entry.sourceObservationIds.every(isUuid) && new Set(entry.sourceObservationIds).size === entry.sourceObservationIds.length)) {
+    issues.push({ path: "sourceObservationIds", message: OUT_OF_DATE });
   }
   if (issues.length) throw validation(issues);
   // One entry per item, in a fixed order, so two people confirming overlapping lists lock items in the same order.
-  const items = [...new Map(list.map((entry) => [entry.itemId as string, { itemId: entry.itemId as string, expectedRevision: entry.expectedRevision as number }])).values()];
+  const items = [...new Map(list.map((entry) => [entry.itemId as string, { itemId: entry.itemId as string, expectedRevision: entry.expectedRevision as number, sourceObservationIds: [...(entry.sourceObservationIds as string[])].sort() }])).values()];
   return { inspectionId: source.inspectionId as string, items: items.sort((a, b) => a.itemId.localeCompare(b.itemId)) };
 }
 
@@ -175,8 +196,8 @@ export async function runConfirm(tx: Tx, actor: Actor, input: ConfirmInput) {
   const inspection = await editable(tx, actor, input.inspectionId);
   const week = rows<{ week_ending: string }>(await tx.execute(sql`select to_char(week_ending, 'YYYY-MM-DD') as week_ending from inspections where id = ${inspection.id}`))[0]!;
   const confirmed: string[] = [];
-  for (const { itemId, expectedRevision } of input.items) {
-    const item = await lockItem(tx, itemId, inspection.lab_id);
+  for (const { itemId, expectedRevision, sourceObservationIds } of input.items) {
+    const item = await lockItem(tx, itemId, inspection);
     await requireRevision(tx, inspection.id, itemId, expectedRevision);
     const previous = rows<GroupInput & { id: string }>(
       await tx.execute(sql`
@@ -191,9 +212,17 @@ export async function runConfirm(tx: Tx, actor: Actor, input: ConfirmInput) {
         { path: "itemIds", message: "No complete earlier result to confirm." },
       ]);
     }
+    // The earlier result must be the very one that was on the screen. If someone corrected that week in
+    // the meantime, or a different earlier week now applies, the person has not seen what would be copied.
+    if (JSON.stringify(previous.map((g) => g.id).sort()) !== JSON.stringify(sourceObservationIds)) {
+      throw conflict("SOURCE_CHANGED", "The earlier result changed after you opened this page. Nothing was confirmed. Look at it again before confirming.", [
+        { path: "itemIds", message: "The earlier result changed." },
+      ]);
+    }
     await replaceObservations(tx, actor, inspection, itemId, previous.map((g) => ({ ...g, carriedFrom: g.id })));
     confirmed.push(itemId);
   }
+  await touchInspection(tx, inspection.id);
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'inspection.confirmUnchanged', 'inspection', ${inspection.id}, ${inspection.lab_id}, ${JSON.stringify({ items: confirmed.length })}::jsonb)`);
