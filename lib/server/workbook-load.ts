@@ -66,6 +66,9 @@ function inspectCore(bytes: Buffer, limits: { maxEntries: number; maxSheets: num
     }
   }
   if (end < 0) return bad;
+  // The spreadsheet library takes the LAST end-record signature in the file, whatever follows it. If that is not
+  // the record chosen here (one hidden in a comment, say), the two would read different directories: refused.
+  if (bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) !== end) return bad;
   const count = bytes.readUInt16LE(end + 10);
   const directorySize = bytes.readUInt32LE(end + 12);
   const directory = bytes.readUInt32LE(end + 16);
@@ -99,6 +102,12 @@ function inspectCore(bytes: Buffer, limits: { maxEntries: number; maxSheets: num
     const name = bytes.toString("latin1", at + 46, at + 46 + nameLength);
     if (names[name]) return bad; // the same name twice: readers disagree about which one counts
     names[name] = true;
+    // Names a reader might rewrite before using them (a leading slash, backslashes, parent folders, or a second
+    // name carried in the "Unicode path" extra field) are refused, so the name counted here is the name used.
+    if (name.charAt(0) === "/" || name.indexOf("\\") >= 0 || name.indexOf("..") >= 0) return bad;
+    for (let extra = at + 46 + nameLength; extra + 4 <= at + 46 + nameLength + extraLength; extra += 4 + bytes.readUInt16LE(extra + 2)) {
+      if (bytes.readUInt16LE(extra) === 0x7075) return bad;
+    }
     // The local entry must be before the directory, and say the same thing about itself as the directory does.
     if (local + 30 > directory || bytes.readUInt32LE(local) !== 0x04034b50) return bad;
     const localNameLength = bytes.readUInt16LE(local + 26);
@@ -161,6 +170,7 @@ const plain = (value) => {
   const ExcelJS = createRequire(workerData.root)("exceljs");
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(bytes);
+  if (book.worksheets.length > workerData.limits.maxSheets) return parentPort.postMessage({ error: "TOO_MANY_SHEETS" });
   let cells = 0;
   const sheets = [];
   for (const sheet of book.worksheets) {

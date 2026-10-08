@@ -137,8 +137,14 @@ registerJob<{ fileId: string }, never>("workbook.read", {
 type ImportPayload = { fileId: string; rooms: Record<string, string>; weeks: Record<string, string> };
 type Skipped = { sheet: string | null; room: string; item: string; reason: string };
 /** `v` is the format of the step identities. A job begun under an older format keeps it when it is resumed, so its finished steps are still recognised. */
-type ImportState = { v?: number; next: number; created: number; existing: number; recorded: number; skipped: Skipped[]; items?: Record<string, string> };
-export type ImportResult = Omit<ImportState, "next" | "v" | "items"> & { weeks: { sheet: string; weekEnding: string }[]; note: string };
+/**
+ * `planVersion` says which reading of the workbook the step list, and so the number in `next`, belongs to. It
+ * goes up whenever the reader or the order of steps changes what the list contains (version 1: merged cells
+ * are read for every row they cover).
+ */
+const PLAN_VERSION = 1;
+type ImportState = { planVersion?: number; v?: number; next: number; created: number; existing: number; recorded: number; skipped: Skipped[]; items?: Record<string, string> };
+export type ImportResult = Omit<ImportState, "next" | "v" | "items" | "planVersion"> & { weeks: { sheet: string; weekEnding: string }[]; note: string };
 
 type Step = { kind: "item"; room: string; item: string } | { kind: "result"; sheet: string; room: string; item: string };
 
@@ -185,7 +191,14 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
         steps.push({ kind: "result", sheet: week.sheet, room: row.room, item: row.item });
       }
     }
+    // Progress saved against an earlier reading of the workbook counts steps of a different list. Carrying on from
+    // that number would skip some steps and repeat others, so it is stopped before anything is written. What it
+    // had already recorded is kept; a new import of the same workbook finds it and does not repeat it.
+    if (state && state.next > 0 && state.planVersion !== PLAN_VERSION) {
+      throw new AppError(409, "IMPORT_REVIEW_REQUIRED", "This import was interrupted under an earlier version, which read the workbook differently, so its saved place no longer points at the right step. It has been stopped and nothing more was written. Start a new import of the same workbook: what is already recorded is kept and is not repeated.");
+    }
     const now: ImportState = state ?? { v: 2, next: 0, created: 0, existing: 0, recorded: 0, skipped: [], items: {} };
+    now.planVersion = PLAN_VERSION;
     now.items ??= {};
     // Step identities. Format 2 encodes each part separately; format 1 (jobs begun before it) joined them with ":".
     const v2 = (now.v ?? 1) >= 2;
@@ -286,7 +299,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
       now.next = index + 1;
       await progress({ done: now.next, total: steps.length, message: step.kind === "item" ? "Making records for items the labs do not have yet." : `Recording the week ending ${payload.weeks[step.sheet]}.`, state: now });
     }
-    const { next: _next, v: _v, items: _items, ...totals } = now;
+    const { next: _next, v: _v, items: _items, planVersion: _plan, ...totals } = now;
     const result: ImportResult = {
       ...totals,
       weeks: chosen.map((week) => ({ sheet: week.sheet, weekEnding: payload.weeks[week.sheet]! })),

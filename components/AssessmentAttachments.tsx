@@ -171,7 +171,15 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
           ) : value.fileId ? (
             <p id={`${id}-file`}>
               {value.fileName} has been sent and is waiting to be attached.{" "}
-              <button type="button" className="button small quiet" onClick={() => form.set({ ...value, fileId: null, fileName: null })} disabled={form.busy}>
+              <button
+                type="button"
+                className="button small quiet"
+                onClick={() => {
+                  setPicked(null);
+                  form.set({ ...value, fileId: null, fileName: null });
+                }}
+                disabled={form.busy}
+              >
                 Choose a different file
               </button>
             </p>
@@ -209,7 +217,15 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
           <Icon name="plus" size={16} /> {sending ? "Sending the file…" : form.busy ? "Attaching…" : "Attach"}
         </button>
         {sending && (
-          <button type="button" className="button small quiet" onClick={() => releaseUpload(userId, formKey)}>
+          <button
+            type="button"
+            className="button small quiet"
+            onClick={() => {
+              // The file that was being sent is forgotten here too: the empty picker that replaces it must not still hold it.
+              setPicked(null);
+              releaseUpload(userId, formKey);
+            }}
+          >
             Stop waiting and choose again
           </button>
         )}

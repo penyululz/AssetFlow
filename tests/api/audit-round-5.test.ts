@@ -180,3 +180,61 @@ test("H05: the definitions an item is validated against are the ones that are he
   const stale = await failure(mutate(t.db, t.admin, "item.update", { id: item.item.id, expectedVersion: await version(item.item.id), name: "Round5 item", productTypeId: type, custom: { [archived.id]: "Old" } }));
   expect(stale.issues[0]?.message).toContain("Choose one of the listed answers");
 });
+
+test("I01: an archive with a second end record hidden in its comment is refused, so the check and the reader cannot disagree", async () => {
+  const good = await sheetBytes((sheet) => {
+    sheet.getRow(1).values = ["Room", "Equipment / item", "Quantity", "Availability", "Condition"];
+    sheet.getRow(2).values = ["R", "Thing", 1, "Available", "Working"];
+  });
+  const signature = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+  const end = good.lastIndexOf(signature);
+  const directory = good.readUInt32LE(end + 16);
+  // The comment of the real end record holds another directory and another end record, then one byte of padding.
+  // Judged by "the comment reaches the end of the file", only the outer record qualifies, and the outer archive is
+  // perfectly well formed and small. A reader that takes the last signature would use the hidden one instead.
+  const hidden = Buffer.concat([good.subarray(directory, end), good.subarray(end, end + 22), Buffer.from([0])]);
+  hidden.writeUInt16LE(0, hidden.length - 3); // the hidden record claims no comment, so it does not reach the end
+  const forged = Buffer.concat([good.subarray(0, end + 22), hidden]);
+  forged.writeUInt16LE(hidden.length, end + 20);
+  expect(forged.lastIndexOf(signature)).toBeGreaterThan(end); // there really are two candidates
+  expect(() => inspectArchive(forged)).toThrow(/could not be read as an Excel workbook/);
+  await expect(loadGrids(forged)).rejects.toThrow(/could not be read as an Excel workbook/);
+  // names a reader would rewrite are refused as well
+  const slashed = Buffer.from(good);
+  const firstName = slashed.readUInt16LE(directory + 28);
+  slashed.write("/", directory + 46, "latin1");
+  slashed.write("/", slashed.readUInt32LE(directory + 42) + 30, "latin1");
+  expect(firstName).toBeGreaterThan(1);
+  expect(() => inspectArchive(slashed)).toThrow(/could not be read/);
+});
+
+test("I02: progress saved against an earlier reading of the workbook is stopped before anything is written", async () => {
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet("WEEK 2026-09-18");
+  sheet.getRow(1).values = ["Week ending", new Date("2026-09-18T00:00:00Z")];
+  sheet.getRow(3).values = ["Room", "Equipment / item", "Quantity", "Availability", "Condition"];
+  sheet.getRow(4).values = ["M", "Plan Monitor", 2, "Available", "Working"];
+  sheet.getRow(5).values = [null, "Plan Keyboard", 2, "Available", "Working"];
+  sheet.getRow(6).values = [null, "Plan Mouse", 2, "Available", "Working"];
+  sheet.mergeCells("A4:A6"); // the earlier reader saw only the Monitor row; this one sees all three, in another order
+  const file = await storeFile(t.db, t.admin, { name: "plan.xlsx", bytes: Buffer.from(await book.xlsx.writeBuffer()), purpose: "import" });
+  const payload = { fileId: file.id, rooms: { M: b }, weeks: { "WEEK 2026-09-18": "2026-09-18" } };
+  const count = async () => (await t.owner.query("select (select count(*) from items i join item_names n on n.id = i.name_id where n.name like 'Plan %')::int as items, (select count(*) from inspections where lab_id = $1)::int as weeks", [b])).rows[0];
+  const before = await count();
+  // both identity formats, each with one step marked done under the old plan
+  for (const saved of [`{"v":2,"next":1,"created":1,"existing":0,"recorded":0,"skipped":[],"items":{}}`, `{"next":1,"created":1,"existing":0,"recorded":0,"skipped":[]}`]) {
+    const job = (await mutate<{ job: Job }>(t.db, t.admin, "job.start", { kind: "workbook.import", payload })).job;
+    await t.owner.query("update jobs set state = $2::jsonb, done = 1 where id = $1", [job.id, saved]);
+    await kick(t.db);
+    const stopped = await getJob(t.db, t.admin, job.id);
+    expect(stopped.status).toBe("failed");
+    expect(stopped.error).toContain("read the workbook differently");
+    expect(await count()).toEqual(before); // nothing was written, and nothing counted twice
+  }
+  // a new import of the same workbook reads all three rows and records each exactly once
+  const fresh = (await mutate<{ job: Job }>(t.db, t.admin, "job.start", { kind: "workbook.import", payload })).job;
+  await kick(t.db);
+  expect((await getJob(t.db, t.admin, fresh.id)).result as ImportResult).toMatchObject({ created: 3, existing: 0, recorded: 3, skipped: [] });
+  // and its own checkpoints carry the plan version, so it can be resumed
+  expect((await t.owner.query("select state ->> 'planVersion' as plan from jobs where id = $1", [fresh.id])).rows[0].plan).toBe("1");
+});
