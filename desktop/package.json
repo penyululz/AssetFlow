@@ -21,7 +21,7 @@
     "productName": "Asset Management",
     "directories": { "output": "../dist/installer", "buildResources": "build" },
     "files": ["main.mjs", "preload.cjs", "lib/**", "ui/**", "package.json"],
-    "extraResources": [{ "from": "../dist/stage/app", "to": "app" }, { "from": "../docs/guides", "to": "guides" }],
+    "extraResources": [{ "from": "../dist/stage", "to": ".", "filter": ["app/**/*"] }, { "from": "../docs/guides", "to": "guides" }],
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {
       "oneClick": false,
