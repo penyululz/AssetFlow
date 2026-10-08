@@ -3,7 +3,7 @@ import type { Kind } from "@/lib/domain/tags";
 import { visibleLabs } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
-import { forbidden } from "./errors";
+import { forbidden, notFound } from "./errors";
 
 /** One inventory row as every screen and every write result shows it. */
 export type ItemRow = {
@@ -23,27 +23,48 @@ export type ItemRow = {
   archived: boolean;
   version: number;
   createdAt: string;
-  sortKey: string;
+  updatedAt: string;
 };
+
+const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
 const itemColumns = sql`
   i.id, i.tag, n.name, i.lab_id as "labId", l.code as "labCode", l.name as "labName",
   i.kind, i.tracking, i.quantity, i.stock_unit as "stockUnit", i.model, i.location, i.serial,
   (i.archived_at is not null) as archived, i.version,
-  to_char(i.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "createdAt",
-  to_char(i.created_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') as "sortKey"
-  from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id`;
+  ${iso(sql`i.created_at`)} as "createdAt", ${iso(sql`i.updated_at`)} as "updatedAt"`;
+const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id`;
 
 export async function getItemRow(tx: Tx, id: string): Promise<ItemRow | null> {
-  return rows<ItemRow>(await tx.execute(sql`select ${itemColumns} where i.id = ${id}`))[0] ?? null;
+  return rows<ItemRow>(await tx.execute(sql`select ${itemColumns} ${itemJoins} where i.id = ${id}`))[0] ?? null;
 }
 
-export type InventoryQuery = { labId?: string; q?: string; cursor?: string; limit?: number };
-export type InventoryPage = { items: ItemRow[]; nextCursor: string | null; changeCursor: number };
+export const SORTS = ["newest", "tag", "name", "updated"] as const;
+export type Sort = (typeof SORTS)[number];
+
+export type InventoryQuery = {
+  labId?: string;
+  q?: string;
+  kind?: Kind;
+  sort?: Sort;
+  /** Include archived items (they are marked). */
+  archived?: boolean;
+  cursor?: string;
+  limit?: number;
+};
+export type InventoryPage = { items: ItemRow[]; nextCursor: string | null; total: number; changeCursor: number };
 
 const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
-/** One page of inventory, newest first, limited to labs the user may see. */
+const ORDER: Record<Sort, SQL> = {
+  newest: sql`i.created_at desc, i.id desc`,
+  // Natural order for tags: L2-E-002 before L2-E-010, and E-9 before E-10.
+  tag: sql`regexp_replace(lower(i.tag), '[0-9]+$', '') asc, coalesce(nullif(substring(i.tag from '[0-9]+$'), ''), '0')::numeric asc, i.id asc`,
+  name: sql`lower(n.name) asc, lower(i.tag) asc, i.id asc`,
+  updated: sql`i.updated_at desc, i.id desc`,
+};
+
+/** One page of inventory, limited to labs the user may see. */
 export async function listInventory(db: Db, actor: Actor, query: InventoryQuery): Promise<InventoryPage> {
   const labs = await visibleLabs(db, actor);
   const labIds = labs.map((lab) => lab.id);
@@ -52,34 +73,28 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery)
   }
   const changeCursor = Number(rows<{ c: string }>(await db.execute(sql`select coalesce(max(id), 0) as c from changes`))[0]?.c ?? 0);
   const scope = query.labId ? [query.labId] : labIds;
-  if (scope.length === 0) return { items: [], nextCursor: null, changeCursor };
+  if (scope.length === 0) return { items: [], nextCursor: null, total: 0, changeCursor };
 
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 100);
-  const filters: SQL[] = [
-    sql`i.archived_at is null`,
-    sql`i.lab_id in (${sql.join(scope.map((id) => sql`${id}::uuid`), sql`, `)})`,
-  ];
+  const offset = Math.max(0, Number.parseInt(query.cursor ?? "0", 10) || 0);
+  const filters: SQL[] = [sql`i.lab_id in (${sql.join(scope.map((id) => sql`${id}::uuid`), sql`, `)})`];
+  if (!query.archived) filters.push(sql`i.archived_at is null`);
+  if (query.kind) filters.push(sql`i.kind = ${query.kind}`);
   const q = query.q?.trim();
   if (q) {
     const pattern = likePattern(q);
     filters.push(sql`(n.name ilike ${pattern} or i.tag ilike ${pattern} or i.serial ilike ${pattern}
       or i.model ilike ${pattern} or i.ip_address ilike ${pattern} or i.anydesk_id ilike ${pattern})`);
   }
-  if (query.cursor) {
-    const [sortKey, id] = Buffer.from(query.cursor, "base64url").toString("utf8").split("|");
-    if (sortKey && id && /^[0-9a-f-]{36}$/i.test(id) && /^[\d\- :.]+$/.test(sortKey)) {
-      filters.push(sql`(i.created_at, i.id) < ((${sortKey}::timestamp at time zone 'UTC'), ${id}::uuid)`);
-    }
-  }
-  const found = rows<ItemRow>(
+  const where = sql.join(filters, sql` and `);
+  const total = Number(rows<{ n: string }>(await db.execute(sql`select count(*) as n ${itemJoins} where ${where}`))[0]?.n ?? 0);
+  const items = rows<ItemRow>(
     await db.execute(sql`
-      select ${itemColumns} where ${sql.join(filters, sql` and `)}
-      order by i.created_at desc, i.id desc limit ${limit + 1}`),
+      select ${itemColumns} ${itemJoins} where ${where}
+      order by ${ORDER[query.sort ?? "newest"]} limit ${limit} offset ${offset}`),
   );
-  const items = found.slice(0, limit);
-  const last = items.at(-1);
-  const nextCursor = found.length > limit && last ? Buffer.from(`${last.sortKey}|${last.id}`).toString("base64url") : null;
-  return { items, nextCursor, changeCursor };
+  const nextCursor = offset + items.length < total ? String(offset + items.length) : null;
+  return { items, nextCursor, total, changeCursor };
 }
 
 /** Active shared names matching what is being typed (case- and space-insensitive). */
@@ -92,4 +107,84 @@ export async function suggestNames(db: Db, typed: string): Promise<string[]> {
       order by (normalized like ${pattern.slice(1)}) desc, name limit 12`),
   );
   return found.map((row) => row.name);
+}
+
+/** Names this user saved most recently, offered as one-tap choices. */
+export async function recentNames(db: Db, actor: Actor): Promise<string[]> {
+  const found = rows<{ name: string }>(
+    await db.execute(sql`
+      select n.name from items i join item_names n on n.id = i.name_id
+      where i.created_by = ${actor.id} and n.archived_at is null
+      group by n.name order by max(i.created_at) desc limit 6`),
+  );
+  return found.map((row) => row.name);
+}
+
+export type ItemDetail = ItemRow & {
+  purchaseDate: string | null;
+  notes: string | null;
+  teachingUse: string | null;
+  coreRole: string | null;
+  ipAddress: string | null;
+  anydeskId: string | null;
+  specs: Record<string, string> | null;
+  createdBy: string;
+  history: { at: string; action: string; actor: string; detail: Record<string, unknown> | null }[];
+};
+
+/** Throws unless the user may see this lab's records. */
+export async function requireLabRead(tx: Tx, actor: Actor, labId: string): Promise<void> {
+  if (actor.role !== "technician") return;
+  const assigned = rows(await tx.execute(sql`select 1 from lab_assignments where user_id = ${actor.id} and lab_id = ${labId}`));
+  if (assigned.length === 0) throw forbidden("You are not assigned to that lab.", "NOT_ASSIGNED");
+}
+
+export async function getItemDetail(db: Db, actor: Actor, id: string): Promise<ItemDetail> {
+  const found = rows<Omit<ItemDetail, "history">>(
+    await db.execute(sql`
+      select ${itemColumns}, to_char(i.purchase_date, 'YYYY-MM-DD') as "purchaseDate", i.notes, i.teaching_use as "teachingUse",
+        i.core_role as "coreRole", i.ip_address as "ipAddress", i.anydesk_id as "anydeskId", i.specs, u.name as "createdBy"
+      ${itemJoins} join users u on u.id = i.created_by where i.id = ${id}`),
+  )[0];
+  if (!found) throw notFound("That item no longer exists.");
+  await requireLabRead(db, actor, found.labId);
+  const history = rows<ItemDetail["history"][number]>(
+    await db.execute(sql`
+      select ${iso(sql`e.at`)} as at, e.action, coalesce(u.name, 'System') as actor, e.detail
+      from audit_events e left join users u on u.id = e.actor_id
+      where e.entity = 'item' and e.entity_id = ${id} order by e.id desc limit 100`),
+  );
+  return { ...found, history };
+}
+
+export type Duplicate = { field: "serial" | "ipAddress" | "anydeskId"; id: string | null; tag: string; name: string; labName: string };
+
+/**
+ * Items that already use this serial, IP address or AnyDesk ID. A hint, never a block:
+ * two records may legitimately share a value while one is being corrected.
+ */
+export async function findDuplicates(
+  db: Db,
+  actor: Actor,
+  input: { serial?: string; ipAddress?: string; anydeskId?: string; excludeId?: string },
+): Promise<Duplicate[]> {
+  const visible = new Set((await visibleLabs(db, actor)).map((lab) => lab.id));
+  const squash = (value?: string) => (value ?? "").toLowerCase().replace(/\s+/g, "");
+  const checks: [Duplicate["field"], SQL, string][] = [
+    ["serial", sql`regexp_replace(lower(i.serial), '[[:space:]]', '', 'g')`, squash(input.serial)],
+    ["ipAddress", sql`regexp_replace(lower(i.ip_address), '[[:space:]]', '', 'g')`, squash(input.ipAddress)],
+    ["anydeskId", sql`regexp_replace(lower(i.anydesk_id), '[[:space:]]', '', 'g')`, squash(input.anydeskId)],
+  ];
+  const exclude = /^[0-9a-f-]{36}$/i.test(input.excludeId ?? "") ? sql`and i.id <> ${input.excludeId}::uuid` : sql``;
+  const hits: Duplicate[] = [];
+  for (const [field, column, value] of checks) {
+    if (!value) continue;
+    const found = rows<{ id: string; tag: string; name: string; labName: string; labId: string }>(
+      await db.execute(sql`
+        select i.id, i.tag, n.name, l.name as "labName", i.lab_id as "labId" ${itemJoins}
+        where i.archived_at is null and ${column} = ${value} ${exclude} order by i.created_at limit 1`),
+    )[0];
+    if (found) hits.push({ field, id: visible.has(found.labId) ? found.id : null, tag: found.tag, name: found.name, labName: found.labName });
+  }
+  return hits;
 }

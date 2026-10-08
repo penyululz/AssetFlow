@@ -1,8 +1,9 @@
 import { route } from "@/lib/server/http";
-import { suggestNames } from "@/lib/server/inventory";
+import { recentNames, suggestNames } from "@/lib/server/inventory";
 
 export async function GET(request: Request) {
-  return route(request, async ({ db }) => ({
-    names: await suggestNames(db, new URL(request.url).searchParams.get("q") ?? ""),
-  }));
+  return route(request, async ({ db, actor }) => {
+    const typed = new URL(request.url).searchParams.get("q") ?? "";
+    return { names: await suggestNames(db, typed), recent: typed.trim() ? [] : await recentNames(db, actor) };
+  });
 }

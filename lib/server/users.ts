@@ -10,6 +10,7 @@ export type UserRow = {
   role: Role;
   active: boolean;
   mustChangePassword: boolean;
+  version: number;
   labIds: string[];
   labCodes: string[];
   /** A technician with no lab cannot add items or inspect anything. */
@@ -20,7 +21,7 @@ export async function listUsers(db: Db, actor: Actor): Promise<UserRow[]> {
   requireAdministrator(actor, "see staff accounts");
   const found = rows<Omit<UserRow, "needsLabs">>(
     await db.execute(sql`
-      select u.id, u.name, u.login, u.role, u.active, u.must_change_password as "mustChangePassword",
+      select u.id, u.name, u.login, u.role, u.active, u.must_change_password as "mustChangePassword", u.version,
         coalesce(array_agg(l.id order by l.number) filter (where l.id is not null), '{}') as "labIds",
         coalesce(array_agg(l.code order by l.number) filter (where l.id is not null), '{}') as "labCodes"
       from users u

@@ -140,7 +140,9 @@ test("R5: the session expires while typing; sign-in appears over the form, the e
   await page.getByLabel("Item name").fill(name);
   await suggestions;
   await page.getByText("Optional details").click();
+  const duplicateCheck = page.waitForResponse((response) => response.url().includes("/api/duplicates"));
   await page.getByLabel("Serial number").fill("SN-12345");
+  await duplicateCheck; // the duplicate-serial hint is a read too; let it finish before the session ends
 
   // Hold the background poll so that the save itself is what meets the expired session.
   await page.route("**/api/changes*", () => new Promise(() => undefined));

@@ -15,6 +15,13 @@
       "when": 1791429115459,
       "tag": "0001_roles_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1791431940016,
+      "tag": "0002_lab_capacity",
+      "breakpoints": true
     }
   ]
 }

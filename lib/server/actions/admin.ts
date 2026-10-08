@@ -120,3 +120,145 @@ export async function runAssignmentSet(tx: Tx, actor: Actor, input: AssignmentSe
     values (${actor.id}, 'assignment.set', 'user', ${input.userId}, ${JSON.stringify({ labIds: input.labIds })}::jsonb)`);
   return { userId: input.userId, labIds: input.labIds };
 }
+
+// ---- lab.update / lab.archive / lab.restore --------------------------------
+
+export type LabUpdateInput = { id: string; expectedVersion: number; name: string; code: string; location: string | null; capacity: number | null };
+
+export function parseLabUpdate(payload: unknown): LabUpdateInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const base = parseLabCreate(source);
+  const code = typeof source.code === "string" ? source.code.trim().toUpperCase() : "";
+  const capacity = source.capacity === null || source.capacity === undefined || source.capacity === "" ? null : Number(source.capacity);
+  const issues: Issue[] = [];
+  if (!isUuid(source.id)) issues.push({ path: "id", message: "That lab no longer exists." });
+  if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
+  if (!/^[A-Z0-9]{1,8}$/.test(code)) issues.push({ path: "code", message: "Use 1 to 8 letters or digits, for example L2 or PHY." });
+  if (capacity !== null && (!Number.isInteger(capacity) || capacity < 0 || capacity > 10_000)) {
+    issues.push({ path: "capacity", message: "Enter the number of seats, or leave it blank." });
+  }
+  if (issues.length) throw validation(issues);
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, name: base.name, code, location: base.location, capacity };
+}
+
+const labResult = async (tx: Tx, id: string) =>
+  rows<LabRef & { location: string | null; capacity: number | null; version: number; archived: boolean }>(
+    await tx.execute(sql`select id, code, name, location, capacity, version, archived_at is not null as archived from labs where id = ${id}`),
+  )[0]!;
+
+export async function runLabUpdate(tx: Tx, actor: Actor, input: LabUpdateInput) {
+  requireAdministrator(actor, "edit labs");
+  const current = rows<{ version: number }>(await tx.execute(sql`select version from labs where id = ${input.id} for update`))[0];
+  if (!current) throw notFound("That lab no longer exists.");
+  if (current.version !== input.expectedVersion) {
+    throw conflict("VERSION_CONFLICT", "Someone else changed this lab. Review the latest version before saving again.");
+  }
+  for (const [path, column, value] of [
+    ["name", sql`lower(name)`, input.name.toLowerCase()],
+    ["code", sql`lower(code)`, input.code.toLowerCase()],
+  ] as const) {
+    const taken = rows(await tx.execute(sql`select 1 from labs where ${column} = ${value} and id <> ${input.id}`)).length > 0;
+    if (taken) {
+      const message = path === "name" ? `A lab named ${input.name} already exists.` : `The code ${input.code} is used by another lab.`;
+      throw conflict("DUPLICATE_LAB", message, [{ path, message }]);
+    }
+  }
+  await tx.execute(sql`
+    update labs set name = ${input.name}, code = ${input.code}, location = ${input.location}, capacity = ${input.capacity} where id = ${input.id}`);
+  await tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+    values (${actor.id}, 'lab.update', 'lab', ${input.id}, ${input.id}, ${JSON.stringify({ code: input.code, name: input.name })}::jsonb)`);
+  return { lab: await labResult(tx, input.id) };
+}
+
+export function parseId(payload: unknown): { id: string } {
+  const id = (payload as { id?: unknown } | null)?.id;
+  if (!isUuid(id)) throw validation([{ path: "id", message: "That record no longer exists." }]);
+  return { id };
+}
+
+async function setLabArchived(tx: Tx, actor: Actor, id: string, archived: boolean) {
+  requireAdministrator(actor, archived ? "archive labs" : "restore labs");
+  const current = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${id} for update`))[0];
+  if (!current) throw notFound("That lab no longer exists.");
+  if (current.archived !== archived) {
+    await tx.execute(sql`update labs set archived_at = ${archived ? sql`now()` : sql`null`} where id = ${id}`);
+    await tx.execute(sql`
+      insert into audit_events (actor_id, action, entity, entity_id, lab_id)
+      values (${actor.id}, ${archived ? "lab.archive" : "lab.restore"}, 'lab', ${id}, ${id})`);
+  }
+  return { lab: await labResult(tx, id) };
+}
+export const runLabArchive = (tx: Tx, actor: Actor, input: { id: string }) => setLabArchived(tx, actor, input.id, true);
+export const runLabRestore = (tx: Tx, actor: Actor, input: { id: string }) => setLabArchived(tx, actor, input.id, false);
+
+// ---- user.update / user.resetPassword --------------------------------------
+
+export type UserUpdateInput = { id: string; expectedVersion: number; name: string; role: Role; active: boolean };
+
+export function parseUserUpdate(payload: unknown): UserUpdateInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const name = tidyName(typeof source.name === "string" ? source.name : "");
+  const issues: Issue[] = [];
+  if (!isUuid(source.id)) issues.push({ path: "id", message: "That person no longer exists." });
+  if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
+  if (!name) issues.push({ path: "name", message: "Enter the person's name." });
+  if (source.role !== "administrator" && source.role !== "technician" && source.role !== "approver") {
+    issues.push({ path: "role", message: "Choose administrator, technician or approver." });
+  }
+  if (typeof source.active !== "boolean") issues.push({ path: "active", message: "Choose active or deactivated." });
+  if (issues.length) throw validation(issues);
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, name, role: source.role as Role, active: source.active as boolean };
+}
+
+export async function runUserUpdate(tx: Tx, actor: Actor, input: UserUpdateInput) {
+  requireAdministrator(actor, "edit staff accounts");
+  // One at a time, so two administrators cannot each remove the other and leave none.
+  await tx.execute(sql`select pg_advisory_xact_lock(3003)`);
+  const current = rows<{ version: number; role: Role; active: boolean }>(
+    await tx.execute(sql`select version, role, active from users where id = ${input.id} for update`),
+  )[0];
+  if (!current) throw notFound("That person no longer exists.");
+  if (current.version !== input.expectedVersion) {
+    throw conflict("VERSION_CONFLICT", "Someone else changed this account. Review the latest version before saving again.");
+  }
+  const wasAdmin = current.role === "administrator" && current.active;
+  const staysAdmin = input.role === "administrator" && input.active;
+  if (wasAdmin && !staysAdmin) {
+    const others = rows(await tx.execute(sql`select 1 from users where role = 'administrator' and active and id <> ${input.id}`)).length;
+    if (others === 0) {
+      throw conflict("LAST_ADMINISTRATOR", "This is the only active administrator. Make someone else an administrator first.");
+    }
+  }
+  await tx.execute(sql`update users set name = ${input.name}, role = ${input.role}, active = ${input.active} where id = ${input.id}`);
+  if (!input.active) await tx.execute(sql`update sessions set revoked_at = now() where user_id = ${input.id} and revoked_at is null`);
+  await tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, detail)
+    values (${actor.id}, 'user.update', 'user', ${input.id}, ${JSON.stringify({ role: input.role, active: input.active })}::jsonb)`);
+  const user = rows<{ id: string; name: string; login: string; role: Role; active: boolean; version: number }>(
+    await tx.execute(sql`select id, name, login, role, active, version from users where id = ${input.id}`),
+  )[0]!;
+  return { user };
+}
+
+export type PasswordResetInput = { id: string; temporaryPassword: string };
+
+export function parsePasswordReset(payload: unknown): PasswordResetInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  if (!isUuid(source.id)) issues.push({ path: "id", message: "That person no longer exists." });
+  const weak = passwordIssue(source.temporaryPassword, "temporaryPassword");
+  if (weak) issues.push(weak);
+  if (issues.length) throw validation(issues);
+  return { id: source.id as string, temporaryPassword: source.temporaryPassword as string };
+}
+
+export async function runPasswordReset(tx: Tx, actor: Actor, input: PasswordResetInput) {
+  requireAdministrator(actor, "reset passwords");
+  const passwordHash = await hashPassword(input.temporaryPassword);
+  const updated = await tx.execute(sql`update users set password_hash = ${passwordHash}, must_change_password = true where id = ${input.id} returning id`);
+  if (updated.rows.length === 0) throw notFound("That person no longer exists.");
+  await tx.execute(sql`update sessions set revoked_at = now() where user_id = ${input.id} and revoked_at is null`);
+  await tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id) values (${actor.id}, 'user.resetPassword', 'user', ${input.id})`);
+  return { userId: input.id };
+}

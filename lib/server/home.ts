@@ -8,6 +8,8 @@ import { listInventory, type ItemRow } from "./inventory";
 export type HomeSummary = {
   user: Actor;
   labs: LabRef[];
+  /** Active items per visible lab, keyed by lab ID. */
+  labItemCounts: Record<string, number>;
   canAddItems: boolean;
   /** Why Add item is unavailable, when it is. */
   addItemBlock: null | "technician-no-labs" | "approver-read-only";
@@ -18,6 +20,10 @@ export type HomeSummary = {
   /** The lab and kind this user saved last, offered as the starting choice next time. */
   lastUsed: { labId: string; kind: Kind } | null;
   changeCursor: number;
+  /** Counts for the dashboard tiles, limited to what this user may see. */
+  stats: { equipment: number; tools: number; supplies: number; labs: number; staff: number | null };
+  /** Latest recorded changes in the visible labs, newest first. */
+  activity: { at: string; actor: string; action: string; itemId: string | null; tag: string | null; name: string | null; lab: string | null }[];
 };
 
 export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
@@ -36,12 +42,42 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
   const addItemBlock =
     actor.role === "approver" ? "approver-read-only" : actor.role === "technician" && labs.length === 0 ? "technician-no-labs" : null;
   const page = await listInventory(db, actor, { limit: 5 });
+  const counts = labs.length
+    ? rows<{ lab_id: string; n: string }>(
+        await db.execute(sql`select lab_id, count(*) as n from items where archived_at is null and lab_id in (${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)}) group by lab_id`),
+      )
+    : [];
   const last = rows<{ labId: string; kind: Kind }>(
     await db.execute(sql`select lab_id as "labId", kind from items where created_by = ${actor.id} order by created_at desc limit 1`),
   )[0];
+  const labList = labs.length ? sql`(${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)})` : null;
+  const kinds = labList
+    ? rows<{ kind: Kind; n: string }>(await db.execute(sql`select kind, count(*) as n from items where archived_at is null and lab_id in ${labList} group by kind`))
+    : [];
+  const countOf = (kind: Kind) => Number(kinds.find((row) => row.kind === kind)?.n ?? 0);
+  const staff =
+    actor.role === "administrator" ? Number(rows<{ n: string }>(await db.execute(sql`select count(*) as n from users where active`))[0]?.n ?? 0) : null;
+  const activity = labList
+    ? rows<HomeSummary["activity"][number]>(
+        await db.execute(sql`
+          select to_char(e.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at, coalesce(u.name, 'System') as actor, e.action,
+            case when e.entity = 'item' then e.entity_id end as "itemId", i.tag, coalesce(n.name, case when e.entity = 'lab' then l.name end) as name,
+            l.code || ' – ' || l.name as lab
+          from audit_events e
+          left join users u on u.id = e.actor_id
+          left join labs l on l.id = e.lab_id
+          left join items i on e.entity = 'item' and i.id::text = e.entity_id
+          left join item_names n on n.id = i.name_id
+          where e.lab_id in ${labList} and e.entity in ('item', 'lab')
+          order by e.id desc limit 8`),
+      )
+    : [];
   return {
+    stats: { equipment: countOf("equipment"), tools: countOf("tool"), supplies: countOf("supply"), labs: labs.length, staff },
+    activity,
     user: actor,
     labs,
+    labItemCounts: Object.fromEntries(counts.map((row) => [row.lab_id, Number(row.n)])),
     canAddItems: addItemBlock === null,
     addItemBlock,
     administrators,

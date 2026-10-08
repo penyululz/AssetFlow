@@ -25,6 +25,8 @@ export default defineConfig({
   projects: [
     { name: "first-run", testMatch: /first-run\.setup\.ts/, use: { viewport: { width: 1280, height: 800 } } },
     { name: "desktop-1280", dependencies: ["first-run"], testMatch: /.*\.spec\.ts/, use: { viewport: { width: 1280, height: 800 } } },
+    // Tablet: the layout and accessibility checks only.
+    { name: "tablet-768", dependencies: ["first-run"], testMatch: /.*\.spec\.ts/, grep: /accessibility|§0/, use: { viewport: { width: 768, height: 1024 }, hasTouch: true } },
     {
       name: "phone-360",
       dependencies: ["first-run"],

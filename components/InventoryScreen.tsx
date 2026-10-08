@@ -1,16 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, read } from "@/lib/client/api";
+import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import type { InventoryPage, ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
+import { ItemEditPanel } from "./ItemEditPanel";
 
-const KIND_LABEL = { equipment: "Equipment", tool: "Tool", supply: "Supply" } as const;
+export const KIND_LABEL = { equipment: "Equipment", tool: "Tool", supply: "Supply" } as const;
 
-const quantityText = (item: ItemRow) =>
+export const quantityText = (item: ItemRow) =>
   item.tracking === "individual" ? "1" : item.tracking === "stock" ? `${item.quantity} ${item.stockUnit ?? ""}`.trim() : `${item.quantity} in group`;
+
+const FILTERS = ["lab", "q", "kind", "sort", "archived"] as const;
 
 export function InventoryScreen() {
   const shell = useShell();
@@ -18,29 +22,51 @@ export function InventoryScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const lab = params.get("lab") ?? "";
-  const q = params.get("q") ?? "";
+  const [search, setSearch] = useState(params.get("q") ?? "");
+  type Filter = Record<(typeof FILTERS)[number], string>;
+  const urlKey = FILTERS.map((key) => params.get(key) ?? "").join("\u0000");
+  // Controls answer at once; the address bar follows. Back and forward bring the controls with them.
+  const [filter, setFilterState] = useState<Filter>(() => Object.fromEntries(FILTERS.map((key) => [key, params.get(key) ?? ""])) as Filter);
+  useEffect(() => {
+    setFilterState(Object.fromEntries(FILTERS.map((key) => [key, params.get(key) ?? ""])) as Filter);
+    setSearch(params.get("q") ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlKey]);
   const highlight = params.get("highlight");
+  const queryString = FILTERS.map((key) => `${key}=${encodeURIComponent(filter[key])}`).join("&");
+  const showArchived = filter.archived === "1";
+  const canWrite = summary.canAddItems;
 
   const [items, setItems] = useState<ItemRow[] | null>(null);
+  const [total, setTotal] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [fresh, setFresh] = useState<Set<string>>(new Set(highlight ? [highlight] : []));
-  const [search, setSearch] = useState(q);
+  const [editing, setEditing] = useState<string | null>(null);
   const generation = useRef(0);
+  const lastQuery = useRef<string | null>(null);
+  const freshRef = useRef(fresh);
+  freshRef.current = fresh;
 
   const load = useCallback(async () => {
     const mine = ++generation.current;
+    // Rows kept from an earlier save belong to the filters they were saved under.
+    if (lastQuery.current !== queryString) {
+      lastQuery.current = queryString;
+      freshRef.current = new Set();
+      setFresh(new Set());
+    }
     try {
-      const page = await read<InventoryPage>(`/api/inventory?lab=${encodeURIComponent(lab)}&q=${encodeURIComponent(q)}`);
+      const page = await read<InventoryPage>(`/api/inventory?${queryString}`);
       if (mine !== generation.current) return;
       // Rows saved here but not yet in this answer (a slow host) are kept on top, never dropped.
       setItems((current) => {
         const ids = new Set(page.items.map((row) => row.id));
-        const pending = (current ?? []).filter((row) => freshRef.current.has(row.id) && !ids.has(row.id));
+        const pending = (current ?? []).filter((row) => freshRef.current.has(row.id) && !ids.has(row.id) && (!row.archived || showArchived));
         return [...pending, ...page.items];
       });
+      setTotal(page.total);
       setNextCursor(page.nextCursor);
       setLoadError(null);
     } catch (error) {
@@ -48,32 +74,35 @@ export function InventoryScreen() {
       setLoadError(error instanceof ApiError ? error.message : "Could not refresh the latest list.");
       setItems((current) => current ?? []);
     }
-  }, [lab, q]);
-
-  const freshRef = useRef(fresh);
-  freshRef.current = fresh;
+  }, [queryString, showArchived]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // A save anywhere in the app shows up here at once, whatever the next refresh does.
-  useEffect(
-    () =>
-      shell.onItemSaved((item) => {
-        if (lab && item.labId !== lab) return;
-        setItems((current) => [item, ...(current ?? []).filter((row) => row.id !== item.id)]);
-        setFresh((current) => new Set(current).add(item.id));
-      }),
-    [shell, lab],
+  /** Puts a saved or changed row into the list at once, whatever the next refresh does. */
+  const merge = useCallback(
+    (item: ItemRow) => {
+      if (filter.lab && item.labId !== filter.lab) return;
+      setItems((current) => {
+        const list = current ?? [];
+        const exists = list.some((row) => row.id === item.id);
+        if (item.archived && !showArchived) return list.filter((row) => row.id !== item.id);
+        return exists ? list.map((row) => (row.id === item.id ? item : row)) : [item, ...list];
+      });
+      setTotal((count) => count); // the true count arrives with the next refresh
+      setFresh((current) => new Set(current).add(item.id));
+    },
+    [filter.lab, showArchived],
   );
+  useEffect(() => shell.onItemSaved(merge), [shell, merge]);
   useEffect(() => shell.onChanges(() => void load()), [shell, load]);
 
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await read<InventoryPage>(`/api/inventory?lab=${encodeURIComponent(lab)}&q=${encodeURIComponent(q)}&cursor=${encodeURIComponent(nextCursor)}`);
+      const page = await read<InventoryPage>(`/api/inventory?${queryString}&cursor=${encodeURIComponent(nextCursor)}`);
       setItems((current) => {
         const seen = new Set((current ?? []).map((row) => row.id));
         return [...(current ?? []), ...page.items.filter((row) => !seen.has(row.id))];
@@ -86,28 +115,45 @@ export function InventoryScreen() {
     }
   }
 
-  function setFilter(next: { lab?: string; q?: string }) {
+  function setFilter(patch: Partial<typeof filter>) {
+    const next = { ...filter, ...patch };
+    setFilterState(next);
     const query = new URLSearchParams();
-    const nextLab = next.lab ?? lab;
-    const nextQ = next.q ?? q;
-    if (nextLab) query.set("lab", nextLab);
-    if (nextQ) query.set("q", nextQ);
+    for (const key of FILTERS) if (next[key]) query.set(key, next[key]);
     router.replace(query.size ? `${pathname}?${query}` : pathname);
   }
 
-  const filtered = Boolean(lab || q);
+  async function setArchived(item: ItemRow, archived: boolean, viaUndo = false) {
+    try {
+      const result = await write<{ item: ItemRow }>(archived ? "item.archive" : "item.restore", { id: item.id }, newRequestId());
+      merge(result.item);
+      if (viaUndo) return;
+      shell.toast(
+        archived
+          ? { message: `Archived ${item.name} ${item.tag}.`, actionLabel: "Undo", onAction: () => void setArchived(result.item, false, true) }
+          : { message: `Restored ${item.name} ${item.tag}.` },
+      );
+    } catch (error) {
+      shell.toast({ message: error instanceof ApiError ? error.message : "Can't reach the LabReport host. Nothing was changed." });
+    }
+  }
+
+  const filtered = FILTERS.some((key) => key !== "sort" && filter[key]);
 
   return (
     <div className="stack-lg">
       <header className="page-head">
-        <h1>Inventory</h1>
-        <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="" disabled={!summary.canAddItems}>
+        <div>
+          <h1>Inventory</h1>
+          <p className="muted">Equipment, tools and supplies in {summary.labs.length === 1 ? summary.labs[0]!.name : "your labs"}.</p>
+        </div>
+        <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="" disabled={!canWrite}>
           <Icon name="plus" /> Add item
         </button>
       </header>
 
       <form
-        className="filters"
+        className="filters card"
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
@@ -118,14 +164,19 @@ export function InventoryScreen() {
           <label className="label" htmlFor="inventory-search">
             Search
           </label>
-          <input id="inventory-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, tag, serial, model, IP or AnyDesk" />
+          <div className="search-row">
+            <input id="inventory-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, tag, serial, model, IP or AnyDesk" />
+            <button type="submit" className="button">
+              <Icon name="search" /> Search
+            </button>
+          </div>
         </div>
         {summary.labs.length > 1 && (
           <div className="field">
             <label className="label" htmlFor="inventory-lab">
               Lab
             </label>
-            <select id="inventory-lab" value={lab} onChange={(event) => setFilter({ lab: event.target.value })}>
+            <select id="inventory-lab" value={filter.lab} onChange={(event) => setFilter({ lab: event.target.value })}>
               <option value="">All labs</option>
               {summary.labs.map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -135,9 +186,32 @@ export function InventoryScreen() {
             </select>
           </div>
         )}
-        <button type="submit" className="button">
-          <Icon name="search" /> Search
-        </button>
+        <div className="field">
+          <label className="label" htmlFor="inventory-kind">
+            Category
+          </label>
+          <select id="inventory-kind" value={filter.kind} onChange={(event) => setFilter({ kind: event.target.value })}>
+            <option value="">All categories</option>
+            <option value="equipment">Equipment</option>
+            <option value="tool">Tools</option>
+            <option value="supply">Supplies</option>
+          </select>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="inventory-sort">
+            Sort by
+          </label>
+          <select id="inventory-sort" value={filter.sort} onChange={(event) => setFilter({ sort: event.target.value })}>
+            <option value="">Newest first</option>
+            <option value="tag">Tag</option>
+            <option value="name">Name</option>
+            <option value="updated">Last updated</option>
+          </select>
+        </div>
+        <label className="choice">
+          <input type="checkbox" checked={showArchived} onChange={(event) => setFilter({ archived: event.target.checked ? "1" : "" })} />
+          Show archived
+        </label>
       </form>
 
       {loadError && (
@@ -153,9 +227,10 @@ export function InventoryScreen() {
         <div className="skeleton" aria-busy="true" aria-label="Loading inventory" />
       ) : items.length === 0 ? (
         <div className="empty">
+          <Icon name="box" size={32} />
           {filtered ? (
             <>
-              <p>No items match.</p>
+              <p>No items match these filters.</p>
               <button
                 type="button"
                 className="button"
@@ -170,7 +245,7 @@ export function InventoryScreen() {
           ) : (
             <>
               <p>No items yet.</p>
-              {summary.canAddItems && (
+              {canWrite && (
                 <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="">
                   Add your first item
                 </button>
@@ -180,9 +255,9 @@ export function InventoryScreen() {
         </div>
       ) : (
         <>
-          <p className="muted" aria-live="polite">
-            {items.length}
-            {nextCursor ? "+" : ""} {items.length === 1 ? "item" : "items"}
+          <p className="muted" aria-live="polite" data-testid="result-count">
+            {Math.max(total, items.length)} {Math.max(total, items.length) === 1 ? "item" : "items"}
+            {items.length < total ? `, showing ${items.length}` : ""}
           </p>
           <table className="inventory" data-testid="inventory">
             <thead>
@@ -195,16 +270,22 @@ export function InventoryScreen() {
                 <th scope="col" className="num">
                   Quantity
                 </th>
+                {canWrite && <th scope="col">Actions</th>}
               </tr>
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item.id} data-fresh={fresh.has(item.id) || undefined}>
+                <tr key={item.id} data-fresh={fresh.has(item.id) || undefined} data-archived={item.archived || undefined}>
                   <td data-label="Tag">
                     <span className="tag">{item.tag}</span>
                   </td>
                   <th scope="row" data-label="Name">
-                    {item.name}
+                    <Link href={`/inventory/${item.id}`}>{item.name}</Link>
+                    {item.archived && (
+                      <span className="chip-status">
+                        <Icon name="archive" size={16} /> Archived
+                      </span>
+                    )}
                   </th>
                   <td data-label="Lab">
                     {item.labCode} – {item.labName}
@@ -214,6 +295,23 @@ export function InventoryScreen() {
                   <td data-label="Quantity" className="num">
                     {quantityText(item)}
                   </td>
+                  {canWrite && (
+                    <td className="row-actions">
+                      {/* Positions are fixed: Edit first, then Archive or Restore. */}
+                      <button type="button" className="button small" onClick={() => setEditing(item.id)} disabled={item.archived} aria-label={`Edit ${item.name} ${item.tag}`}>
+                        <Icon name="pencil" size={16} /> Edit
+                      </button>
+                      {item.archived ? (
+                        <button type="button" className="button small" onClick={() => void setArchived(item, false)} aria-label={`Restore ${item.name} ${item.tag}`}>
+                          <Icon name="undo" size={16} /> Restore
+                        </button>
+                      ) : (
+                        <button type="button" className="button small" onClick={() => void setArchived(item, true)} aria-label={`Archive ${item.name} ${item.tag}`}>
+                          <Icon name="archive" size={16} /> Archive
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -225,6 +323,8 @@ export function InventoryScreen() {
           )}
         </>
       )}
+
+      {editing && <ItemEditPanel itemId={editing} onClose={() => setEditing(null)} onSaved={merge} />}
     </div>
   );
 }

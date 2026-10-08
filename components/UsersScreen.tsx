@@ -13,6 +13,9 @@ export function UsersScreen() {
   const [labs, setLabs] = useState<LabRef[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [assigning, setAssigning] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [resetting, setResetting] = useState<string | null>(null);
+  const patch = (id: string, change: Partial<UserRow>) => setUsers((current) => (current ?? []).map((row) => (row.id === id ? { ...row, ...change } : row)));
 
   const load = useCallback(async () => {
     try {
@@ -63,12 +66,43 @@ export function UsersScreen() {
                     {user.mustChangePassword && ", temporary password not changed yet"}
                   </div>
                 </div>
-                {user.role === "technician" && (
-                  <button type="button" className={user.needsLabs ? "button primary" : "button"} onClick={() => setAssigning(assigning === user.id ? null : user.id)} aria-expanded={assigning === user.id}>
-                    Assign labs
+                <div className="actions">
+                  {user.role === "technician" && user.active && (
+                    <button type="button" className={user.needsLabs ? "button small primary" : "button small"} onClick={() => setAssigning(assigning === user.id ? null : user.id)} aria-expanded={assigning === user.id}>
+                      Assign labs
+                    </button>
+                  )}
+                  <button type="button" className="button small" onClick={() => setEditing(editing === user.id ? null : user.id)} aria-expanded={editing === user.id} aria-label={`Edit ${user.name}`}>
+                    Edit
                   </button>
-                )}
+                  <button type="button" className="button small" onClick={() => setResetting(resetting === user.id ? null : user.id)} aria-expanded={resetting === user.id} aria-label={`Reset password for ${user.name}`}>
+                    Reset password
+                  </button>
+                </div>
               </div>
+              {!user.active && (
+                <p className="flag" data-testid="deactivated">
+                  <Icon name="info" size={16} /> Deactivated. This person cannot sign in.
+                </p>
+              )}
+              {editing === user.id && (
+                <EditUser
+                  user={user}
+                  onSaved={(change) => {
+                    patch(user.id, { ...change, needsLabs: change.role === "technician" && change.active && user.labIds.length === 0 });
+                    setEditing(null);
+                  }}
+                />
+              )}
+              {resetting === user.id && (
+                <ResetPassword
+                  user={user}
+                  onDone={() => {
+                    patch(user.id, { mustChangePassword: true });
+                    setResetting(null);
+                  }}
+                />
+              )}
               {user.needsLabs && (
                 <p className="flag" data-testid="needs-labs">
                   <Icon name="warning" size={16} /> Technician has no labs. They cannot add items until a lab is assigned.
@@ -157,6 +191,11 @@ function AddStaff({ onCreated }: { onCreated: (user: UserRow) => void }) {
   const [issues, setIssues] = useState<Issue[]>([]);
   const requestId = useRef(newRequestId());
   const issue = (path: string) => issues.find((entry) => entry.path === path)?.message;
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  // Arriving from the Create menu opens the form straight away.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("new") === "1" && detailsRef.current) detailsRef.current.open = true;
+  }, []);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -167,7 +206,7 @@ function AddStaff({ onCreated }: { onCreated: (user: UserRow) => void }) {
       const result = await write<{ user: { id: string; name: string; login: string; role: UserRow["role"] } }>("user.create", form, requestId.current);
       requestId.current = newRequestId();
       setForm(empty);
-      onCreated({ ...result.user, active: true, mustChangePassword: true, labIds: [], labCodes: [], needsLabs: result.user.role === "technician" });
+      onCreated({ ...result.user, active: true, mustChangePassword: true, version: 1, labIds: [], labCodes: [], needsLabs: result.user.role === "technician" });
     } catch (failure) {
       setError(failureText(failure));
       if (failure instanceof ApiError) setIssues(failure.issues);
@@ -197,7 +236,7 @@ function AddStaff({ onCreated }: { onCreated: (user: UserRow) => void }) {
   );
 
   return (
-    <details className="card">
+    <details className="card" ref={detailsRef}>
       <summary>Add a staff account</summary>
       <form onSubmit={submit} className="stack">
         {error && issues.length === 0 && (
@@ -225,5 +264,105 @@ function AddStaff({ onCreated }: { onCreated: (user: UserRow) => void }) {
         </div>
       </form>
     </details>
+  );
+}
+
+function EditUser({ user, onSaved }: { user: UserRow; onSaved: (change: Pick<UserRow, "name" | "role" | "active" | "version">) => void }) {
+  const [form, setForm] = useState({ name: user.name, role: user.role, active: user.active });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(newRequestId());
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await write<{ user: Pick<UserRow, "name" | "role" | "active" | "version"> }>("user.update", { id: user.id, expectedVersion: user.version, ...form }, requestId.current);
+      requestId.current = newRequestId();
+      onSaved(result.user);
+    } catch (failure) {
+      setError(failureText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="stack inset">
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form-grid">
+        <div className="field">
+          <label className="label" htmlFor={`edit-name-${user.id}`}>
+            Name
+          </label>
+          <input id={`edit-name-${user.id}`} type="text" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} autoComplete="off" />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor={`edit-role-${user.id}`}>
+            Role
+          </label>
+          <select id={`edit-role-${user.id}`} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as UserRow["role"] })}>
+            <option value="technician">Technician</option>
+            <option value="approver">Approver</option>
+            <option value="administrator">Administrator</option>
+          </select>
+        </div>
+      </div>
+      <label className="choice">
+        <input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />
+        Can sign in (untick to deactivate; their records are kept)
+      </label>
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={busy}>
+          {busy ? "Saving…" : "Save account"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ResetPassword({ user, onDone }: { user: UserRow; onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(newRequestId());
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await write("user.resetPassword", { id: user.id, temporaryPassword: password }, requestId.current);
+      requestId.current = newRequestId();
+      onDone();
+    } catch (failure) {
+      setError(failureText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="stack inset">
+      <div className="field">
+        <label className="label" htmlFor={`reset-${user.id}`}>
+          New temporary password for {user.name}
+        </label>
+        <input id={`reset-${user.id}`} type="text" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" aria-describedby={`reset-${user.id}-note`} aria-invalid={Boolean(error)} />
+        <span id={`reset-${user.id}-note`} className={error ? "field-error" : "hint"}>
+          {error ?? "At least 12 characters. They are signed out everywhere and must choose their own password at the next sign-in."}
+        </span>
+      </div>
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={busy}>
+          {busy ? "Resetting…" : "Reset password"}
+        </button>
+      </div>
+    </form>
   );
 }

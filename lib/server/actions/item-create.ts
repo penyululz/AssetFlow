@@ -17,13 +17,10 @@ const text = (max: number) =>
 
 const SPEC_FIELDS = ["cpu", "ram", "storage", "gpu", "os", "screen", "network", "other"] as const;
 
-const shape = z.object({
-  labId: z.uuid("Choose a lab."),
-  kind: z.enum(KINDS, "Choose equipment, tool or supply."),
+/** Fields shared by adding and editing an item. */
+export const detailFields = {
   name: z.string("Enter the item name."),
-  tracking: z.enum(["individual", "group"], "Choose one individual asset or a grouped quantity.").optional(),
   quantity: z.number("Enter a whole number.").int("Enter a whole number.").max(1_000_000, "That quantity is too large.").optional(),
-  stockUnit: text(30),
   tag: text(40),
   location: text(120),
   model: text(120),
@@ -38,7 +35,27 @@ const shape = z.object({
   ipAddress: text(45),
   anydeskId: text(40),
   specs: z.preprocess((value) => value ?? undefined, z.object(Object.fromEntries(SPEC_FIELDS.map((key) => [key, text(200)]))).optional()),
+};
+
+const shape = z.object({
+  labId: z.uuid("Choose a lab."),
+  kind: z.enum(KINDS, "Choose equipment, tool or supply."),
+  tracking: z.enum(["individual", "group"], "Choose one individual asset or a grouped quantity.").optional(),
+  stockUnit: text(30),
+  ...detailFields,
 });
+
+/** Zod issues as field issues, first message per field. */
+export function fieldIssues(error: z.ZodError): Issue[] {
+  const seen = new Set<string>();
+  const issues: Issue[] = [];
+  for (const issue of error.issues) {
+    const path = issue.path.join(".") || "form";
+    if (!seen.has(path)) issues.push({ path, message: issue.message });
+    seen.add(path);
+  }
+  return issues;
+}
 
 export type ItemCreateInput = Omit<z.infer<typeof shape>, "tracking" | "quantity" | "specs"> & {
   name: string;
@@ -101,7 +118,7 @@ export function parseItemCreate(payload: unknown): ItemCreateInput {
   };
 }
 
-async function tagOwner(tx: Tx, tag: string) {
+export async function tagOwner(tx: Tx, tag: string) {
   return rows<{ name: string; lab: string; tag: string }>(
     await tx.execute(sql`
       select n.name, l.name as lab, i.tag from items i
@@ -119,7 +136,7 @@ export const duplicateTag = (tag: string, owner?: { name: string; lab: string })
   ]);
 
 /** Finds the shared name or creates it. Runs inside the item's transaction, so a failed save leaves no name behind. */
-async function resolveName(tx: Tx, actor: Actor, name: string): Promise<string> {
+export async function resolveName(tx: Tx, actor: Actor, name: string): Promise<string> {
   const normalized = normalizeName(name);
   for (let attempt = 0; attempt < 2; attempt++) {
     const existing = rows<{ id: string; name: string; archived: boolean }>(

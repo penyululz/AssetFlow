@@ -1,6 +1,10 @@
 import { sql } from "drizzle-orm";
 import { fingerprint } from "@/lib/domain/fingerprint";
-import { parseAssignmentSet, parseLabCreate, parseUserCreate, runAssignmentSet, runLabCreate, runUserCreate } from "./actions/admin";
+import {
+  parseAssignmentSet, parseId, parseLabCreate, parseLabUpdate, parsePasswordReset, parseUserCreate, parseUserUpdate,
+  runAssignmentSet, runLabArchive, runLabCreate, runLabRestore, runLabUpdate, runPasswordReset, runUserCreate, runUserUpdate,
+} from "./actions/admin";
+import { parseItemId, parseItemUpdate, runItemArchive, runItemRestore, runItemUpdate } from "./actions/item-edit";
 import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
@@ -15,7 +19,15 @@ const define = <I>(handler: Handler<I>) => handler as Handler<unknown>;
 /** Every write the application can perform. Adding an action here is the only way to add a write. */
 const handlers: Record<string, Handler<unknown>> = {
   "item.create": define({ parse: parseItemCreate, run: runItemCreate }),
+  "item.update": define({ parse: parseItemUpdate, run: runItemUpdate }),
+  "item.archive": define({ parse: parseItemId, run: runItemArchive }),
+  "item.restore": define({ parse: parseItemId, run: runItemRestore }),
   "lab.create": define({ parse: parseLabCreate, run: runLabCreate }),
+  "lab.update": define({ parse: parseLabUpdate, run: runLabUpdate }),
+  "lab.archive": define({ parse: parseId, run: runLabArchive }),
+  "lab.restore": define({ parse: parseId, run: runLabRestore }),
+  "user.update": define({ parse: parseUserUpdate, run: runUserUpdate }),
+  "user.resetPassword": define({ parse: parsePasswordReset, run: runPasswordReset }),
   "user.create": define({ parse: parseUserCreate, run: runUserCreate }),
   "assignment.set": define({ parse: parseAssignmentSet, run: runAssignmentSet }),
 };

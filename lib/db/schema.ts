@@ -85,6 +85,7 @@ export const labs = pgTable(
     code: text("code").notNull(),
     name: text("name").notNull(),
     location: text("location"),
+    capacity: integer("capacity"),
     version: version(),
     archivedAt: archivedAt(),
     createdAt: createdAt(),

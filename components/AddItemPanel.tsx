@@ -7,26 +7,19 @@ import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
 import type { ItemRow, Kind, LabRef } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
+import { emptyDetails, looksLikeComputer, OptionalFields, Stepper, type DetailValues } from "./ItemFields";
 
 const FORM = "add-item";
+const UNDO_MS = 2 * 60 * 1000;
 const STOCK_UNITS = ["units", "boxes", "packs", "reams", "bottles", "rolls", "pairs", "sets", "litres", "metres"];
-const SPEC_FIELDS: [string, string][] = [
-  ["cpu", "Processor"],
-  ["ram", "Memory"],
-  ["storage", "Storage"],
-  ["gpu", "Graphics"],
-  ["os", "Operating system"],
-  ["screen", "Screen"],
-  ["network", "Network"],
-  ["other", "Other"],
-];
+const BASIC_PATHS = ["labId", "kind", "name", "tracking", "quantity", "stockUnit"];
 const KIND_CARDS: { kind: Kind; label: string; examples: string; icon: IconName }[] = [
   { kind: "equipment", label: "Equipment", examples: "computer, projector, printer", icon: "monitor" },
   { kind: "tool", label: "Tool", examples: "multimeter, screwdriver", icon: "wrench" },
   { kind: "supply", label: "Supply", examples: "paper, gloves, other consumables", icon: "stack" },
 ];
 
-type Draft = {
+type Draft = DetailValues & {
   kind: Kind;
   labId: string;
   name: string;
@@ -34,23 +27,13 @@ type Draft = {
   groupQuantity: number;
   openingQuantity: number;
   stockUnit: string;
-  tag: string;
-  location: string;
-  model: string;
-  serial: string;
-  purchaseDate: string;
-  notes: string;
-  teachingUse: string;
-  coreRole: string;
-  ipAddress: string;
-  anydeskId: string;
-  specs: Record<string, string>;
 };
 
 type Failure = { message: string; issues: Issue[]; refId: string | null; retry: boolean };
 
 function emptyDraft(labs: LabRef[], lastUsed: { labId: string; kind: Kind } | null): Draft {
   return {
+    ...emptyDetails(),
     kind: lastUsed?.kind ?? "equipment",
     labId: labs.length === 1 ? labs[0]!.id : (lastUsed?.labId ?? ""),
     name: "",
@@ -58,40 +41,17 @@ function emptyDraft(labs: LabRef[], lastUsed: { labId: string; kind: Kind } | nu
     groupQuantity: 2,
     openingQuantity: 0,
     stockUnit: "units",
-    tag: "",
-    location: "",
-    model: "",
-    serial: "",
-    purchaseDate: "",
-    notes: "",
-    teachingUse: "",
-    coreRole: "",
-    ipAddress: "",
-    anydeskId: "",
-    specs: {},
   };
 }
 
 function toPayload(draft: Draft) {
   const supply = draft.kind === "supply";
+  const { groupQuantity, openingQuantity, tracking, stockUnit, ...rest } = draft;
   return {
-    labId: draft.labId,
-    kind: draft.kind,
-    name: draft.name,
-    tracking: supply ? undefined : draft.tracking,
-    quantity: supply ? draft.openingQuantity : draft.tracking === "group" ? draft.groupQuantity : undefined,
-    stockUnit: supply ? draft.stockUnit : undefined,
-    tag: draft.tag,
-    location: draft.location,
-    model: draft.model,
-    serial: draft.serial,
-    purchaseDate: draft.purchaseDate,
-    notes: draft.notes,
-    teachingUse: draft.teachingUse,
-    coreRole: draft.coreRole,
-    ipAddress: draft.ipAddress,
-    anydeskId: draft.anydeskId,
-    specs: draft.specs,
+    ...rest,
+    tracking: supply ? undefined : tracking,
+    quantity: supply ? openingQuantity : tracking === "group" ? groupQuantity : undefined,
+    stockUnit: supply ? stockUnit : undefined,
   };
 }
 
@@ -101,16 +61,20 @@ const isDirty = (draft: Draft) =>
 export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const shell = useShell();
   const { user, summary } = shell;
+  const labs = summary.labs;
   const uid = useId();
   const fieldId = (path: string) => `${uid}-${path}`;
 
-  const [draft, setDraftState] = useState<Draft>(() => emptyDraft(summary.labs, summary.lastUsed));
+  const [draft, setDraftState] = useState<Draft>(() => emptyDraft(labs, summary.lastUsed));
   const [phase, setPhase] = useState<"idle" | "saving" | "checking">("idle");
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [saved, setSaved] = useState<ItemRow | null>(null);
+  const [saved, setSaved] = useState<{ item: ItemRow; at: number; undone: boolean } | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
   const [showForm, setShowForm] = useState(true);
   const [savedCount, setSavedCount] = useState(0);
   const [names, setNames] = useState<string[]>([]);
+  const [recent, setRecent] = useState<string[]>([]);
   const [draftKept, setDraftKept] = useState(false);
 
   const requestId = useRef(newRequestId());
@@ -134,8 +98,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
     if (!open) return;
     opener.current = document.activeElement;
     setDraftKept(false);
-    const kept = getDraft<Draft>(user.id, FORM);
-    setDraftState(kept ?? emptyDraft(summary.labs, summary.lastUsed));
+    setDraftState(getDraft<Draft>(user.id, FORM) ?? emptyDraft(labs, summary.lastUsed));
     setShowForm(true);
     setSaved(null);
     setFailure(null);
@@ -147,15 +110,26 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
   useEffect(() => {
     if (!open) return;
     const timer = setTimeout(() => {
-      read<{ names: string[] }>(`/api/names?q=${encodeURIComponent(draft.name)}`, { timeoutMs: 5_000 })
-        .then((result) => setNames(result.names))
+      read<{ names: string[]; recent: string[] }>(`/api/names?q=${encodeURIComponent(draft.name)}`, { timeoutMs: 5_000 })
+        .then((result) => {
+          setNames(result.names);
+          if (!draft.name.trim()) setRecent(result.recent);
+        })
         .catch(() => undefined);
     }, 200);
     return () => clearTimeout(timer);
   }, [open, draft.name]);
 
+  // Undo is offered for two minutes after a save.
+  useEffect(() => {
+    if (!saved || saved.undone) return setCanUndo(false);
+    setCanUndo(true);
+    const timer = setTimeout(() => setCanUndo(false), Math.max(0, saved.at + UNDO_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [saved]);
+
   function close() {
-    if (isDirty(draft) && !saved) setDraftKept(true);
+    if (isDirty(draft) && showForm) setDraftKept(true);
     onClose();
     if (opener.current instanceof HTMLElement) opener.current.focus();
   }
@@ -173,7 +147,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
     }
     const target = event.target as HTMLElement;
     const typing = target instanceof HTMLInputElement ? !["radio", "checkbox"].includes(target.type) : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
-    if (!typing && ["1", "2", "3"].includes(event.key) && showForm && summary.labs.length > 0) {
+    if (!typing && ["1", "2", "3"].includes(event.key) && showForm && labs.length > 0) {
       update({ kind: KIND_CARDS[Number(event.key) - 1]!.kind });
     }
   }
@@ -186,28 +160,24 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
     setPhase("saving");
     setFailure(null);
     try {
-      const result = await write<{ item: ItemRow }>("item.create", toPayload({ ...draft, labId: labs.length === 1 ? labs[0]!.id : draft.labId }), requestId.current, {
-        onUncertain: () => setPhase("checking"),
-      });
+      const payload = toPayload({ ...draft, labId: labs.length === 1 ? labs[0]!.id : draft.labId });
+      const result = await write<{ item: ItemRow }>("item.create", payload, requestId.current, { onUncertain: () => setPhase("checking") });
       // Saved. From here on nothing (not even a failed list refresh) can make it "unsaved".
       requestId.current = newRequestId();
       shell.announceItem(result.item);
-      shell.rememberLastUsed({ labId: draft.labId, kind: draft.kind });
-      setSaved(result.item);
+      shell.rememberLastUsed({ labId: result.item.labId, kind: draft.kind });
+      setSaved({ item: result.item, at: Date.now(), undone: false });
       setSavedCount((count) => count + 1);
+      clearDraft(user.id, FORM);
       if (addAnother) {
-        const next: Draft = { ...draft, tag: "", serial: "", ipAddress: "", anydeskId: "" };
-        setDraftState(next);
-        clearDraft(user.id, FORM);
+        setDraftState({ ...draft, tag: "", serial: "", ipAddress: "", anydeskId: "" });
         setShowForm(true);
         requestAnimationFrame(() => {
           const tag = document.getElementById(fieldId("tag"));
-          const target = detailsRef.current?.open && tag ? tag : document.getElementById(fieldId("name"));
-          target?.focus();
+          (detailsRef.current?.open && tag ? tag : document.getElementById(fieldId("name")))?.focus();
         });
       } else {
-        clearDraft(user.id, FORM);
-        setDraftState(emptyDraft(summary.labs, { labId: draft.labId, kind: draft.kind }));
+        setDraftState(emptyDraft(labs, { labId: result.item.labId, kind: draft.kind }));
         setShowForm(false);
         requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>("[data-saved-focus]")?.focus());
       }
@@ -219,9 +189,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
           refId: error.refId,
           retry: error.status >= 500,
         });
-        if (error.issues.some((issue) => !["labId", "kind", "name", "tracking", "quantity", "stockUnit"].includes(issue.path)) && detailsRef.current) {
-          detailsRef.current.open = true;
-        }
+        if (error.issues.some((issue) => !BASIC_PATHS.includes(issue.path)) && detailsRef.current) detailsRef.current.open = true;
       } else if (error instanceof NetworkError) {
         setFailure({ message: "Couldn't reach the host. Your item is not lost.", issues: [], refId: null, retry: true });
       } else {
@@ -233,10 +201,22 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
     }
   }
 
-  const labs = summary.labs;
+  async function undo() {
+    if (!saved || undoBusy) return;
+    setUndoBusy(true);
+    try {
+      const result = await write<{ item: ItemRow }>("item.archive", { id: saved.item.id }, newRequestId());
+      shell.announceItem(result.item);
+      setSaved({ ...saved, undone: true });
+      setSavedCount((count) => Math.max(0, count - 1));
+    } catch (error) {
+      shell.toast({ message: error instanceof ApiError ? error.message : "Couldn't reach the host. The item is still saved." });
+    } finally {
+      setUndoBusy(false);
+    }
+  }
+
   const issueFor = (path: string) => failure?.issues.find((issue) => issue.path === path)?.message;
-  const describedBy = (path: string, hint?: boolean) =>
-    [issueFor(path) ? fieldId(`${path}-error`) : null, hint ? fieldId(`${path}-hint`) : null].filter(Boolean).join(" ") || undefined;
   const fieldError = (path: string) =>
     issueFor(path) ? (
       <span className="field-error" id={fieldId(`${path}-error`)}>
@@ -244,8 +224,12 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
         {issueFor(path)}
       </span>
     ) : null;
+  const errorId = (path: string) => (issueFor(path) ? fieldId(`${path}-error`) : undefined);
 
   const supply = draft.kind === "supply";
+  const typed = draft.name.trim().replace(/\s+/g, " ").toLowerCase();
+  const nameIsNew = typed.length > 0 && !names.some((name) => name.toLowerCase() === typed);
+  const lab = labs.find((entry) => entry.id === (labs.length === 1 ? labs[0]!.id : draft.labId));
 
   return (
     <>
@@ -283,14 +267,14 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
             </button>
           </header>
 
-          {summary.addItemBlock === "technician-no-labs" || summary.addItemBlock === "approver-read-only" ? (
+          {summary.addItemBlock ? (
             <div className="panel-body">
               <BlockedNotice />
             </div>
           ) : labs.length === 0 ? (
             <FirstLab
-              onCreated={(lab) => {
-                update({ labId: lab.id });
+              onCreated={(created) => {
+                update({ labId: created.id });
                 // The item form replaces this one; carry focus to its first text field.
                 setTimeout(() => document.getElementById(fieldId("name"))?.focus(), 50);
               }}
@@ -299,25 +283,43 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
             <form ref={formRef} onSubmit={submit} className="panel-form" noValidate>
               <div className="panel-body stack">
                 <div aria-live="polite">
-                  {saved && (
+                  {saved && !saved.undone && (
                     <div className="saved-note" data-testid="saved-note">
                       <Icon name="check" />
                       <div>
                         <p>
-                          Saved <strong>{saved.name}</strong>, tag <span className="tag">{saved.tag}</span>
+                          Saved <strong>{saved.item.name}</strong>, tag <span className="tag">{saved.item.tag}</span>
                         </p>
                         <p className="saved-links">
-                          <Link href={`/inventory?highlight=${saved.id}`} data-saved-focus onClick={onClose}>
+                          <Link href={`/inventory?highlight=${saved.item.id}`} data-saved-focus onClick={onClose}>
                             View in list
                           </Link>
+                          {canUndo && (
+                            <button type="button" className="button quiet" onClick={undo} disabled={undoBusy}>
+                              {undoBusy ? "Undoing…" : "Undo"}
+                            </button>
+                          )}
                           {!showForm && (
                             <button type="button" className="button quiet" onClick={() => setShowForm(true)}>
                               Add another item
                             </button>
                           )}
-                          {savedCount > 1 && <span className="muted">{savedCount} added this session</span>}
                         </p>
+                        {savedCount > 1 && <p className="muted">{savedCount} added this session</p>}
                       </div>
+                    </div>
+                  )}
+                  {saved?.undone && (
+                    <div className="notice plain" data-testid="undone-note">
+                      <Icon name="info" />
+                      <span>
+                        Removed {saved.item.name}. Tag <span className="tag small">{saved.item.tag}</span> stays reserved and will not be reused.
+                      </span>
+                      {!showForm && (
+                        <button type="button" className="button quiet" onClick={() => setShowForm(true)}>
+                          Add another item
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -384,17 +386,11 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                           {labs[0]!.code} – {labs[0]!.name}
                         </p>
                       ) : (
-                        <select
-                          id={fieldId("labId")}
-                          value={draft.labId}
-                          onChange={(event) => update({ labId: event.target.value })}
-                          aria-invalid={Boolean(issueFor("labId"))}
-                          aria-describedby={describedBy("labId")}
-                        >
+                        <select id={fieldId("labId")} value={draft.labId} onChange={(event) => update({ labId: event.target.value })} aria-invalid={Boolean(issueFor("labId"))} aria-describedby={errorId("labId")}>
                           <option value="">Choose a lab</option>
-                          {labs.map((lab) => (
-                            <option key={lab.id} value={lab.id}>
-                              {lab.code} – {lab.name}
+                          {labs.map((entry) => (
+                            <option key={entry.id} value={entry.id}>
+                              {entry.code} – {entry.name}
                             </option>
                           ))}
                         </select>
@@ -416,16 +412,29 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                         enterKeyHint="done"
                         aria-required="true"
                         aria-invalid={Boolean(issueFor("name"))}
-                        aria-describedby={describedBy("name", true)}
+                        aria-describedby={[fieldId("name-hint"), errorId("name")].filter(Boolean).join(" ")}
                       />
                       <datalist id={fieldId("names")}>
                         {names.map((name) => (
                           <option key={name} value={name} />
                         ))}
                       </datalist>
-                      <span className="hint" id={fieldId("name-hint")}>
-                        Type a new name or pick one already in use.
+                      <span className="hint" id={fieldId("name-hint")} aria-live="polite">
+                        {!typed
+                          ? "Type a new name or pick one already in use."
+                          : nameIsNew
+                            ? `“${draft.name.trim()}” will be added as a new name.`
+                            : "This name is already in use. The item will share it."}
                       </span>
+                      {!typed && recent.length > 0 && (
+                        <div className="chips" role="group" aria-label="Names you used recently">
+                          {recent.map((name) => (
+                            <button key={name} type="button" className="chip" onClick={() => update({ name })}>
+                              {name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       {fieldError("name")}
                     </div>
 
@@ -435,14 +444,14 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                           <label className="label" htmlFor={fieldId("quantity")}>
                             Opening quantity
                           </label>
-                          <Stepper id={fieldId("quantity")} value={draft.openingQuantity} min={0} onChange={(value) => update({ openingQuantity: value })} describedBy={describedBy("quantity")} invalid={Boolean(issueFor("quantity"))} />
+                          <Stepper id={fieldId("quantity")} value={draft.openingQuantity} min={0} onChange={(value) => update({ openingQuantity: value })} describedBy={errorId("quantity")} invalid={Boolean(issueFor("quantity"))} />
                           {fieldError("quantity")}
                         </div>
                         <div className="field">
                           <label className="label" htmlFor={fieldId("stockUnit")}>
                             Stock unit
                           </label>
-                          <select id={fieldId("stockUnit")} value={draft.stockUnit} onChange={(event) => update({ stockUnit: event.target.value })} aria-describedby={describedBy("stockUnit")}>
+                          <select id={fieldId("stockUnit")} value={draft.stockUnit} onChange={(event) => update({ stockUnit: event.target.value })} aria-describedby={errorId("stockUnit")}>
                             {STOCK_UNITS.map((unit) => (
                               <option key={unit}>{unit}</option>
                             ))}
@@ -466,7 +475,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                             <label className="label" htmlFor={fieldId("quantity")}>
                               How many
                             </label>
-                            <Stepper id={fieldId("quantity")} value={draft.groupQuantity} min={1} onChange={(value) => update({ groupQuantity: value })} describedBy={describedBy("quantity")} invalid={Boolean(issueFor("quantity"))} />
+                            <Stepper id={fieldId("quantity")} value={draft.groupQuantity} min={1} onChange={(value) => update({ groupQuantity: value })} describedBy={errorId("quantity")} invalid={Boolean(issueFor("quantity"))} />
                             {fieldError("quantity")}
                           </div>
                         )}
@@ -476,32 +485,14 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
 
                     <details ref={detailsRef} className="optional">
                       <summary>Optional details</summary>
-                      <div className="stack">
-                        <TextField id={fieldId("tag")} label="Tag" hint="Leave blank to get the next tag for this lab." mono value={draft.tag} onChange={(tag) => update({ tag })} error={fieldError("tag")} describedBy={describedBy("tag", true)} hintId={fieldId("tag-hint")} />
-                        <TextField id={fieldId("location")} label="Location" value={draft.location} onChange={(location) => update({ location })} error={fieldError("location")} describedBy={describedBy("location")} />
-                        <TextField id={fieldId("model")} label="Model" value={draft.model} onChange={(model) => update({ model })} error={fieldError("model")} describedBy={describedBy("model")} />
-                        <TextField id={fieldId("serial")} label="Serial number" value={draft.serial} onChange={(serial) => update({ serial })} error={fieldError("serial")} describedBy={describedBy("serial")} />
-                        <TextField id={fieldId("purchaseDate")} label="Purchase date" type="date" value={draft.purchaseDate} onChange={(purchaseDate) => update({ purchaseDate })} error={fieldError("purchaseDate")} describedBy={describedBy("purchaseDate")} />
-                        <TextField id={fieldId("ipAddress")} label="IP address" hint="IPv4 or IPv6, for example 10.1.2.30." inputMode="text" value={draft.ipAddress} onChange={(ipAddress) => update({ ipAddress })} error={fieldError("ipAddress")} describedBy={describedBy("ipAddress", true)} hintId={fieldId("ipAddress-hint")} />
-                        <TextField id={fieldId("anydeskId")} label="AnyDesk ID" hint="The number shown in AnyDesk on that computer." value={draft.anydeskId} onChange={(anydeskId) => update({ anydeskId })} error={fieldError("anydeskId")} describedBy={describedBy("anydeskId", true)} hintId={fieldId("anydeskId-hint")} />
-                        <TextField id={fieldId("teachingUse")} label="Teaching use" value={draft.teachingUse} onChange={(teachingUse) => update({ teachingUse })} error={fieldError("teachingUse")} describedBy={describedBy("teachingUse")} />
-                        <TextField id={fieldId("coreRole")} label="Core-system role" hint="For example network switch, UPS or instructor PC." value={draft.coreRole} onChange={(coreRole) => update({ coreRole })} error={fieldError("coreRole")} describedBy={describedBy("coreRole", true)} hintId={fieldId("coreRole-hint")} />
-                        <fieldset className="field">
-                          <legend className="label">Computer specifications</legend>
-                          <div className="spec-grid">
-                            {SPEC_FIELDS.map(([key, label]) => (
-                              <TextField key={key} id={fieldId(`specs.${key}`)} label={label} value={draft.specs[key] ?? ""} onChange={(value) => update({ specs: { ...draft.specs, [key]: value } })} error={fieldError(`specs.${key}`)} describedBy={describedBy(`specs.${key}`)} />
-                            ))}
-                          </div>
-                        </fieldset>
-                        <div className="field">
-                          <label className="label" htmlFor={fieldId("notes")}>
-                            Notes
-                          </label>
-                          <textarea id={fieldId("notes")} rows={3} value={draft.notes} onChange={(event) => update({ notes: event.target.value })} aria-describedby={describedBy("notes")} />
-                          {fieldError("notes")}
-                        </div>
-                      </div>
+                      <OptionalFields
+                        values={draft}
+                        onChange={update}
+                        fieldId={fieldId}
+                        issueFor={issueFor}
+                        suggestSpecs={draft.kind === "equipment" && looksLikeComputer(draft.name)}
+                        tagHint={lab ? `Leave blank to get the next ${lab.code} tag.` : "Leave blank to get the next tag for this lab."}
+                      />
                     </details>
                   </>
                 )}
@@ -605,59 +596,5 @@ function FirstLab({ onCreated }: { onCreated: (lab: LabRef) => void }) {
         </button>
       </footer>
     </form>
-  );
-}
-
-function Stepper({ id, value, min, onChange, describedBy, invalid }: { id: string; value: number; min: number; onChange: (value: number) => void; describedBy?: string; invalid?: boolean }) {
-  const clamp = (next: number) => onChange(Math.max(min, Math.min(1_000_000, Math.trunc(Number.isFinite(next) ? next : min))));
-  return (
-    <div className="stepper">
-      <button type="button" className="button" onClick={() => clamp(value - 1)} aria-label="One fewer" disabled={value <= min}>
-        −
-      </button>
-      <input id={id} type="number" inputMode="numeric" min={min} step={1} value={value} onChange={(event) => clamp(event.target.valueAsNumber)} aria-describedby={describedBy} aria-invalid={invalid} />
-      <button type="button" className="button" onClick={() => clamp(value + 1)} aria-label="One more">
-        +
-      </button>
-    </div>
-  );
-}
-
-function TextField(props: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  hint?: string;
-  hintId?: string;
-  type?: string;
-  inputMode?: "text" | "numeric";
-  mono?: boolean;
-  error: React.ReactNode;
-  describedBy?: string;
-}) {
-  return (
-    <div className="field">
-      <label className="label" htmlFor={props.id}>
-        {props.label}
-      </label>
-      <input
-        id={props.id}
-        type={props.type ?? "text"}
-        inputMode={props.inputMode}
-        className={props.mono ? "mono" : undefined}
-        value={props.value}
-        onChange={(event) => props.onChange(event.target.value)}
-        autoComplete="off"
-        aria-invalid={Boolean(props.error)}
-        aria-describedby={props.describedBy}
-      />
-      {props.hint && (
-        <span className="hint" id={props.hintId}>
-          {props.hint}
-        </span>
-      )}
-      {props.error}
-    </div>
   );
 }
