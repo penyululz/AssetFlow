@@ -1,5 +1,7 @@
 "use client";
 
+import { useSaveSettled } from "@/lib/client/save";
+
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
@@ -81,6 +83,8 @@ export function ItemDetailScreen({ id }: { id: string }) {
     }
   }, [id]);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
   // Someone else assessed this item, changed its work or handed it out: what is shown here follows.
   useEffect(() => shell.onChanges((page) => (page.reload || page.changes.some((change) => change.entity === "item" && change.entityId === id)) && void load()), [shell, load, id]);
 

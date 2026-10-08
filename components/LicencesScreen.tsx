@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, post, read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
-import { saveFailureText, useKept } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { ItemRow, Licence, RefOption, Seat } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -61,6 +61,8 @@ export function LicencesScreen() {
     }
   }, [url]);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
   const loadLists = useCallback(() => {
     read<{ options: RefOption[] }>(`/api/reference?field=${[...FACETS.map(([key]) => key), "program_tags"].map((key) => `license.${key}`).join(",")}`)
       .then(({ options }) => {

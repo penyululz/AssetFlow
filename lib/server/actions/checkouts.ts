@@ -147,8 +147,8 @@ async function lockCheckout(tx: Tx, id: string, expectedVersion: number): Promis
   return found;
 }
 
-/** The one place units come back. Used by an ordinary return, a declined handover and an administrator's recovery. */
-async function takeBack(tx: Tx, actor: Actor, checkout: Locked, quantity: number, note: string | null, reason: "return" | "declined" | "recovery") {
+/** The one place a checkout's outstanding units are closed off: an ordinary return, a recovery by an administrator, or a loss. */
+async function takeBack(tx: Tx, actor: Actor, checkout: Locked, quantity: number, note: string | null, reason: "return" | "recovery" | "lost") {
   const outstanding = checkout.quantity - checkout.returned_quantity;
   if (checkout.status !== "active") throw conflict("ALREADY_RETURNED", "Everything on this checkout has already been returned.");
   if (quantity > outstanding) throw conflict("OVER_RETURN", `Only ${outstanding} ${outstanding === 1 ? "unit is" : "units are"} still out.`, [{ path: "quantity", message: `Only ${outstanding} still out.` }]);
@@ -202,49 +202,66 @@ export function parseCheckoutRespond(payload: unknown): RespondInput {
 /**
  * The person the item was handed to confirms they have it, or declines. A response belongs to one
  * checkout and is accepted only while that checkout is active and waiting: an old link or a repeated
- * click cannot touch a later checkout or apply twice. Declining returns the units through the same
- * code as any other return.
+ * click cannot touch a later checkout or apply twice. Declining disputes the handover; it does not
+ * return anything.
  */
 export async function runCheckoutRespond(tx: Tx, actor: Actor, input: RespondInput) {
   const checkout = await lockCheckout(tx, input.id, input.expectedVersion);
   if (checkout.recipient_user_id !== actor.id) throw forbidden("Only the person it was handed to can confirm or decline.");
   if (checkout.status !== "active" || checkout.acceptance !== "pending") throw conflict("NOT_PENDING", "This handover is no longer waiting for your answer.");
-  await tx.execute(sql`update checkouts set acceptance = ${input.decision}, acceptance_at = now(), acceptance_note = ${input.note} where id = ${checkout.id}`);
-  if (input.decision === "declined") await takeBack(tx, actor, { ...checkout, acceptance: "declined" }, checkout.quantity - checkout.returned_quantity, input.note, "declined");
+  // Declining is a statement by the recipient ("I do not have it" or "this is wrong"). It is not evidence that the
+  // units are back in the lab, so nothing is returned: they stay out, and not lendable, until the lab's staff
+  // record a real return or account for a loss.
+  await tx.execute(sql`update checkouts set acceptance = ${input.decision}, acceptance_at = clock_timestamp(), acceptance_note = ${input.note} where id = ${checkout.id}`);
   const giver = rows<{ checked_out_by: string; tag: string }>(await tx.execute(sql`select c.checked_out_by, i.tag from checkouts c join items i on i.id = c.item_id where c.id = ${checkout.id}`))[0]!;
-  await notify(tx, actor, giver.checked_out_by, "checkout", input.decision === "accepted" ? `${actor.name} confirmed receiving ${giver.tag}.` : `${actor.name} declined ${giver.tag}: ${input.note}. It is recorded as returned.`, "/checkouts", `checkout-response:${checkout.id}`);
+  await notify(tx, actor, giver.checked_out_by, "checkout", input.decision === "accepted" ? `${actor.name} confirmed receiving ${giver.tag}.` : `${actor.name} says they do not have ${giver.tag}, or that it is wrong. It is still recorded as out: find it and record its return, or account for it as lost. They wrote: ${input.note}`, "/checkouts", `checkout-response:${checkout.id}`);
   await audit(tx, actor, "checkout.respond", "checkout", checkout.id, checkout.lab_id, { decision: input.decision });
   return oneCheckout(tx, actor, checkout.id);
 }
 
 // ---- checkout.recover: an administrator closes a checkout nobody can return -
 
-export type RecoverInput = { id: string; expectedVersion: number; note: string };
+export type RecoverInput = { id: string; expectedVersion: number; disposition: "found" | "lost"; note: string };
 export function parseCheckoutRecover(payload: unknown): RecoverInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: FieldIssue[] = [];
   const note = text(source.note);
   if (!isUuid(source.id)) issues.push({ path: "id", message: "That checkout no longer exists." });
   if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: OUT_OF_DATE });
-  if (!note) issues.push({ path: "note", message: "Say what is known about where the units are." });
+  if (source.disposition !== "found" && source.disposition !== "lost") issues.push({ path: "disposition", message: "Say whether the units are back in the lab or are lost." });
+  if (!note) issues.push({ path: "note", message: source.disposition === "lost" ? "Say what is known about the loss." : "Say where the units were found and who checked." });
   if (issues.length) throw validation(issues);
-  return { id: source.id as string, expectedVersion: source.expectedVersion as number, note: note! };
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, disposition: source.disposition as RecoverInput["disposition"], note: note! };
 }
 
 /**
- * Closes a checkout whose recipient has left or cannot be traced, with a written explanation. It only
- * clears the custody record so the units can be handed out again; if the units are actually gone, that is
- * recorded separately by retiring the item or reducing its count.
+ * An administrator closes a checkout that cannot be returned by its recipient. It must say which of two
+ * things is true, and each has its consequence in the same transaction:
+ *  - found: the units are physically back in the lab. They become available again.
+ *  - lost: the units are gone. They are taken off the record at once (a single asset is marked lost; a
+ *    group's count is reduced), so they can never be handed out again.
+ * A note alone never puts units back into the lendable pool.
  */
 export async function runCheckoutRecover(tx: Tx, actor: Actor, input: RecoverInput) {
   requireAdministrator(actor, "close a checkout that cannot be returned normally");
-  const checkout = await lockCheckout(tx, input.id, input.expectedVersion);
+  const checkout = await lockCheckout(tx, input.id, input.expectedVersion); // also locks the item
   const quantity = checkout.quantity - checkout.returned_quantity;
-  await takeBack(tx, actor, checkout, quantity, input.note, "recovery");
-  await audit(tx, actor, "checkout.recover", "checkout", checkout.id, checkout.lab_id, { quantity, note: input.note });
+  await takeBack(tx, actor, checkout, quantity, input.note, input.disposition === "found" ? "recovery" : "lost");
+  if (input.disposition === "lost") {
+    const item = rows<{ quantity: number; tracking: string }>(await tx.execute(sql`select quantity, tracking from items where id = ${checkout.item_id}`))[0]!;
+    if (item.tracking === "group" && quantity < item.quantity) {
+      await tx.execute(sql`update items set quantity = quantity - ${quantity} where id = ${checkout.item_id}`);
+    } else {
+      // The single asset, or every unit of the group, is gone: the record is marked lost and leaves the lists.
+      await tx.execute(sql`update items set lifecycle = 'lost' where id = ${checkout.item_id}`);
+    }
+    await tx.execute(sql`
+      insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
+      values (${actor.id}, 'item.lost', 'item', ${checkout.item_id}, ${checkout.lab_id}, ${JSON.stringify({ checkoutId: checkout.id, quantity, note: input.note })}::jsonb)`);
+  }
+  await audit(tx, actor, "checkout.recover", "checkout", checkout.id, checkout.lab_id, { quantity, disposition: input.disposition, note: input.note });
   return oneCheckout(tx, actor, checkout.id);
 }
-
 // ---- requests ---------------------------------------------------------------
 
 export type RequestInput = { itemId: string; quantity: number; purpose: string | null; neededBy: string | null };
@@ -261,10 +278,8 @@ export function parseRequestCreate(payload: unknown): RequestInput {
 
 /** Asks for an item. Nothing is set aside: units are only taken out of the free pool when they are actually handed over. */
 export async function runRequestCreate(tx: Tx, actor: Actor, input: RequestInput) {
-  const item = rows<Item>(
-    await tx.execute(sql`select id, lab_id, quantity, tracking, kind, tag, (archived_at is null and lifecycle = 'active') as usable, false as in_transit from items where id = ${input.itemId}`),
-  )[0];
-  if (!item) throw notFound("That item no longer exists.");
+  // The item is locked, so its lab, its state and its count cannot change between this check and the insert.
+  const item = await lockItem(tx, input.itemId);
   await requireLabRead(tx, actor, item.lab_id);
   if (item.kind === "supply" || !item.usable) throw validation([{ path: "itemId", message: "This item cannot be requested." }]);
   if (input.quantity > item.quantity) throw validation([{ path: "quantity", message: `There are only ${item.quantity} of these.` }]);
@@ -288,10 +303,16 @@ export function parseRequestCancel(payload: unknown): RequestCancelInput {
 
 /** The requester withdraws a request, or the lab's staff decline what is left of it. What was already handed out stays handed out. */
 export async function runRequestCancel(tx: Tx, actor: Actor, input: RequestCancelInput) {
-  const request = rows<{ id: string; requester_id: string; lab_id: string; status: string; version: number }>(
-    await tx.execute(sql`select r.id, r.requester_id, i.lab_id, r.status, r.version from checkout_requests r join items i on i.id = r.item_id where r.id = ${input.id} for update of r`),
+  // Item first, then the request: the same order as handing out for a request. Rights are checked against the
+  // lab the locked item is in now, not one read before a move.
+  const pointer = rows<{ item_id: string }>(await tx.execute(sql`select item_id from checkout_requests where id = ${input.id}`))[0];
+  if (!pointer) throw notFound("That request no longer exists.");
+  const item = await lockItem(tx, pointer.item_id);
+  const found = rows<{ id: string; requester_id: string; status: string; version: number }>(
+    await tx.execute(sql`select id, requester_id, status, version from checkout_requests where id = ${input.id} for update`),
   )[0];
-  if (!request) throw notFound("That request no longer exists.");
+  if (!found) throw notFound("That request no longer exists.");
+  const request = { ...found, lab_id: item.lab_id };
   if (request.requester_id !== actor.id) {
     await requireLabWrite(tx, actor, request.lab_id);
     if (!input.note) throw validation([{ path: "note", message: "Say why the request is being declined." }]);

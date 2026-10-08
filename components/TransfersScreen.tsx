@@ -1,5 +1,7 @@
 "use client";
 
+import { useSaveSettled } from "@/lib/client/save";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write, type Issue } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
@@ -68,6 +70,8 @@ export function TransfersScreen() {
     }
   }, []);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
   useEffect(() => shell.onChanges(() => void load()), [shell, load]);
 
   const apply = (order: TransferOrder) => {

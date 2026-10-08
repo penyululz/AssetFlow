@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { ApiError, read } from "@/lib/client/api";
-import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
+import { clearDraft, getDraft, onDrafts, setDraft } from "@/lib/client/drafts";
 import { formatDateTime } from "@/lib/client/format";
-import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import type { Assessment, RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -76,6 +76,8 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
     }
   }, [item.id]);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
   const loadLists = useCallback(() => {
     read<{ options: RefOption[] }>("/api/reference?field=functional_condition,physical_condition,required_actions,issue_types,recommendation,priority")
       .then(({ options }) => {
@@ -95,10 +97,15 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
   const amending = requested?.current ? requested : undefined;
   const replacement = requested ? current.find((entry) => entry.chainId === requested.chainId) : undefined;
   const oldKey = `assess:amend:${open?.amend ?? ""}`;
-  const unsettled = getDraft(shell.user.id, `${oldKey}#request`) !== undefined;
+  const unsettled = useSyncExternalStore(onDrafts, () => getDraft(shell.user.id, `${oldKey}#request`) !== undefined, () => false);
 
   /** Carries the unsaved amendment over to the revision that replaced the one it was started from. */
   function resumeOn(target: Assessment) {
+    // An amendment already being written on the current revision is never overwritten by this one.
+    if (getDraft(shell.user.id, `assess:amend:${target.id}`) !== undefined || getDraft(shell.user.id, `assess:amend:${target.id}#request`) !== undefined) {
+      shell.toast({ message: "You already have an unsaved amendment of the current revision. Discard this one to go back to it, or finish that one first." });
+      return;
+    }
     const draft = getDraft(shell.user.id, oldKey);
     if (draft !== undefined) setDraft(shell.user.id, `assess:amend:${target.id}`, draft);
     clearDraft(shell.user.id, oldKey);
@@ -180,10 +187,22 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
         <section className="card stack" role="alert" data-testid="stale-amendment">
           <h2>The revision you were amending has been replaced</h2>
           <p>
-            {requested ? `${requested.ref}, revision ${requested.revision},` : "That assessment"} was amended by someone else after you started. What you entered is kept and has not been saved.
+            {requested ? `${requested.ref}, revision ${requested.revision},` : "That assessment"} has been amended since you started. {unsettled ? "What you entered is kept." : "What you entered is kept and has not been saved."}
             {replacement ? ` The current revision is ${replacement.revision}, by ${replacement.assessor}; it is shown below.` : ""}
           </p>
-          {unsettled && <p className="muted">A save from your amendment has not been confirmed yet, so it cannot be moved or discarded for now. Reload this page in a moment.</p>}
+          {unsettled && (
+            <AmendmentRecovery
+              key={oldKey}
+              formKey={oldKey}
+              onSaved={(assessment) => {
+                setSaved(assessment);
+                if (getDraft(shell.user.id, oldKey) === undefined) openKept.clear();
+                void load();
+                onChanged();
+              }}
+              onSettled={load}
+            />
+          )}
           <div className="actions">
             {replacement && (
               <button type="button" className="button primary" onClick={() => resumeOn(replacement)} disabled={unsettled}>
@@ -538,3 +557,45 @@ function AssessmentForm({ item, lists, latest, amending, onCancel, onSaved, onSt
 }
 
 export { saveFailureText };
+/**
+ * Settles a save of an amendment whose form can no longer be shown, because the revision it was made on has
+ * been replaced (possibly by that very save). It sends again exactly the request that was sent, under the
+ * same identity, so the host answers with what happened to it: nothing is rebuilt from the newer revision.
+ */
+function AmendmentRecovery({ formKey, onSaved, onSettled }: { formKey: string; onSaved: (assessment: Assessment) => void; onSettled: () => void }) {
+  const shell = useShell();
+  const saver = useSaver(shell.user.id, formKey);
+  const userId = shell.user.id;
+  async function check() {
+    const kept = {
+      raw: () => getDraft(userId, formKey),
+      clear: () => clearDraft(userId, formKey),
+      clearIf: (submitted: unknown) => (getDraft(userId, formKey) === submitted ? (clearDraft(userId, formKey), true) : false),
+    };
+    const outcome = await saver.retry<{ assessment: Assessment }>(kept);
+    if (!outcome) return;
+    if (outcome.ok) {
+      shell.toast({ message: `Your amendment had been saved, as ${outcome.result.assessment.ref}, revision ${outcome.result.assessment.revision}.${outcome.keptNewer ? " What you typed after saving is still here, unsaved." : ""}` });
+      onSaved(outcome.result.assessment);
+    } else if (!(outcome.failure instanceof ApiError && outcome.failure.code === "EARLIER_SAVE")) {
+      if (getDraft(userId, `${formKey}#request`) === undefined) shell.toast({ message: `Your amendment was not saved: ${saveFailureText(outcome.failure)} What you entered is kept.` });
+      onSettled();
+    }
+  }
+  return (
+    <div className="stack" data-testid="amendment-recovery">
+      {saver.state === "earlier" ? (
+        saver.problem
+      ) : (
+        <>
+          <p>It is not known yet whether your own save of this amendment went through. It may be the amendment that replaced the revision. Check before doing anything else: exactly the same request is sent, so it cannot be applied twice.</p>
+          <div className="actions">
+            <button type="button" className="button primary" onClick={() => void check()} disabled={saver.busy}>
+              {saver.busy ? "Checking…" : "Check whether my amendment was saved"}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

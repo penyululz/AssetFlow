@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import { formatDate } from "@/lib/client/format";
-import { saveFailureText, useKept } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { ItemRow, Seat } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -34,6 +34,8 @@ export function PartsPanel({ item, canWrite, onChanged }: { item: Target; canWri
     }
   }, [item.id]);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
   const done = (message: string) => {
     openKept.clear();
     shell.toast({ message });

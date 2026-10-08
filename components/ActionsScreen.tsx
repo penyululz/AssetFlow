@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, read } from "@/lib/client/api";
-import { useKept, useSaver, type DraftHandle } from "@/lib/client/save";
+import { type DraftHandle, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { IssueSummary, RefOption, TrackedIssue, WorkOrder } from "@/lib/client/types";
 import { COMPLETED, NEEDS_REASON, REOPEN_TO, TRANSITIONS } from "@/lib/client/work-status";
@@ -68,6 +68,8 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
     }
   }, [issuesUrl, ordersUrl]);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
 
   /** The lists come 100 at a time. The counts at the top are of everything, so they do not depend on how much is shown. */
   async function showMore(which: "issues" | "orders") {

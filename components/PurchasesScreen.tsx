@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
-import { saveFailureText, useKept } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { ItemRow, Purchase } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -50,6 +50,8 @@ export function PurchasesScreen() {
     }
   }, [url]);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
   async function showMore() {
     if (!data?.nextCursor) return;
     try {

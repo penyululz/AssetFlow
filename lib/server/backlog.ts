@@ -49,6 +49,11 @@ export async function reconcile(tx: Tx, labId: string, from: string, to: string)
   /** The lab an item was in at an instant; null before it existed. */
   const labAt = (itemId: string, instant: number) => (staysOf.get(itemId) ?? []).find((stay) => stay.from <= instant && (stay.to === null || instant < stay.to))?.labId ?? null;
   const here = (itemId: string, instant: number) => labAt(itemId, instant) === labId;
+  /**
+   * The lab an item was in just BEFORE an instant. Period boundaries ask "what was open just before": the lab
+   * has to be asked the same way, or a move that happens exactly on a boundary is counted on both sides of it.
+   */
+  const hereBefore = (itemId: string, instant: number) => ((staysOf.get(itemId) ?? []).find((stay) => stay.from < instant && (stay.to === null || stay.to >= instant))?.labId ?? null) === labId;
   /** Instants within the period at which the item entered (+1) or left (-1) this lab. */
   const moves = (itemId: string) => {
     const list: { at: number; direction: 1 | -1 }[] = [];
@@ -96,14 +101,13 @@ export async function reconcile(tx: Tx, labId: string, from: string, to: string)
       else line.resolved += 1;
     }
     for (const move of moves(issue.itemId)) {
-      // "<=" on existence: an item that arrives at the very instant its issue starts to count arrives with it open.
-      const open = issue.exists <= move.at && events.filter((event) => event.at <= move.at).at(-1)?.kind !== "resolved";
-      if (!open || (line.raised && move.at === issue.exists)) continue;
+      const open = openBefore(move.at);
+      if (!open) continue;
       if (move.direction === 1) line.movedIn += 1;
       else line.movedOut += 1;
     }
-    const openAtStart = openBefore(start) && here(issue.itemId, start);
-    const openAtEnd = openBefore(end) && here(issue.itemId, end - 1);
+    const openAtStart = openBefore(start) && hereBefore(issue.itemId, start);
+    const openAtEnd = openBefore(end) && hereBefore(issue.itemId, end);
     if (openAtStart) issues.opening += 1;
     if (line.raised) issues.raised += 1;
     issues.reopened += line.reopened;
@@ -150,13 +154,13 @@ export async function reconcile(tx: Tx, labId: string, from: string, to: string)
       if (finished(event.fromKey) && !finished(event.toKey)) line.reopened += 1;
     }
     for (const move of moves(order.itemId)) {
-      const open = order.created <= move.at && !finished(events.filter((event) => event.at <= move.at).at(-1)?.toKey);
-      if (!open || (line.created && move.at === order.created)) continue;
+      const open = openBefore(move.at);
+      if (!open) continue;
       if (move.direction === 1) line.movedIn += 1;
       else line.movedOut += 1;
     }
-    const openAtStart = openBefore(start) && here(order.itemId, start);
-    const openAtEnd = openBefore(end) && here(order.itemId, end - 1);
+    const openAtStart = openBefore(start) && hereBefore(order.itemId, start);
+    const openAtEnd = openBefore(end) && hereBefore(order.itemId, end);
     const overdueAtEnd = openAtEnd && order.dueDate !== null && order.dueDate < to;
     if (openAtStart) workOrders.opening += 1;
     if (line.created) workOrders.created += 1;

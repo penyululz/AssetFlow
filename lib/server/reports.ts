@@ -186,12 +186,17 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
   if (assumed > 0) {
     warnings.push({ step: 1, message: `For ${assumed} ${assumed === 1 ? "item" : "items"}, which lab held it and how many units it had on this date are assumed from today's record: the date is before changes to items were kept.` });
   }
+  // Everything the stored report will say, in a fixed order: the lab, every item as it is named and described,
+  // every result with who recorded it and when, issues, work, activity, the checklist with its answers.
+  // Left out on purpose: the time the preview was generated and the moving "now" of the equipment list.
   const facts = {
-    rows: week.rows.map((row) => [row.item.id, row.item.quantity, row.departed, (row.current?.groups ?? []).map((entry) => [entry.quantity, entry.presence, entry.condition, entry.note])]),
+    lab: week.lab,
+    weekEnding,
+    rows: week.rows.map((row) => ({ item: row.item, departed: row.departed, since: row.since ?? null, assumed: row.assumed ?? false, over: row.overQuantity, unchecked: row.uncheckedQuantity, current: row.current })),
     issues: openIssues,
     workOrders,
     activity,
-    checklist: checklist && [checklist.templateId, checklist.items.map((item) => [item.key, item.result, item.note])],
+    checklist,
     declared: state.no_incidents_declared,
   };
   const token = createHash("sha256").update(JSON.stringify(facts)).digest("hex");

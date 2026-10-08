@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import { todayIn } from "@/lib/domain/weeks";
-import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import type { Checkout, CheckoutRequest } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -21,10 +21,10 @@ const ACCEPTANCE: Record<Checkout["acceptance"], { label: string; tone: string }
   not_required: null,
   pending: { label: "Waiting for them to confirm receipt", tone: "info" },
   accepted: { label: "Receipt confirmed", tone: "good" },
-  declined: { label: "Declined by the recipient", tone: "warn" },
+  declined: { label: "Receipt disputed by the recipient: needs sorting out", tone: "bad" },
   cancelled: { label: "Returned before it was confirmed", tone: "muted" },
 };
-const RETURN_REASON = { return: "Returned", declined: "Declined and returned", recovery: "Closed by an administrator" } as const;
+const RETURN_REASON = { return: "Returned", declined: "Declined and returned", recovery: "Found and put back, by an administrator", lost: "Written off as lost, by an administrator" } as const;
 const units = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 
 /**
@@ -54,6 +54,8 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
     }
   }, [url]);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
 
   async function showMore() {
     if (!data?.nextCursor) return;
@@ -107,7 +109,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
                   {entry.dueDate ? ` Due back ${formatDate(entry.dueDate)}.` : ""}
                 </p>
                 {open?.kind === "decline" && open.id === entry.id ? (
-                  <NoteForm formKey={`custody:decline:${entry.id}`} title={`Decline ${entry.ref}`} label="Why are you declining?" button="Decline and return it" action="checkout.respond" payload={(note) => ({ id: entry.id, expectedVersion: entry.version, decision: "declined", note })} onCancel={() => setOpen(null)} onStale={load} onSaved={() => done(`Declined ${entry.ref}. It is recorded as returned.`)} />
+                  <NoteForm formKey={`custody:decline:${entry.id}`} title={`You do not have ${entry.tag}, or it is wrong`} label="What is wrong?" hint="This tells the lab. The item stays recorded as out until the lab finds it and records its return, or accounts for it." button="Tell the lab" action="checkout.respond" payload={(note) => ({ id: entry.id, expectedVersion: entry.version, decision: "declined", note })} onCancel={() => setOpen(null)} onStale={load} onSaved={() => done(`The lab has been told. ${entry.tag} stays recorded as out until they sort it out.`)} />
                 ) : (
                   <ConfirmButtons entry={entry} onDecline={() => setOpen({ kind: "decline", id: entry.id })} onStale={load} onSaved={() => done(`Confirmed that you have ${entry.tag}.`)} />
                 )}
@@ -137,8 +139,16 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
             Show returned as well
           </label>
         )}
-        {open?.kind === "handout" && item && data && (
-          <HandoutForm item={item} free={free} people={data.people} request={openRequests.find((entry) => entry.id === open.requestId)} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Handed ${saved.quantity > 1 ? `${units(saved.quantity)} of ` : ""}${item.tag} to ${saved.recipient}.`)} />
+        {open?.kind === "handout" && open.requestId && data && !openRequests.some((entry) => entry.id === open.requestId) && (
+          <p className="notice" role="alert">
+            <Icon name="info" /> That request has been fulfilled or cancelled, so nothing can be handed out for it.
+            <button type="button" className="button quiet" onClick={() => setOpen(null)}>
+              Close
+            </button>
+          </p>
+        )}
+        {open?.kind === "handout" && item && data && (!open.requestId || openRequests.some((entry) => entry.id === open.requestId)) && (
+          <HandoutForm key={`handout:${item.id}:${open.requestId ?? "new"}`} item={item} free={free} people={data.people} request={openRequests.find((entry) => entry.id === open.requestId)} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Handed ${saved.quantity > 1 ? `${units(saved.quantity)} of ` : ""}${item.tag} to ${saved.recipient}.`)} />
         )}
         {data === null ? (
           <div className="skeleton" role="status" aria-busy="true" aria-label="Loading checkouts" />
@@ -203,7 +213,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
                   {open?.id === entry.id && open.kind === "return" ? (
                     <ReturnForm entry={entry} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(saved.status === "returned" ? `${entry.ref} returned.` : `${entry.ref}: ${units(saved.outstanding)} still out.`)} />
                   ) : open?.id === entry.id && open.kind === "recover" ? (
-                    <NoteForm formKey={`custody:recover:${entry.id}`} title={`Close ${entry.ref} without a return`} label="What is known about where the units are" hint="Use this only when the recipient cannot return it, for example because they have left. It frees the record; if the units are gone, retire the item or reduce its count separately." button="Close checkout" action="checkout.recover" payload={(note) => ({ id: entry.id, expectedVersion: entry.version, note })} onCancel={() => setOpen(null)} onStale={load} onSaved={() => done(`${entry.ref} closed.`)} />
+                    <RecoverForm entry={entry} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(saved.returns.at(-1)?.reason === "lost" ? `${entry.ref} closed. The missing units have been taken off the record.` : `${entry.ref} closed. The units are available again.`)} />
                   ) : (
                     entry.status === "active" &&
                     canWrite && (
@@ -212,8 +222,8 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
                           Record return
                         </button>
                         {isAdmin && (
-                          <button type="button" className="button small quiet" onClick={() => setOpen({ kind: "recover", id: entry.id })} aria-label={`Close ${entry.ref} without a return`}>
-                            Close without a return
+                          <button type="button" className="button small quiet" onClick={() => setOpen({ kind: "recover", id: entry.id })} aria-label={`Close ${entry.ref}: found or lost`}>
+                            It cannot be returned normally
                           </button>
                         )}
                       </div>
@@ -573,6 +583,71 @@ function NoteForm({ formKey, title, label, hint, button, action, payload, onCanc
         <button
           type="button"
           className="button quiet"
+          onClick={() => {
+            form.abandon();
+            onCancel();
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** An administrator closes a checkout its recipient cannot return, saying which is true: the units are back, or they are lost. */
+function RecoverForm({ entry, onCancel, onSaved, onStale }: { entry: Checkout; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
+  const form = useForm(`custody:recover:${entry.id}`, { disposition: "" as "" | "found" | "lost", note: "" });
+  const value = form.value;
+  const id = `recover-${entry.id}`;
+  return (
+    <form
+      className="stack inset"
+      noValidate
+      data-testid="recover-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void form.save<{ checkout: Checkout }>("checkout.recover", { id: entry.id, expectedVersion: entry.version, disposition: value.disposition, note: value.note }, (result) => onSaved(result.checkout), onStale);
+      }}
+    >
+      <h3>
+        {entry.ref} cannot be returned by {entry.recipient}
+      </h3>
+      <fieldset className="segmented">
+        <legend className="label">
+          What is true of the {entry.outstanding > 1 ? `${entry.outstanding} units` : "item"}?
+        </legend>
+        <label>
+          <input type="radio" name={id} checked={value.disposition === "found"} onChange={() => form.set({ ...value, disposition: "found" })} />
+          <span>Found: physically back in the lab</span>
+        </label>
+        <label>
+          <input type="radio" name={id} checked={value.disposition === "lost"} onChange={() => form.set({ ...value, disposition: "lost" })} />
+          <span>Lost: cannot be found</span>
+        </label>
+      </fieldset>
+      <p className="hint">
+        {value.disposition === "lost"
+          ? "The missing units are taken off the record now: a single item is marked lost, a group is reduced by the number missing. They cannot be handed out again."
+          : value.disposition === "found"
+            ? "The units become available to hand out again. Choose this only if someone has seen them in the lab."
+            : "Choose one. A note alone does not put anything back into use."}
+      </p>
+      <div className="field">
+        <label className="label" htmlFor={`${id}-note`}>
+          {value.disposition === "lost" ? "What is known about the loss" : "Where they were found, and who checked"}
+        </label>
+        <input id={`${id}-note`} type="text" value={value.note} onChange={(event) => form.set({ ...value, note: event.target.value })} autoComplete="off" />
+      </div>
+      {form.problem}
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy || !value.disposition}>
+          {form.busy ? "Saving…" : value.disposition === "lost" ? "Write off as lost" : "Record as found"}
+        </button>
+        <button
+          type="button"
+          className="button quiet"
+          disabled={form.busy}
           onClick={() => {
             form.abandon();
             onCancel();

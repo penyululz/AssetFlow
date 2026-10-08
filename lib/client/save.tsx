@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError, definitelyRejected, hasUnsettledSave, newRequestId, write } from "./api";
-import { clearDraft, getDraft, setDraft } from "./drafts";
+import { clearDraft, getDraft, onDrafts, setDraft } from "./drafts";
 
 export const UNKNOWN_OUTCOME = "Could not confirm whether this was saved. What you entered is kept. Try again: exactly the same request is sent, so it cannot be applied twice.";
 
@@ -38,31 +38,24 @@ export type DraftHandle = { raw: () => unknown; clearIf: (submitted: unknown) =>
  * Form values that survive leaving the screen. They live in the in-memory draft store under a stable key,
  * so switching step, opening another page or a failed save does not lose them. `dirty` is true while
  * there is something unsaved; when it is false the form shows `fresh`, the latest values from the host.
+ *
+ * The component reads the store itself, not a private copy: every form looking at the same key, including
+ * one that was closed and opened again while a save was running, sees the same draft and sees it cleared.
  * Draft values are never changed in place: every edit stores a new value.
  */
 export function useKept<T>(userId: string, key: string, fresh: T): Kept<T> {
-  const [kept, setKept] = useState<T | undefined>(() => getDraft<T>(userId, key));
+  const kept = useSyncExternalStore(onDrafts, () => getDraft<T>(userId, key), () => undefined);
   const dirty = kept !== undefined;
   return {
     value: dirty ? kept : fresh,
     dirty,
-    set(next: T) {
-      setDraft(userId, key, next);
-      setKept(next);
-    },
-    clear() {
-      clearDraft(userId, key);
-      setKept(undefined);
-    },
+    set: (next: T) => setDraft(userId, key, next),
+    clear: () => clearDraft(userId, key),
     raw: () => getDraft<T>(userId, key),
     clearIf(submitted) {
-      if (getDraft<T>(userId, key) !== submitted) {
-        // Something was typed after the save started. Show it, and leave it unsaved.
-        setKept(getDraft<T>(userId, key));
-        return false;
-      }
+      // Something was typed after the save started: it stays, unsaved.
+      if (getDraft<T>(userId, key) !== submitted) return false;
       clearDraft(userId, key);
-      setKept(undefined);
       return true;
     },
   };
@@ -70,11 +63,27 @@ export function useKept<T>(userId: string, key: string, fresh: T): Kept<T> {
 
 export type Outcome<T> = { ok: true; result: T; /** True when entries made during the save are still in the form, unsaved. */ keptNewer: boolean } | { ok: false; failure: unknown };
 
-/** What is remembered about a save that has been started and not definitely finished. */
-type Slot = { requestId: string; state: "pending" | "unknown" | "earlier"; saved?: unknown };
+/**
+ * What is remembered about a save that has been started and not definitely finished. It holds the request's
+ * identity AND exactly what was sent, so the very same request can be sent again from any screen, even one
+ * that no longer has the form that produced it.
+ */
+type Slot = { requestId: string; state: "pending" | "unknown" | "earlier"; action: string; payload: unknown; /** The draft as it was when this was sent. */ draft?: unknown; saved?: unknown };
 
 /** Saves that are on their way, by slot. Module-level, so a form that is closed and opened again finds its own save still running. */
 const inFlight = new Map<string, Promise<Outcome<unknown>>>();
+/** Slots whose save is being prepared and has not been sent yet. */
+const preparing = new Set<string>();
+/** Told whenever a save finishes successfully, so lists can show what was saved even if the form that saved it has gone. */
+const settledListeners = new Set<() => void>();
+
+/** Runs `refresh` after any save from this browser tab succeeds. For screens that list what forms save. */
+export function useSaveSettled(refresh: () => void) {
+  useEffect(() => {
+    settledListeners.add(refresh);
+    return () => void settledListeners.delete(refresh);
+  }, [refresh]);
+}
 
 /** Something went wrong before anything was sent (for example the week could not be opened). Nothing was saved. */
 class NotSent extends Error {
@@ -86,73 +95,49 @@ class NotSent extends Error {
 /**
  * One save button's request identity, for the whole life of the save.
  *
- *  - The request ID is written to the draft store BEFORE anything is sent, so leaving the screen while
- *    the save is on its way and coming back finds the same ID (and the same running save), never a new one.
- *  - The ID changes only when the host has given a definite answer: saved, or refused.
- *  - While the outcome is unknown the same request is retried; the form cannot be discarded or pointed
- *    at a new ID.
- *  - If it turns out an earlier attempt had already been saved (EARLIER_SAVE), that is said, with the
- *    saved record's reference, and it stays said after leaving and returning. Nothing further is sent
- *    until the person explicitly chooses to save what is in the form as a separate change.
+ * Everything that matters is in the draft store, under `{key}#request`, not in the component:
+ *  - the request ID and the exact request are written there BEFORE anything is sent;
+ *  - the entry is removed only when the host has given a definite answer (saved, or refused);
+ *  - every component that uses the same key reads the same entry, so a form that is closed and opened
+ *    again while its save is running shows that save, and after it finishes starts with a new identity,
+ *    exactly as the form that started it does;
+ *  - a different key is a different entry, so a form re-used for another record never carries the first one's identity.
+ * While the outcome is unknown the same request is retried and the form cannot be discarded.
+ * If it turns out an earlier attempt had already been saved (EARLIER_SAVE), that is said, with the saved
+ * record's reference, and stays said until the person explicitly chooses to save what is in the form as a
+ * separate change.
  */
 export function useSaver(userId: string, key: string) {
-  const slot = `${key}#request`;
-  const flight = `${userId}|${slot}`;
-  const stored = useRef(getDraft<Slot>(userId, slot));
-  const requestId = useRef(stored.current?.requestId ?? newRequestId());
-  const starting = useRef(false);
-  const [busy, setBusy] = useState(() => inFlight.has(flight));
-  const [state, setState] = useState<"idle" | "unknown" | "earlier">(() => (stored.current?.state === "earlier" ? "earlier" : stored.current && !inFlight.has(flight) ? "unknown" : "idle"));
-  const [error, setError] = useState<string | null>(() => (stored.current && !inFlight.has(flight) && stored.current.state !== "earlier" ? UNKNOWN_OUTCOME : null));
-  const [saved, setSaved] = useState<unknown>(stored.current?.saved);
+  const slotKey = `${key}#request`;
+  const flight = `${userId}|${slotKey}`;
+  const slot = useSyncExternalStore(onDrafts, () => getDraft<Slot>(userId, slotKey), () => undefined);
+  // A refusal belongs to the key it happened under; it is not shown if the component is now on another record.
+  const [refusal, setRefusal] = useState<{ key: string; text: string } | null>(null);
+  const [, repaint] = useState(0);
 
-  /** Brings the visible state in line with how an attempt ended. */
-  const settle = (outcome: Outcome<unknown>) => {
-    setBusy(false);
-    if (outcome.ok) {
-      setState("idle");
-      setError(null);
-      return;
-    }
-    const failure = outcome.failure instanceof NotSent ? outcome.failure.reason : outcome.failure;
-    if (failure instanceof ApiError && failure.code === "EARLIER_SAVE") {
-      setState("earlier");
-      setSaved(failure.saved);
-      setError(null);
-    } else {
-      setState(outcome.failure instanceof NotSent || definitelyRejected(failure) ? "idle" : "unknown");
-      setError(saveFailureText(failure));
-    }
-  };
-
-  // The form was closed while its save was on its way and has been opened again: follow that same save.
-  useEffect(() => {
-    const running = inFlight.get(flight);
-    if (!running) return;
-    let live = true;
-    void running.then((outcome) => live && settle(outcome));
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flight]);
-
-  const blocked = () => starting.current || inFlight.has(flight) || hasUnsettledSave(requestId.current) || getDraft<Slot>(userId, slot) !== undefined;
+  // "pending" is read from the store, not from `inFlight`, so a form opened again mid-save sees the save end at the same moment its starter does.
+  const running = preparing.has(flight) || slot?.state === "pending";
+  const busy = running;
+  const state: "idle" | "unknown" | "earlier" = !slot ? "idle" : slot.state === "earlier" ? "earlier" : running ? "idle" : "unknown";
+  const error = state === "unknown" ? UNKNOWN_OUTCOME : refusal?.key === slotKey && !busy ? refusal.text : null;
 
   /**
    * Saves. `payload` may be a function, for a save that first has to prepare something (it runs inside the
    * same guarded attempt, so a second click cannot start another). With `kept`, the draft is cleared on
    * success only if it is still what was submitted.
    */
-  async function save<T>(action: string, payload: unknown | (() => Promise<unknown>), kept?: DraftHandle): Promise<Outcome<T>> {
-    const running = inFlight.get(flight);
-    if (starting.current || running) return (running ?? Promise.resolve({ ok: false, failure: new NotSent(new Error("A save is already on its way.")) })) as Promise<Outcome<T>>;
-    if (state === "earlier") return { ok: false, failure: new ApiError(409, "EARLIER_SAVE", "", null, []) };
-    starting.current = true;
-    setBusy(true);
-    setError(null);
-    const attemptId = requestId.current;
-    const submitted = kept?.raw();
+  async function save<T>(action: string, payload: unknown | (() => Promise<unknown>), kept?: DraftHandle, resent?: { draft: unknown }): Promise<Outcome<T>> {
+    const already = inFlight.get(flight);
+    if (already) return already as Promise<Outcome<T>>;
+    if (preparing.has(flight)) return { ok: false, failure: new Error("A save is already on its way.") };
+    const before = getDraft<Slot>(userId, slotKey);
+    if (before?.state === "earlier") return { ok: false, failure: new ApiError(409, "EARLIER_SAVE", "", null, [], before.saved) };
+    preparing.add(flight);
+    setRefusal(null);
+    repaint((count) => count + 1);
+    // An unknown outcome keeps its identity; otherwise this is a new request.
+    const attemptId = before?.requestId ?? newRequestId();
+    const submitted = resent ? resent.draft : kept?.raw();
     const attempt = (async (): Promise<Outcome<T>> => {
       try {
         let body: unknown;
@@ -161,57 +146,67 @@ export function useSaver(userId: string, key: string) {
         } catch (reason) {
           throw new NotSent(reason);
         }
-        // Remembered before the request leaves, so the identity survives whatever happens to this screen.
-        setDraft<Slot>(userId, slot, { requestId: attemptId, state: "pending" });
+        // Remembered before the request leaves, so the identity and the request survive whatever happens to this screen.
+        setDraft<Slot>(userId, slotKey, { requestId: attemptId, state: "pending", action, payload: body, draft: submitted });
         const result = await write<T>(action, body, attemptId);
-        if (getDraft<Slot>(userId, slot)?.requestId === attemptId) clearDraft(userId, slot);
-        if (requestId.current === attemptId) requestId.current = newRequestId();
+        clearDraft(userId, slotKey);
         return { ok: true, result, keptNewer: kept ? !kept.clearIf(submitted) : false };
       } catch (failure) {
         if (failure instanceof NotSent) return { ok: false, failure };
+        const sent = getDraft<Slot>(userId, slotKey);
         if (failure instanceof ApiError && failure.code === "EARLIER_SAVE") {
-          setDraft<Slot>(userId, slot, { requestId: attemptId, state: "earlier", saved: failure.saved });
+          setDraft<Slot>(userId, slotKey, { requestId: attemptId, state: "earlier", action: sent?.action ?? action, payload: sent?.payload, draft: submitted, saved: failure.saved });
         } else if (definitelyRejected(failure)) {
-          if (getDraft<Slot>(userId, slot)?.requestId === attemptId) clearDraft(userId, slot);
-          if (requestId.current === attemptId) requestId.current = newRequestId();
+          clearDraft(userId, slotKey);
         } else {
-          setDraft<Slot>(userId, slot, { requestId: attemptId, state: "unknown" });
+          setDraft<Slot>(userId, slotKey, { requestId: attemptId, state: "unknown", action: sent?.action ?? action, payload: sent?.payload, draft: submitted });
         }
         return { ok: false, failure };
       }
     })();
     inFlight.set(flight, attempt as Promise<Outcome<unknown>>);
+    preparing.delete(flight);
     const outcome = await attempt;
     inFlight.delete(flight);
-    starting.current = false;
-    settle(outcome as Outcome<unknown>);
+    const reason = !outcome.ok && outcome.failure instanceof NotSent ? outcome.failure.reason : !outcome.ok ? outcome.failure : null;
+    if (!outcome.ok && (outcome.failure instanceof NotSent || definitelyRejected(reason))) setRefusal({ key: slotKey, text: saveFailureText(reason) });
+    repaint((count) => count + 1);
+    if (outcome.ok) settledListeners.forEach((listener) => listener());
     // Callers see the real reason, not the wrapper.
     return !outcome.ok && outcome.failure instanceof NotSent ? { ok: false, failure: outcome.failure.reason } : outcome;
   }
 
   /**
-   * Drops the form's entries and starts a fresh request identity. Refused (returns false, and nothing is
-   * dropped) while a save is on its way, its outcome is unknown, or an earlier save is waiting to be looked at:
-   * in those cases the form can be closed, and everything is still there when it is opened again.
+   * Sends again exactly what was sent before, under the same identity: never a payload rebuilt from what the
+   * screen shows now. For a save whose outcome is not known, from any screen, with or without its form.
+   * With `kept`, the draft is cleared on success only if it is still the one that was sent.
+   */
+  function retry<T>(kept?: DraftHandle): Promise<Outcome<T>> | null {
+    const stored = getDraft<Slot>(userId, slotKey);
+    return stored && stored.state !== "earlier" ? save<T>(stored.action, stored.payload, kept, { draft: stored.draft }) : null;
+  }
+
+  const blocked = () => preparing.has(flight) || inFlight.has(flight) || getDraft<Slot>(userId, slotKey) !== undefined || (slot ? hasUnsettledSave(slot.requestId) : false);
+
+  /**
+   * Drops the form's entries. Refused (returns false, and nothing is dropped) while a save is on its way,
+   * its outcome is unknown, or an earlier save is waiting to be looked at: in those cases the form can be
+   * closed, and everything is still there when it is opened again.
    */
   function discard(kept?: DraftHandle): boolean {
     if (blocked()) return false;
     kept?.clear();
-    requestId.current = newRequestId();
-    setError(null);
+    setRefusal(null);
     return true;
   }
 
   /** The person has seen that an earlier attempt was saved and wants what is in the form saved as well, as a separate change. */
   function startAnother() {
-    clearDraft(userId, slot);
-    requestId.current = newRequestId();
-    setState("idle");
-    setSaved(undefined);
-    setError(null);
+    clearDraft(userId, slotKey);
+    setRefusal(null);
   }
 
-  const ref = refIn(saved);
+  const ref = refIn(slot?.saved);
   const problem: ReactNode =
     state === "earlier" ? (
       <div className="notice" role="alert" data-testid="earlier-save">
@@ -230,5 +225,17 @@ export function useSaver(userId: string, key: string) {
       </p>
     ) : null;
 
-  return { busy, error, state, save, setError, discard, startAnother, requestId, problem, canDiscard: !busy && state === "idle" };
+  return {
+    busy,
+    error,
+    state,
+    save,
+    retry,
+    /** Shows a message the form produced itself (not one from a save). */
+    setError: (text: string | null) => setRefusal(text ? { key: slotKey, text } : null),
+    discard,
+    startAnother,
+    problem,
+    canDiscard: !busy && state === "idle" && !slot,
+  };
 }

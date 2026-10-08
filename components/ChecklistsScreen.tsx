@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
-import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import type { ChecklistItem } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -32,6 +32,8 @@ export function ChecklistsScreen() {
     }
   }, []);
   useEffect(() => void load(), [load]);
+  // A save that finished after its form was closed and opened again still shows up here.
+  useSaveSettled(load);
 
   return (
     <div className="stack-lg">

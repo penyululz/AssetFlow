@@ -33,7 +33,7 @@ export type Checkout = {
   acceptanceAt: string | null;
   acceptanceNote: string | null;
   version: number;
-  returns: { quantity: number; returnedAt: string; receivedBy: string; note: string | null; reason: "return" | "declined" | "recovery" }[];
+  returns: { quantity: number; returnedAt: string; receivedBy: string; note: string | null; reason: "return" | "declined" | "recovery" | "lost" }[];
   /** Position in the list order; pass the last one back as `after` for the next page. */
   cursor: string;
 };

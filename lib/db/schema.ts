@@ -555,7 +555,8 @@ export const issueEvents = pgTable(
     actorId: uuid("actor_id")
       .notNull()
       .references(() => users.id),
-    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    // The wall-clock moment the event was recorded, taken after the item was locked: the same clock item history uses.
+    at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   },
   (t) => [index("issue_events_issue_idx").on(t.issueId, t.id)],
 );
@@ -594,7 +595,7 @@ export const workOrders = pgTable(
       .notNull()
       .references(() => users.id),
     version: version(),
-    createdAt: createdAt(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
     updatedAt: updatedAt(),
   },
   (t) => [index("work_orders_item_idx").on(t.itemId, t.statusId, t.priorityId), index("work_orders_issue_idx").on(t.issueId)],
@@ -630,7 +631,8 @@ export const workOrderEvents = pgTable(
     actorId: uuid("actor_id")
       .notNull()
       .references(() => users.id),
-    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    // The wall-clock moment the event was recorded, taken after the item was locked: the same clock item history uses.
+    at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   },
   (t) => [index("work_order_events_order_idx").on(t.workOrderId, t.id)],
 );
@@ -862,7 +864,7 @@ export const checkoutReturns = pgTable(
     // 'return' for an ordinary return, 'declined' when the recipient refused the handover, 'recovery' for an administrator's correction.
     reason: text("reason").notNull().default("return"),
   },
-  (t) => [index("checkout_returns_checkout_idx").on(t.checkoutId), check("checkout_returns_quantity_ck", sql`${t.quantity} >= 1`), check("checkout_returns_reason_ck", sql`${t.reason} in ('return','declined','recovery')`)],
+  (t) => [index("checkout_returns_checkout_idx").on(t.checkoutId), check("checkout_returns_quantity_ck", sql`${t.quantity} >= 1`), check("checkout_returns_reason_ck", sql`${t.reason} in ('return','declined','recovery','lost')`)],
 );
 // Where each item was, how many units it held and whether it was in service, over time. A row is the
 // state from valid_from until valid_to (null = still the case). Kept by a database trigger on items, so

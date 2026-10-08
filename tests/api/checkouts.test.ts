@@ -123,16 +123,37 @@ describe("scenario G: confirming receipt", () => {
     await back(accepted);
   });
 
-  test("declining returns the units through the ordinary return, and a repeated click does not return them twice", async () => {
-    const third = (await hand({ itemId: kits, quantity: 2, recipientKind: "user", recipientUserId: teacher.id, requireAcceptance: true })).checkout;
+  test("N03: a recipient who denies having the units does not put them back on the shelf", async () => {
+    const tablets = (await item(labA, "Tablet", 5)).item.id;
+    const third = (await hand({ itemId: tablets, quantity: 5, recipientKind: "user", recipientUserId: teacher.id, requireAcceptance: true })).checkout;
     expect((await failure(mutate(t.db, teacher, "checkout.respond", { id: third.id, expectedVersion: third.version, decision: "declined" }))).issues[0]?.path).toBe("note");
     const requestId = randomUUID();
-    const payload = { id: third.id, expectedVersion: third.version, decision: "declined", note: "Wrong kits delivered" };
+    const payload = { id: third.id, expectedVersion: third.version, decision: "declined", note: "I never received these" };
     const declined = (await mutate<Out>(t.db, teacher, "checkout.respond", payload, requestId)).checkout;
     await mutate<Out>(t.db, teacher, "checkout.respond", payload, requestId);
-    expect(declined).toMatchObject({ status: "returned", acceptance: "declined", outstanding: 0 });
-    expect(declined.returns).toEqual([expect.objectContaining({ quantity: 2, reason: "declined", receivedBy: "Tina Teacher", note: "Wrong kits delivered" })]);
-    expect((await rowsOf("select count(*)::int as n from checkout_returns where checkout_id = $1", [third.id]))[0].n).toBe(1);
+    // The dispute is recorded; nothing is recorded as returned, and all five are still out.
+    expect(declined).toMatchObject({ status: "active", acceptance: "declined", outstanding: 5, returns: [] });
+    expect((await rowsOf("select count(*)::int as n from checkout_returns where checkout_id = $1", [third.id]))[0].n).toBe(0);
+    // So none of them can be handed to anyone else, moved or counted away.
+    expect((await failure(toPerson(tablets, "Next class", 1))).code).toBe("NOT_AVAILABLE");
+    expect((await failure(mutate(t.db, t.admin, "transfer.dispatch", { fromLabId: labA, toLabId: labB, lines: [{ itemId: tablets, quantity: 1 }] }))).code).toBe("CHECKED_OUT");
+    // The person who handed them out is told that they are still recorded as out.
+    expect((await rowsOf("select title from notifications where user_id = $1 and dedupe_key = $2", [tech.id, `checkout-response:${third.id}`]))[0].title).toContain("still recorded as out");
+
+    // Lab staff find three and record a real return; an administrator accounts for the other two as lost.
+    const found = (await mutate<Out>(t.db, tech, "checkout.return", { id: declined.id, expectedVersion: declined.version, quantity: 3, note: "Found in room 12" })).checkout;
+    expect(found).toMatchObject({ status: "active", acceptance: "declined", outstanding: 2 });
+    const recover = (payload: Record<string, unknown>, actor: Actor = t.admin) => mutate<Out>(t.db, actor, "checkout.recover", { id: found.id, expectedVersion: found.version, ...payload });
+    expect((await failure(recover({ note: "Gone" }))).issues[0]?.path).toBe("disposition"); // a note alone closes nothing
+    expect((await failure(recover({ disposition: "lost" }))).issues[0]?.path).toBe("note");
+    const closed = (await recover({ disposition: "lost", note: "Not found after a search of both labs" })).checkout;
+    expect(closed).toMatchObject({ status: "returned", outstanding: 0 });
+    expect(closed.returns.map((entry) => [entry.quantity, entry.reason])).toEqual(expect.arrayContaining([[3, "return"], [2, "lost"]]));
+    // The lost units are off the record: the pool is three, and only three can be lent.
+    expect((await rowsOf("select quantity, lifecycle from items where id = $1", [tablets]))[0]).toEqual({ quantity: 3, lifecycle: "active" });
+    expect((await failure(toPerson(tablets, "Next class", 4))).code).toBe("NOT_AVAILABLE");
+    await back((await toPerson(tablets, "Next class", 3)).checkout);
+    expect((await rowsOf("select count(*)::int as n from audit_events where action = 'item.lost' and entity_id = $1", [tablets]))[0].n).toBe(1);
   });
 
   test("taking something yourself needs no confirmation", async () => {
@@ -167,13 +188,39 @@ describe("units in someone's hands stay accounted for", () => {
   test("an administrator can close a checkout that cannot be returned normally, with an explanation", async () => {
     const drill = (await item(labA, "Cordless drill")).item.id;
     const lost = (await toPerson(drill, "Contractor, left the site")).checkout;
-    const recover = (actor: Actor, note?: string) => mutate<Out>(t.db, actor, "checkout.recover", { id: lost.id, expectedVersion: lost.version, note });
+    const recover = (actor: Actor, note?: string, disposition = "found") => mutate<Out>(t.db, actor, "checkout.recover", { id: lost.id, expectedVersion: lost.version, disposition, note });
     expect((await failure(recover(tech, "Gone"))).status).toBe(403);
     expect((await failure(recover(t.admin))).issues[0]?.path).toBe("note");
     const closed = (await recover(t.admin, "Contractor untraceable since March; drill found in store room")).checkout;
     expect(closed).toMatchObject({ status: "returned" });
     expect(closed.returns[0]).toMatchObject({ reason: "recovery", receivedBy: "Aisyah Admin" });
     expect((await rowsOf("select count(*)::int as n from audit_events where action = 'checkout.recover' and entity_id = $1", [lost.id]))[0].n).toBe(1);
+    await back((await toPerson(drill, "Site office")).checkout); // found: it can be lent again
+
+    // A single asset written off as lost leaves the record's active life and can never be handed out again.
+    const laser = (await item(labA, "Laser level")).item.id;
+    const gone = (await toPerson(laser, "Contractor, left the site")).checkout;
+    await mutate<Out>(t.db, t.admin, "checkout.recover", { id: gone.id, expectedVersion: gone.version, disposition: "lost", note: "Never returned; reported to the office" });
+    expect((await rowsOf("select lifecycle from items where id = $1", [laser]))[0].lifecycle).toBe("lost");
+    expect((await failure(toPerson(laser, "Anyone"))).status).toBeGreaterThanOrEqual(400);
+  });
+
+  test("N09: a request is checked against the lab the item is in once its row is held, not the lab it was in a moment before", async () => {
+    const probe = await item(labA, "Current probe");
+    // Another transaction is moving the item to the other lab and has not committed yet.
+    const mover = await t.owner.connect();
+    await mover.query("begin");
+    await mover.query("update items set lab_id = $1 where id = $2", [labB, probe.item.id]);
+    const asked = mutate<Req>(t.db, tech, "request.create", { itemId: probe.item.id, quantity: 1 }).then(
+      () => "created",
+      (error: AppError) => error.status,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await mover.query("commit");
+    mover.release();
+    // tech belongs to lab A only. Had the lab been read before the move committed, the request would have been created.
+    expect(await asked).toBe(403);
+    expect((await rowsOf("select count(*)::int as n from checkout_requests where item_id = $1", [probe.item.id]))[0].n).toBe(0);
   });
 });
 

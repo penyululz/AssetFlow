@@ -116,13 +116,20 @@ async function check(tx: Tx, item: Item, input: Omit<AssessmentInput, "itemId" |
   return { labels: Object.fromEntries(chosen.map((option) => [option.id, option.label])) };
 }
 
-async function insertRevision(tx: Tx, actor: Actor, item: Item, input: Omit<AssessmentInput, "itemId">, labels: Record<string, string>, chain: { chainId: string; number: number; revision: number; reason: string } | null) {
+/**
+ * `stamp` says which pool of units the findings are about: how many units the record held, and which pool
+ * revision that was. A correction of an old assessment keeps the old stamp; only an assessment of the units
+ * as they are now gets today's. A null revision means it is not known which pool this was, and such an
+ * assessment never establishes availability.
+ */
+type Stamp = { quantity: number | null; poolRevision: number | null };
+async function insertRevision(tx: Tx, actor: Actor, item: Item, input: Omit<AssessmentInput, "itemId">, labels: Record<string, string>, chain: { chainId: string; number: number; revision: number; reason: string } | null, stamp: Stamp) {
   const created = rows<{ id: string }>(
     await tx.execute(sql`
       insert into assessments (id, chain_id, number, revision, item_id, inspection_id, assessed_at, assessor_id, scope, notes, recommendation_id, labels, amend_reason, assessed_quantity, pool_revision)
       select n.id, ${chain ? sql`${chain.chainId}::uuid` : sql`n.id`}, ${chain ? sql`${chain.number}` : sql`nextval('assessments_number_seq')`}, ${chain?.revision ?? 1},
         ${item.id}, ${input.inspectionId}, ${input.assessedAt ? sql`${input.assessedAt}::timestamptz` : sql`now()`}, ${actor.id}, ${input.scope}, ${input.notes},
-        ${input.recommendationId}, ${JSON.stringify(labels)}::jsonb, ${chain?.reason ?? null}, ${item.quantity}, ${item.pool_revision}
+        ${input.recommendationId}, ${JSON.stringify(labels)}::jsonb, ${chain?.reason ?? null}, ${stamp.quantity}, ${stamp.poolRevision}
       from (select gen_random_uuid() as id) n returning id`),
   )[0]!;
   let order = 0;
@@ -160,8 +167,22 @@ export async function runAssessmentCreate(tx: Tx, actor: Actor, input: Assessmen
     const week = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from inspections where id = ${input.inspectionId}`))[0];
     if (!week || week.lab_id !== item.lab_id) throw validation([{ path: "inspectionId", message: "That weekly inspection is not for this item's lab." }]);
   }
-  const { labels } = await check(tx, item, input, []);
-  const id = await insertRevision(tx, actor, item, input, labels, null);
+  // An assessment dated in the past is evidence about the units the record held then, not the ones it holds now.
+  let stamp: Stamp = { quantity: item.quantity, poolRevision: item.pool_revision };
+  if (input.assessedAt) {
+    const then = rows<{ quantity: number; current: boolean; assumed: boolean }>(
+      await tx.execute(sql`
+        select h.quantity, (h.valid_to is null) as current, (h.assumed and ${input.assessedAt}::timestamptz < h.recorded_at) as assumed
+        from item_state_history h where h.item_id = ${item.id} and h.valid_from <= ${input.assessedAt}::timestamptz and (h.valid_to is null or ${input.assessedAt}::timestamptz < h.valid_to)
+        order by h.valid_from desc limit 1`),
+    )[0];
+    if (!then) throw validation([{ path: "assessedAt", message: "This item was not registered at that time, so it cannot have been assessed then." }]);
+    // Still the same state as then: it is today's pool. Otherwise the pool has changed since, and which units
+    // these findings were about can no longer be tied to today's units.
+    if (!then.current) stamp = { quantity: then.quantity, poolRevision: null };
+  }
+  const { labels } = await check(tx, { ...item, quantity: stamp.quantity ?? item.quantity }, input, []);
+  const id = await insertRevision(tx, actor, item, input, labels, null, stamp);
   await audit(tx, actor, "assessment.create", id, item.lab_id, { itemId: item.id, groups: input.groups.length });
   return { assessment: await readAssessment(tx, id) };
 }
@@ -178,9 +199,9 @@ export async function runAssessmentAmend(tx: Tx, actor: Actor, input: AmendInput
   if (pointer.inspection_id) await tx.execute(sql`select id from inspections where id = ${pointer.inspection_id} for no key update`);
   const item = await lockItem(tx, actor, pointer.item_id);
   // "No key update": other writers of this assessment wait, but a work order that merely points at it does not conflict.
-  const previous = rows<{ id: string; chain_id: string; number: number; revision: number; item_id: string; inspection_id: string | null; superseded: boolean; assessed_at: string }>(
+  const previous = rows<{ id: string; chain_id: string; number: number; revision: number; item_id: string; inspection_id: string | null; superseded: boolean; assessed_at: string; assessed_quantity: number | null; pool_revision: number | null }>(
     await tx.execute(sql`
-      select id, chain_id, number, revision, item_id, inspection_id, superseded_at is not null as superseded,
+      select id, chain_id, number, revision, item_id, inspection_id, superseded_at is not null as superseded, assessed_quantity, pool_revision,
         to_char(assessed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as assessed_at
       from assessments where id = ${input.id} for no key update`),
   )[0]!;
@@ -192,7 +213,10 @@ export async function runAssessmentAmend(tx: Tx, actor: Actor, input: AmendInput
       union select physical_condition_id from assessment_groups where assessment_id = ${previous.id} and physical_condition_id is not null
       union select recommendation_id from assessments where id = ${previous.id} and recommendation_id is not null`),
   ).map((entry) => entry.id);
-  const { labels } = await check(tx, item, input, alreadyOn);
+  // An amendment corrects what was recorded about the units that were assessed. Its groups are checked against
+  // the number of units there were then, and it keeps that stamp: correcting a note must not make old evidence
+  // look like an assessment of today's units.
+  const { labels } = await check(tx, { ...item, quantity: previous.assessed_quantity ?? item.quantity }, input, alreadyOn);
   await tx.execute(sql`update assessments set superseded_at = now() where id = ${previous.id}`);
   const id = await insertRevision(
     tx, actor, item,
@@ -200,6 +224,7 @@ export async function runAssessmentAmend(tx: Tx, actor: Actor, input: AmendInput
     { ...input, inspectionId: previous.inspection_id, assessedAt: input.assessedAt ?? previous.assessed_at },
     labels,
     { chainId: previous.chain_id, number: previous.number, revision: previous.revision + 1, reason: input.reason },
+    { quantity: previous.assessed_quantity, poolRevision: previous.pool_revision },
   );
   await audit(tx, actor, "assessment.amend", id, item.lab_id, { itemId: item.id, previous: previous.id, revision: previous.revision + 1, reason: input.reason });
   return { assessment: await readAssessment(tx, id) };
