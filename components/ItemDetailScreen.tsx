@@ -8,6 +8,7 @@ import type { ItemDetail } from "@/lib/client/types";
 import type { Movement } from "@/lib/server/stock";
 import { ActionsScreen } from "./ActionsScreen";
 import { AssessmentsPanel } from "./AssessmentsPanel";
+import { CheckoutsScreen } from "./CheckoutsScreen";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { ItemEditPanel } from "./ItemEditPanel";
@@ -52,10 +53,10 @@ export function ItemDetailScreen({ id }: { id: string }) {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState<"details" | "history" | "stock" | "work" | "assess">("details");
+  const [tab, setTab] = useState<"details" | "history" | "stock" | "work" | "assess" | "custody">("details");
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get("tab");
-    if (wanted === "work" || wanted === "assess") setTab(wanted);
+    if (wanted === "work" || wanted === "assess" || wanted === "custody") setTab(wanted);
   }, []);
   const [movements, setMovements] = useState<Movement[] | null>(null);
   const [movementsError, setMovementsError] = useState(false);
@@ -173,15 +174,15 @@ export function ItemDetailScreen({ id }: { id: string }) {
         <p className="availability-line" data-testid="item-availability">
           <AvailabilityChip item={item} />
           <span className="muted">
-            {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, groups: item.assessment?.groups ?? null }).reason}
+            {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, groups: item.assessment?.groups ?? null }).reason}
             {item.assessment ? ` Assessed ${formatDate(item.assessment.assessedAt)}.` : ""}
           </span>
         </p>
       )}
 
       <div className="tabs" role="tablist" aria-label="Item sections">
-        {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : ([["assess", "Assessments"], ["work", "Issues and work"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
-          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const order: ("details" | "history" | "stock" | "work" | "assess")[] = item.tracking === "stock" ? ["details", "stock", "history"] : ["details", "assess", "work", "history"]; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
+        {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : ([["assess", "Assessments"], ["work", "Issues and work"], ["custody", "Custody"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const order: ("details" | "history" | "stock" | "work" | "assess" | "custody")[] = item.tracking === "stock" ? ["details", "stock", "history"] : ["details", "assess", "work", "custody", "history"]; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
             {label}
           </button>
         ))}
@@ -268,6 +269,11 @@ export function ItemDetailScreen({ id }: { id: string }) {
                 onCreateWork={() => setTab("work")}
               />
             )}
+          </section>
+        )}
+        {item.tracking !== "stock" && (
+          <section role="tabpanel" id="panel-custody" aria-labelledby="tab-custody" hidden={tab !== "custody"}>
+            {tab === "custody" && <CheckoutsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} canHandOut={!item.archived && item.lifecycle === "active" && !item.inTransit} />}
           </section>
         )}
         {item.tracking !== "stock" && (

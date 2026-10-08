@@ -3,8 +3,9 @@
  * an item that has not been assessed has no availability, it is not "Available".
  *
  * Facts used, in this order: the item's lifecycle, whether it is in transit, work that is under way on
- * it, and the functional condition in its latest assessment. "In Use" and "In Storage" need custody and
- * storage records that this version does not keep yet, so they are never produced here.
+ * it, and the functional condition in its latest assessment. "In Use" comes from checkouts: it is shown
+ * when every unit is checked out. "In Storage" needs storage records that this version does not keep
+ * yet, so it is never produced here.
  */
 export const AVAILABILITY = {
   available: "Available",
@@ -24,6 +25,8 @@ export type AvailabilityFacts = {
   quantity: number;
   /** Work orders on the item that are being worked on, tested or waiting for parts. */
   activeWork: number;
+  /** Units in someone's hands. Omitted means none. */
+  checkedOut?: number;
   /** Groups of the latest assessment, or null when the item has never been assessed. */
   groups: { quantity: number; functionalKey: string | null }[] | null;
 };
@@ -39,6 +42,9 @@ export function deriveAvailability(facts: AvailabilityFacts): Availability {
   if (facts.lifecycle === "lost") return of("missing", "Written off after it could not be found.");
   if (facts.lifecycle === "retired") return of("out_of_service", "Retired from service.");
   if (facts.inTransit) return unknown("In transit between labs, so it is in neither lab's hands.");
+  const out = facts.checkedOut ?? 0;
+  // Custody is a fact in its own right: whatever its condition, a unit that is with someone is not on the shelf.
+  if (out >= facts.quantity && out > 0) return of("in_use", facts.quantity === 1 ? "Checked out." : `All ${units(facts.quantity)} are checked out.`);
   if (facts.activeWork > 0) return of("under_maintenance", `${facts.activeWork} work ${facts.activeWork === 1 ? "order is" : "orders are"} under way.`);
   if (!facts.groups) return unknown("Not assessed yet.");
 

@@ -35,5 +35,9 @@ describe("availability is derived from facts and never assumed", () => {
     expect(key({ lifecycle: "retired", groups: working })).toBe("out_of_service");
     expect(key({ inTransit: true, groups: working })).toBeNull();
     expect(key({ activeWork: 1, groups: working })).toBe("under_maintenance");
+    // custody: all units out is In Use whatever the assessment says; some out is not
+    expect(key({ checkedOut: 1, groups: null })).toBe("in_use");
+    expect(key({ quantity: 10, checkedOut: 10, activeWork: 2, groups: null })).toBe("in_use");
+    expect(key({ quantity: 10, checkedOut: 4, groups: [{ quantity: 10, functionalKey: W }] })).toBe("available");
   });
 });

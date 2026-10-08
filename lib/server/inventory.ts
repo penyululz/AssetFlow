@@ -46,6 +46,8 @@ export type ItemRow = {
   } | null;
   /** Work orders on the item that are being worked on, under test or waiting for parts. One of the facts availability is derived from. */
   activeWork: number;
+  /** Units in someone's hands right now. */
+  checkedOut: number;
 };
 
 const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -65,7 +67,8 @@ const itemColumns = sql`
     'actions', (select coalesce(jsonb_agg(o.label order by o.sort_order), '[]'::jsonb) from assessment_findings x join ref_options o on o.id = x.option_id where x.assessment_id = la.id and o.field = 'required_actions')
   ) end as assessment,
   (select count(*)::int from work_orders w join ref_options st on st.id = w.status_id
-    where w.item_id = i.id and st.seed_key in ('work_status.in_progress', 'work_status.under_testing', 'work_status.waiting_for_parts')) as "activeWork"`;
+    where w.item_id = i.id and st.seed_key in ('work_status.in_progress', 'work_status.under_testing', 'work_status.waiting_for_parts')) as "activeWork",
+  (select coalesce(sum(c.quantity - c.returned_quantity), 0)::int from checkouts c where c.item_id = i.id and c.status = 'active') as "checkedOut"`;
 const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
   left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id
   left join lateral (

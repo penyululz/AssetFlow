@@ -758,3 +758,96 @@ export const assessmentFindings = pgTable(
   },
   (t) => [primaryKey({ columns: [t.assessmentId, t.optionId] }), check("assessment_findings_evidence_ck", sql`${t.evidence} is null or ${t.evidence} in ('suspected','confirmed')`)],
 );
+// A request for an item. It reserves nothing: only a checkout takes units out of the available pool.
+export const checkoutRequests = pgTable(
+  "checkout_requests",
+  {
+    id: id(),
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    quantity: integer("quantity").notNull(),
+    fulfilledQuantity: integer("fulfilled_quantity").notNull().default(0),
+    requesterId: uuid("requester_id")
+      .notNull()
+      .references(() => users.id),
+    purpose: text("purpose"),
+    neededBy: date("needed_by"),
+    status: text("status").notNull().default("pending"),
+    closedBy: uuid("closed_by").references(() => users.id),
+    closeNote: text("close_note"),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("checkout_requests_item_idx").on(t.itemId, t.status),
+    check("checkout_requests_status_ck", sql`${t.status} in ('pending','partly_fulfilled','fulfilled','cancelled')`),
+    check("checkout_requests_quantity_ck", sql`${t.quantity} >= 1 and ${t.fulfilledQuantity} >= 0 and ${t.fulfilledQuantity} <= ${t.quantity}`),
+  ],
+);
+
+// Units of an item in someone's hands. One row per handover; a group can have several at once, as long as
+// together they never exceed what the record holds.
+export const checkouts = pgTable(
+  "checkouts",
+  {
+    id: id(),
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    quantity: integer("quantity").notNull(),
+    returnedQuantity: integer("returned_quantity").notNull().default(0),
+    // Who has it: a person with an account, a named person without one (a student, a visitor), or a place.
+    recipientKind: text("recipient_kind").notNull(),
+    recipientUserId: uuid("recipient_user_id").references(() => users.id),
+    // The recipient's name as it was at handover, so history still reads correctly after a rename.
+    recipientName: text("recipient_name").notNull(),
+    purpose: text("purpose"),
+    dueDate: date("due_date"),
+    checkedOutAt: timestamp("checked_out_at", { withTimezone: true }).notNull().defaultNow(),
+    checkedOutBy: uuid("checked_out_by")
+      .notNull()
+      .references(() => users.id),
+    status: text("status").notNull().default("active"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    requestId: uuid("request_id").references(() => checkoutRequests.id),
+    acceptance: text("acceptance").notNull().default("not_required"),
+    acceptanceAt: timestamp("acceptance_at", { withTimezone: true }),
+    acceptanceNote: text("acceptance_note"),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("checkouts_item_idx").on(t.itemId, t.status),
+    index("checkouts_recipient_idx").on(t.recipientUserId, t.status),
+    check("checkouts_status_ck", sql`${t.status} in ('active','returned')`),
+    check("checkouts_kind_ck", sql`${t.recipientKind} in ('user','person','location')`),
+    check("checkouts_user_ck", sql`(${t.recipientKind} = 'user') = (${t.recipientUserId} is not null)`),
+    check("checkouts_acceptance_ck", sql`${t.acceptance} in ('not_required','pending','accepted','declined','cancelled')`),
+    check("checkouts_quantity_ck", sql`${t.quantity} >= 1 and ${t.returnedQuantity} >= 0 and ${t.returnedQuantity} <= ${t.quantity}`),
+  ],
+);
+
+// Each time units come back. Append-only: the former holder and what came back are never rewritten.
+export const checkoutReturns = pgTable(
+  "checkout_returns",
+  {
+    id: id(),
+    checkoutId: uuid("checkout_id")
+      .notNull()
+      .references(() => checkouts.id),
+    quantity: integer("quantity").notNull(),
+    returnedAt: timestamp("returned_at", { withTimezone: true }).notNull().defaultNow(),
+    receivedBy: uuid("received_by")
+      .notNull()
+      .references(() => users.id),
+    note: text("note"),
+    // 'return' for an ordinary return, 'declined' when the recipient refused the handover, 'recovery' for an administrator's correction.
+    reason: text("reason").notNull().default("return"),
+  },
+  (t) => [index("checkout_returns_checkout_idx").on(t.checkoutId), check("checkout_returns_quantity_ck", sql`${t.quantity} >= 1`), check("checkout_returns_reason_ck", sql`${t.reason} in ('return','declined','recovery')`)],
+);

@@ -1,3 +1,4 @@
+import { requireNotCheckedOut } from "../checkouts";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { isIpAddress } from "@/lib/domain/ip";
@@ -66,6 +67,8 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
       { path: "quantity", message: "The count cannot change while the group is on a transfer." },
     ]);
   }
+  // A group cannot be counted down below what is in people's hands.
+  if (quantity < current.quantity) await requireNotCheckedOut(tx, current, current.quantity - quantity);
   const specs = Object.entries(input.specs ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string");
 
   await tx.execute(sql`
@@ -94,6 +97,7 @@ async function setArchived(tx: Tx, actor: Actor, id: string, archived: boolean):
   const current = await lockItem(tx, id);
   await requireLabWrite(tx, actor, current.lab_id);
   if (archived && current.in_transit) throw inTransit();
+  if (archived) await requireNotCheckedOut(tx, current);
   if (current.archived !== archived) {
     await tx.execute(sql`update items set archived_at = ${archived ? sql`now()` : sql`null`} where id = ${id}`);
     await tx.execute(sql`
@@ -131,6 +135,7 @@ export async function runItemTransfer(tx: Tx, actor: Actor, input: ItemTransferI
   if (current.version !== input.expectedVersion) throw versionConflict("item");
   if (current.archived) throw conflict("ARCHIVED", "This item is archived. Restore it before moving it.");
   if (current.in_transit) throw inTransit();
+  await requireNotCheckedOut(tx, current);
   if (current.lifecycle !== "active") throw conflict("NOT_ACTIVE", "This item is retired or disposed of and cannot be moved.");
 
   await tx.execute(sql`update items set lab_id = ${input.toLabId} where id = ${input.id}`);
@@ -172,6 +177,7 @@ export async function runItemRetire(tx: Tx, actor: Actor, input: ItemRetireInput
     throw new AppError(403, "FORBIDDEN", "Only an administrator can bring a retired item back into use.");
   }
   if (current.in_transit) throw inTransit();
+  if (input.lifecycle !== "active") await requireNotCheckedOut(tx, current);
   if (current.tracking === "stock" && input.lifecycle !== "active" && current.quantity > 0) {
     throw conflict("HAS_STOCK", "This supply still has stock. Record its disposal as a stock movement first.");
   }

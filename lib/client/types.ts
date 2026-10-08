@@ -15,4 +15,5 @@ export type { Issue as TrackedIssue, WorkOrder, IssueSummary } from "@/lib/serve
 export type { WeekReport, RevisionMeta, ChecklistItem, ChecklistAnswer, Gap } from "@/lib/server/reports";
 export type { ActivityLine } from "@/lib/server/asof";
 export type { Assessment, AssessmentGroup } from "@/lib/server/assessments";
+export type { Checkout, CheckoutRequest } from "@/lib/server/checkouts";
 export type { PeriodReport, PeriodWeek } from "@/lib/server/period";

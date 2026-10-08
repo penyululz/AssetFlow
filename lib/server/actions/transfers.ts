@@ -10,6 +10,7 @@
  *   whatever is not received stays unresolved until someone records, with a reason, that it was
  *   returned, never dispatched, received later, or (by an administrator) written off as lost.
  */
+import { requireNotCheckedOut } from "../checkouts";
 import { sql } from "drizzle-orm";
 import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
@@ -105,6 +106,8 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
     if (item.in_transit) throw inTransit();
     if (item.lifecycle !== "active") throw conflict("NOT_ACTIVE", `${item.tag} is retired, lost or disposed of and cannot be sent.`);
     if (item.tracking === "stock" && line.quantity! > item.quantity) throw insufficient(item.quantity, item.stock_unit ?? "units", line.quantity!, "send");
+    // Units in someone's hands cannot be sent to another lab.
+    if (item.tracking !== "stock") await requireNotCheckedOut(tx, item, item.tracking === "individual" ? 1 : (line.quantity ?? item.quantity));
     if (item.tracking === "group" && (line.quantity ?? item.quantity) > item.quantity) {
       throw conflict("INSUFFICIENT_QUANTITY", `${item.tag} has ${item.quantity} units. You cannot send ${line.quantity}.`, [
         { path: "quantity", message: `Only ${item.quantity} units are in this group.` },

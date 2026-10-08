@@ -7,6 +7,10 @@ import {
 import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import {
+  parseCheckoutCreate, parseCheckoutRecover, parseCheckoutRespond, parseCheckoutReturn, parseRequestCancel, parseRequestCreate,
+  runCheckoutCreate, runCheckoutRecover, runCheckoutRespond, runCheckoutReturn, runRequestCancel, runRequestCreate,
+} from "./actions/checkouts";
+import {
   parseItemId, parseItemRetire, parseItemTransfer, parseItemUpdate,
   runItemArchive, runItemRestore, runItemRetire, runItemTransfer, runItemUpdate,
 } from "./actions/item-edit";
@@ -48,6 +52,12 @@ const handlers: Record<string, Handler<unknown>> = {
   "item.retire": define({ parse: parseItemRetire, run: runItemRetire }),
   "assessment.create": define({ parse: parseAssessmentCreate, run: runAssessmentCreate }),
   "assessment.amend": define({ parse: parseAssessmentAmend, run: runAssessmentAmend }),
+  "checkout.create": define({ parse: parseCheckoutCreate, run: runCheckoutCreate }),
+  "checkout.return": define({ parse: parseCheckoutReturn, run: runCheckoutReturn }),
+  "checkout.respond": define({ parse: parseCheckoutRespond, run: runCheckoutRespond }),
+  "checkout.recover": define({ parse: parseCheckoutRecover, run: runCheckoutRecover }),
+  "request.create": define({ parse: parseRequestCreate, run: runRequestCreate }),
+  "request.cancel": define({ parse: parseRequestCancel, run: runRequestCancel }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
   "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
   "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),
