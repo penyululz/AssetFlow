@@ -38,6 +38,9 @@
   ],
   "exclude": [
     "node_modules",
+    "desktop",
+    "dist",
+    "host",
     ".tools",
     ".devdb",
     ".verify"

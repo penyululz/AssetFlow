@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Asset Management</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Asset Management</h1>
+      <p id="subtitle">Lab equipment, stock and weekly reports for your labs.</p>
+    </header>
+    <main>
+      <p id="message" role="status" aria-live="polite" hidden></p>
+
+      <section id="host" aria-labelledby="host-title" hidden>
+        <h2 id="host-title">This computer is the host</h2>
+        <p>Everyone's records are kept on this computer. Keep it switched on and awake while people are working.</p>
+        <div class="actions">
+          <button type="button" class="primary" id="open-local">Open Asset Management</button>
+        </div>
+        <h3>For other devices on the same network</h3>
+        <p>Give them one of these addresses and the certificate file. They need both.</p>
+        <dl id="addresses"></dl>
+        <p id="advertised" class="muted"></p>
+        <div class="actions">
+          <button type="button" id="save-certificate">Save the certificate for other devices…</button>
+          <button type="button" class="quiet" data-guide="connect-a-phone">How to connect a phone or tablet</button>
+          <button type="button" class="quiet" data-guide="connect-a-computer">How to connect another computer</button>
+        </div>
+        <details>
+          <summary>Looking after this host</summary>
+          <p>Each of these opens a Windows prompt asking an administrator to approve it.</p>
+          <div class="actions">
+            <button type="button" data-admin="backup">Back up now</button>
+            <button type="button" data-admin="install">Repair or update the host's services</button>
+            <button type="button" class="quiet" data-admin="uninstall">Stop being a host (records are kept)</button>
+          </div>
+        </details>
+      </section>
+
+      <section id="start" aria-labelledby="start-title" hidden>
+        <h2 id="start-title">What is this computer for?</h2>
+        <div class="choices">
+          <article>
+            <h3>Use Asset Management from here</h3>
+            <p>Another computer on this network is the host. This one connects to it.</p>
+            <button type="button" class="primary" id="go-connect">Connect to a host</button>
+          </article>
+          <article>
+            <h3>Make this computer the host</h3>
+            <p>It will keep everyone's records and must stay switched on. Choose one computer for this, once.</p>
+            <button type="button" id="go-install">Set up this computer as the host</button>
+            <p class="muted">Windows will ask an administrator to approve. It takes a few minutes.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="connect" aria-labelledby="connect-title" hidden>
+        <h2 id="connect-title">Connect to a host</h2>
+        <ol class="steps">
+          <li>
+            <h3>The host's certificate</h3>
+            <p>The person who runs the host gives you a file called <span class="file">asset-management-ca.crt</span>. It is how this computer recognises the real host. It contains no password.</p>
+            <button type="button" id="choose-certificate">Choose the certificate file…</button>
+            <p id="certificate" class="muted">No certificate chosen yet.</p>
+          </li>
+          <li>
+            <h3>The host's address</h3>
+            <div class="actions">
+              <button type="button" id="find">Look for hosts on this network</button>
+            </div>
+            <ul id="found" aria-label="Hosts found"></ul>
+            <label for="address">Or type the address shown on the host's screen</label>
+            <input id="address" type="url" placeholder="https://assets.local:8443" autocomplete="off" spellcheck="false" />
+          </li>
+          <li>
+            <h3>Open it</h3>
+            <div class="actions">
+              <button type="button" class="primary" id="open-remote">Check and open</button>
+              <button type="button" id="open-browser">Open in my usual browser instead</button>
+            </div>
+            <p class="muted">Opening here needs nothing installed. To use your usual browser, the certificate has to be trusted on this computer first:</p>
+            <div class="actions">
+              <button type="button" class="quiet" id="trust">Trust this certificate on this computer…</button>
+            </div>
+            <p id="trusted" class="muted"></p>
+          </li>
+        </ol>
+        <div class="actions">
+          <button type="button" class="quiet" id="back">Back</button>
+        </div>
+      </section>
+    </main>
+    <footer><span id="version"></span> Closing this window does not stop a host.</footer>
+    <script src="app.js"></script>
+  </body>
+</html>
