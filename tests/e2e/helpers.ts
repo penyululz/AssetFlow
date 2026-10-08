@@ -30,6 +30,17 @@ export async function apiAs(requests: Requests, baseURL: string, login: string, 
 }
 
 export async function mutate<T>(api: APIRequestContext, action: string, payload: unknown): Promise<T> {
+  // A transfer line carries the version of the item as the sender saw it. A fixture that leaves it out sends
+  // the item's current version, as a freshly loaded screen would.
+  if (action === "transfer.dispatch") {
+    const body = payload as { lines?: { itemId: string; expectedVersion?: number }[] };
+    for (const line of body.lines ?? []) {
+      if (line.expectedVersion !== undefined) continue;
+      const item = await api.get(`/api/items/${line.itemId}`);
+      expect(item.status(), await item.text()).toBe(200);
+      line.expectedVersion = ((await item.json()) as { version: number }).version;
+    }
+  }
   const response = await api.post("/api/mutate", { data: { action, requestId: randomUUID(), payload } });
   expect(response.status(), await response.text()).toBe(200);
   return (await response.json()) as T;
