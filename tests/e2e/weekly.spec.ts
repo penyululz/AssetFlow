@@ -42,7 +42,10 @@ test("the weekly report is completed step by step, unsaved answers survive movin
 
   // Step 2: nothing happened this week, and that is said explicitly.
   await step("Maintenance and incidents").click();
-  await page.getByLabel("I confirm there was no maintenance and no incident to report this week").check();
+  // The box shows what the host has stored, so it is ticked once the save has come back.
+  const nothing = page.getByLabel("I confirm there was no maintenance and no incident to report this week");
+  await nothing.click();
+  await expect(nothing).toBeChecked();
 
   // Step 4: preview and submit.
   await step("Preview and submit").click();

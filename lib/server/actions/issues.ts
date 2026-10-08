@@ -14,10 +14,10 @@ const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyNam
 const uuidList = (value: unknown) => (Array.isArray(value) && value.every(isUuid) ? [...new Set(value as string[])] : null);
 const stale = (what: string) => conflict("VERSION_CONFLICT", `Someone else changed this ${what}. Review the latest version before saving again.`);
 
-type Option = { id: string; seed_key: string | null; label: string; archived: boolean };
+export type Option = { id: string; seed_key: string | null; label: string; archived: boolean };
 
 /** Loads choices and checks every one belongs to the expected list. */
-async function optionsOf(tx: Tx, field: string, ids: string[], path: string): Promise<Option[]> {
+export async function optionsOf(tx: Tx, field: string, ids: string[], path: string, allowArchived: string[] = []): Promise<Option[]> {
   if (ids.length === 0) return [];
   const found = rows<Option & { field: string }>(
     await tx.execute(sql`
@@ -25,13 +25,14 @@ async function optionsOf(tx: Tx, field: string, ids: string[], path: string): Pr
       where id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`),
   );
   if (found.length !== ids.length || found.some((option) => option.field !== field)) throw validation([{ path, message: "Choose from the list." }]);
-  const archived = found.find((option) => option.archived);
+  // An archived choice cannot be newly chosen, but one that is already on the record does not block an unrelated change.
+  const archived = found.find((option) => option.archived && !allowArchived.includes(option.id));
   if (archived) throw validation([{ path, message: `${archived.label} is archived and cannot be chosen for new records.` }]);
   return found;
 }
 
 /** "No Issue" and "No Action Needed" are statements that there is nothing else: they cannot sit beside another choice. */
-function exclusive(chosen: Option[], exclusiveKey: string, path: string) {
+export function exclusive(chosen: Option[], exclusiveKey: string, path: string) {
   const sole = chosen.find((option) => option.seed_key === exclusiveKey);
   if (sole && chosen.length > 1) throw validation([{ path, message: `${sole.label} cannot be combined with another choice.` }]);
 }
@@ -168,6 +169,7 @@ export async function runIssueReopen(tx: Tx, actor: Actor, input: IssueReopenInp
 export type WorkOrderCreateInput = {
   itemId: string;
   issueId: string | null;
+  assessmentId: string | null;
   title: string;
   description: string | null;
   actionIds: string[];
@@ -187,12 +189,14 @@ export function parseWorkOrderCreate(payload: unknown): WorkOrderCreateInput {
   if (!actions) issues.push({ path: "actionIds", message: "Choose actions from the list." });
   if (!isUuid(source.priorityId)) issues.push({ path: "priorityId", message: "Choose a priority." });
   if (source.issueId != null && source.issueId !== "" && !isUuid(source.issueId)) issues.push({ path: "issueId", message: "Choose an issue from the list." });
+  if (source.assessmentId != null && source.assessmentId !== "" && !isUuid(source.assessmentId)) issues.push({ path: "assessmentId", message: "That assessment no longer exists." });
   if (source.ownerId != null && source.ownerId !== "" && !isUuid(source.ownerId)) issues.push({ path: "ownerId", message: "Choose a person from the list." });
   if (source.dueDate != null && source.dueDate !== "" && !isDate(source.dueDate)) issues.push({ path: "dueDate", message: "Enter the due date." });
   if (issues.length) throw validation(issues);
   return {
     itemId: source.itemId as string,
     issueId: isUuid(source.issueId) ? source.issueId : null,
+    assessmentId: isUuid(source.assessmentId) ? source.assessmentId : null,
     title: title!,
     description: text(source.description, 2000),
     actionIds: actions!,
@@ -215,6 +219,10 @@ export async function runWorkOrderCreate(tx: Tx, actor: Actor, input: WorkOrderC
     const linked = rows<{ item_id: string }>(await tx.execute(sql`select item_id from issues where id = ${input.issueId}`))[0];
     if (!linked || linked.item_id !== item.id) throw validation([{ path: "issueId", message: "Choose an issue recorded against this item." }]);
   }
+  if (input.assessmentId) {
+    const source = rows<{ item_id: string }>(await tx.execute(sql`select item_id from assessments where id = ${input.assessmentId}`))[0];
+    if (!source || source.item_id !== item.id) throw validation([{ path: "assessmentId", message: "Choose an assessment of this item." }]);
+  }
   if (input.ownerId) {
     const owner = rows<{ active: boolean }>(await tx.execute(sql`select active from users where id = ${input.ownerId}`))[0];
     if (!owner?.active) throw validation([{ path: "ownerId", message: "Choose a person who can sign in." }]);
@@ -222,8 +230,8 @@ export async function runWorkOrderCreate(tx: Tx, actor: Actor, input: WorkOrderC
   const pending = rows<{ id: string }>(await tx.execute(sql`select id from ref_options where seed_key = ${PENDING}`))[0]!;
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into work_orders (item_id, issue_id, title, description, priority_id, status_id, owner_id, due_date, requires_test, created_by)
-      values (${item.id}, ${input.issueId}, ${input.title}, ${input.description}, ${input.priorityId}, ${pending.id}, ${input.ownerId}, ${input.dueDate}, ${input.requiresTest}, ${actor.id})
+      insert into work_orders (item_id, issue_id, assessment_id, title, description, priority_id, status_id, owner_id, due_date, requires_test, created_by)
+      values (${item.id}, ${input.issueId}, ${input.assessmentId}, ${input.title}, ${input.description}, ${input.priorityId}, ${pending.id}, ${input.ownerId}, ${input.dueDate}, ${input.requiresTest}, ${actor.id})
       returning id`),
   )[0]!;
   for (const action of actions) await tx.execute(sql`insert into work_order_actions (work_order_id, option_id) values (${created.id}, ${action.id})`);

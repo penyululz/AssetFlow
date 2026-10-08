@@ -7,6 +7,7 @@ import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { ItemDetail } from "@/lib/client/types";
 import type { Movement } from "@/lib/server/stock";
 import { ActionsScreen } from "./ActionsScreen";
+import { AssessmentsPanel } from "./AssessmentsPanel";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { ItemEditPanel } from "./ItemEditPanel";
@@ -50,9 +51,10 @@ export function ItemDetailScreen({ id }: { id: string }) {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState<"details" | "history" | "stock" | "work">("details");
+  const [tab, setTab] = useState<"details" | "history" | "stock" | "work" | "assess">("details");
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("tab") === "work") setTab("work");
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    if (wanted === "work" || wanted === "assess") setTab(wanted);
   }, []);
   const [movements, setMovements] = useState<Movement[] | null>(null);
   const [movementsError, setMovementsError] = useState(false);
@@ -167,8 +169,8 @@ export function ItemDetailScreen({ id }: { id: string }) {
       )}
 
       <div className="tabs" role="tablist" aria-label="Item sections">
-        {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : ([["work", "Issues and work"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
-          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const order: ("details" | "history" | "stock" | "work")[] = ["details", item.tracking === "stock" ? "stock" : "work", "history"]; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
+        {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : ([["assess", "Assessments"], ["work", "Issues and work"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const order: ("details" | "history" | "stock" | "work" | "assess")[] = item.tracking === "stock" ? ["details", "stock", "history"] : ["details", "assess", "work", "history"]; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
             {label}
           </button>
         ))}
@@ -247,6 +249,17 @@ export function ItemDetailScreen({ id }: { id: string }) {
             </table>
           )}
         </section>        {item.tracking !== "stock" && (
+          <section role="tabpanel" id="panel-assess" aria-labelledby="tab-assess" hidden={tab !== "assess"}>
+            {tab === "assess" && (
+              <AssessmentsPanel
+                item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity, tracking: item.tracking }}
+                canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"}
+                onCreateWork={() => setTab("work")}
+              />
+            )}
+          </section>
+        )}
+        {item.tracking !== "stock" && (
           <section role="tabpanel" id="panel-work" aria-labelledby="tab-work" hidden={tab !== "work"}>
             {tab === "work" && <ActionsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} />}
           </section>

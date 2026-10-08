@@ -4,6 +4,7 @@ import {
   parseAssignmentSet, parseId, parseLabCreate, parseLabUpdate, parsePasswordReset, parseUserCreate, parseUserUpdate,
   runAssignmentSet, runLabArchive, runLabCreate, runLabRestore, runLabUpdate, runPasswordReset, runUserCreate, runUserUpdate,
 } from "./actions/admin";
+import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import {
   parseItemId, parseItemRetire, parseItemTransfer, parseItemUpdate,
@@ -45,6 +46,8 @@ const handlers: Record<string, Handler<unknown>> = {
   "stock.adjust": define({ parse: parseAdjust, run: runAdjust }),
   "stock.dispose": define({ parse: parseMove, run: runDispose }),
   "item.retire": define({ parse: parseItemRetire, run: runItemRetire }),
+  "assessment.create": define({ parse: parseAssessmentCreate, run: runAssessmentCreate }),
+  "assessment.amend": define({ parse: parseAssessmentAmend, run: runAssessmentAmend }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
   "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
   "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),

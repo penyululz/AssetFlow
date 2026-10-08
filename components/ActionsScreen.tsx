@@ -475,7 +475,7 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
   const key = `actions:order:${item.id}`;
   const { busy, error, save, abandon, userId } = useSave(key);
   const kept = useKept(userId, key, {
-    form: { title: "", issueId: issueId ?? "", priorityId: lists.priorities.find((option) => option.seedKey === "priority.medium")?.id ?? "", ownerId: "", dueDate: "", requiresTest: false },
+    form: { title: "", issueId: issueId ?? "", priorityId: lists.priorities.find((option) => option.seedKey === "priority.medium")?.id ?? "", ownerId: "", dueDate: "", requiresTest: false, assessmentId: "" },
     actions: [] as string[],
   });
   const { form, actions } = kept.value;
@@ -496,6 +496,7 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
       }}
     >
       <h3>New work order for {item.name}</h3>
+      {form.assessmentId && <p className="muted">Filled in from an assessment. Check it, then create the work order; it will be linked to that assessment.</p>}
       <div className="field">
         <label className="label" htmlFor="order-title">
           What needs doing?

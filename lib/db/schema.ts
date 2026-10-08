@@ -563,6 +563,8 @@ export const workOrders = pgTable(
       .notNull()
       .references(() => items.id),
     issueId: uuid("issue_id").references(() => issues.id),
+    // The assessment whose findings this work was raised from, if any.
+    assessmentId: uuid("assessment_id"),
     title: text("title").notNull(),
     description: text("description"),
     priorityId: uuid("priority_id")
@@ -688,4 +690,71 @@ export const reportRevisions = pgTable(
     comment: text("comment"),
   },
   (t) => [uniqueIndex("report_revisions_uq").on(t.inspectionId, t.revision), check("report_revisions_decision_ck", sql`${t.decision} is null or ${t.decision} in ('approved','returned')`)],
+);
+
+// A dated assessment of an item: what was looked at, the condition found (per group of units), the
+// findings and the recommendation. An assessment is never edited: an amendment is a new revision in the
+// same chain, and the earlier revision is kept, marked as superseded.
+export const assessments = pgTable(
+  "assessments",
+  {
+    id: id(),
+    // The first revision's id; every later revision of the same assessment carries it.
+    chainId: uuid("chain_id").notNull(),
+    number: integer("number").notNull(),
+    revision: integer("revision").notNull().default(1),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    inspectionId: uuid("inspection_id").references(() => inspections.id),
+    assessedAt: timestamp("assessed_at", { withTimezone: true }).notNull(),
+    assessorId: uuid("assessor_id")
+      .notNull()
+      .references(() => users.id),
+    scope: text("scope"),
+    notes: text("notes"),
+    recommendationId: uuid("recommendation_id").references(() => refOptions.id),
+    // The labels of every chosen option as they read when this revision was saved.
+    labels: jsonb("labels").notNull().default({}),
+    amendReason: text("amend_reason"),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("assessments_chain_revision_uq").on(t.chainId, t.revision),
+    index("assessments_item_idx").on(t.itemId, t.assessedAt),
+    check("assessments_revision_ck", sql`${t.revision} >= 1`),
+  ],
+);
+
+export const assessmentGroups = pgTable(
+  "assessment_groups",
+  {
+    id: id(),
+    assessmentId: uuid("assessment_id")
+      .notNull()
+      .references(() => assessments.id),
+    quantity: integer("quantity").notNull(),
+    // Null means not recorded. Nothing is ever assumed to be working or in good condition.
+    functionalConditionId: uuid("functional_condition_id").references(() => refOptions.id),
+    physicalConditionId: uuid("physical_condition_id").references(() => refOptions.id),
+    note: text("note"),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("assessment_groups_assessment_idx").on(t.assessmentId), check("assessment_groups_quantity_ck", sql`${t.quantity} >= 1`)],
+);
+
+// Required actions and issue types chosen in an assessment. For issue types, whether the evidence is suspected or confirmed.
+export const assessmentFindings = pgTable(
+  "assessment_findings",
+  {
+    assessmentId: uuid("assessment_id")
+      .notNull()
+      .references(() => assessments.id),
+    optionId: uuid("option_id")
+      .notNull()
+      .references(() => refOptions.id),
+    evidence: text("evidence"),
+  },
+  (t) => [primaryKey({ columns: [t.assessmentId, t.optionId] }), check("assessment_findings_evidence_ck", sql`${t.evidence} is null or ${t.evidence} in ('suspected','confirmed')`)],
 );
