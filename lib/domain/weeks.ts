@@ -6,7 +6,12 @@ const DAY = 86_400_000;
 const parse = (date: string) => new Date(`${date}T00:00:00Z`);
 const format = (date: Date) => date.toISOString().slice(0, 10);
 
-export const isDate = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parse(value).getTime());
+/** A real calendar date. 2026-02-30 is not one, although JavaScript would quietly turn it into 2 March. */
+export const isDate = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = parse(value);
+  return !Number.isNaN(date.getTime()) && format(date) === value;
+};
 
 export const isFriday = (date: string) => parse(date).getUTCDay() === 5;
 

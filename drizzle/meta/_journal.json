@@ -57,6 +57,20 @@
       "when": 1791443927043,
       "tag": "0007_reference_data",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1791445794647,
+      "tag": "0008_tag_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1791446330146,
+      "tag": "0009_issues_work_orders",
+      "breakpoints": true
     }
   ]
 }

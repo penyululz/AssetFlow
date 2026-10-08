@@ -64,7 +64,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
       setWeek(view);
       setError(null);
     } catch (failure) {
-      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the LabReport host.");
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the Asset Management host.");
     }
   }, [labId, friday]);
   useEffect(() => void load(), [load]);
@@ -86,7 +86,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
       setSelected(new Set());
       await load();
     } catch (failure) {
-      shell.toast({ message: failure instanceof ApiError ? failure.message : "Can't reach the LabReport host. Nothing was confirmed." });
+      shell.toast({ message: failure instanceof ApiError ? failure.message : "Can't reach the Asset Management host. Nothing was confirmed." });
     } finally {
       setConfirming(false);
     }
@@ -305,6 +305,11 @@ function InspectRow({ row, editable, selected, onSelect, ensureInspection, onSav
         </p>
       )}
 
+      {editable && row.current && row.current.groups.some((entry) => entry.condition !== "working" || entry.presence !== "present") && !open && (
+        <p>
+          <Link href={`/inventory/${item.id}?tab=work`}>Report an issue or create work for {item.tag}</Link>
+        </p>
+      )}
       {open && (
         <form onSubmit={save} className="stack inset" id={`${id}-form`} noValidate>
           {groups.map((group, index) => (

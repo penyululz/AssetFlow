@@ -10,6 +10,10 @@ import {
   runItemArchive, runItemRestore, runItemRetire, runItemTransfer, runItemUpdate,
 } from "./actions/item-edit";
 import { parseConfirm, parseObserve, parseOpen, runConfirm, runObserve, runOpen } from "./actions/inspections";
+import {
+  parseIssueCreate, parseIssueResolve, parseReopen, parseTransition, parseWorkOrderCreate,
+  runIssueCreate, runIssueReopen, runIssueResolve, runTransition, runWorkOrderCreate, runWorkOrderReopen,
+} from "./actions/issues";
 import { parseRefCreate, parseRefId, parseRefUpdate, runRefArchive, runRefCreate, runRefRestore, runRefUpdate } from "./actions/reference";
 import { parseAdjust, parseMove, runAdjust, runDispose, runReceive, runUse } from "./actions/stock";
 import { parseDispatch, parseFinish, parseReceive, parseResolve, runCancel, runClose, runDispatch, runReceive as runTransferReceive, runResolve } from "./actions/transfers";
@@ -37,6 +41,12 @@ const handlers: Record<string, Handler<unknown>> = {
   "stock.adjust": define({ parse: parseAdjust, run: runAdjust }),
   "stock.dispose": define({ parse: parseMove, run: runDispose }),
   "item.retire": define({ parse: parseItemRetire, run: runItemRetire }),
+  "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
+  "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
+  "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),
+  "workorder.create": define({ parse: parseWorkOrderCreate, run: runWorkOrderCreate }),
+  "workorder.transition": define({ parse: parseTransition, run: runTransition }),
+  "workorder.reopen": define({ parse: parseReopen, run: runWorkOrderReopen }),
   "inspection.open": define({ parse: parseOpen, run: runOpen }),
   "inspection.observe": define({ parse: parseObserve, run: runObserve }),
   "inspection.confirmUnchanged": define({ parse: parseConfirm, run: runConfirm }),
@@ -105,7 +115,7 @@ export async function executeMutation(db: Db, actor: Actor, request: MutationReq
     if (error instanceof AppError) throw error;
     const pg = pgCode(error);
     // Two people typed the same manual tag at the same moment: the unique index decides.
-    if (pg.code === "23505" && pg.constraint === "items_tag_lower_uq") {
+    if (pg.code === "23505" && (pg.constraint === "items_tag_lower_uq" || pg.constraint === "item_tags_pkey")) {
       throw duplicateTag((input as { tag?: string }).tag ?? "");
     }
     throw error;

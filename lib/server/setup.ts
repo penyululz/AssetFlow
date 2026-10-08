@@ -20,7 +20,7 @@ export async function runSetup(
   const issues: Issue[] = [];
   if (!organisationName) issues.push({ path: "organisationName", message: "Enter the organisation or campus name." });
   if (!name) issues.push({ path: "name", message: "Enter your name." });
-  if (!/^\S+@\S+$/.test(login)) issues.push({ path: "login", message: "Enter a login such as admin@labreport.local." });
+  if (!/^\S+@\S+$/.test(login)) issues.push({ path: "login", message: "Enter a login such as admin@assets.local." });
   const weak = passwordIssue(input.password, "password");
   if (weak) issues.push(weak);
   if (issues.length) throw validation(issues);

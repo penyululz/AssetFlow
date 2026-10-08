@@ -241,7 +241,7 @@ test("R8: an unexpected server error is HTTP 500 with a plain message and a refe
   const raw = await response.text();
   const body = JSON.parse(raw) as { error: string; code: string; refId: string; issues: unknown[] };
   expect(body.code).toBe("INTERNAL");
-  expect(body.error).toBe("Something went wrong on the LabReport host. Your entries are kept. Try again.");
+  expect(body.error).toBe("Something went wrong on the Asset Management host. Your entries are kept. Try again.");
   expect(body.refId).toMatch(/^ERR-[0-9A-F]{6}$/);
   expect(raw).not.toMatch(/permission denied|insert into|select |\bat \w+ \(|node_modules|\.ts:|\.js:/i);
 

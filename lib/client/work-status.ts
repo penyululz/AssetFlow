@@ -1,0 +1,2 @@
+// The transition rules are shared with the server so the buttons offered are exactly the steps it will accept.
+export { NEEDS_REASON, REOPEN_TO, TERMINAL, TRANSITIONS, COMPLETED } from "@/lib/domain/work-status";

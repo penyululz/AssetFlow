@@ -53,6 +53,8 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [values, setValues] = useState<Values | null>(null);
   const [version, setVersion] = useState(0);
+  const versionRef = useRef(0);
+  versionRef.current = version;
   const [state, setState] = useState<SaveState>("clean");
   const [message, setMessage] = useState<string | null>(null);
   const [refId, setRefId] = useState<string | null>(null);
@@ -68,15 +70,17 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
     read<ItemDetail>(`/api/items/${itemId}`)
       .then((loaded) => {
         if (cancelled) return;
-        const kept = getDraft<Values>(shell.user.id, draftKey);
+        const kept = getDraft<{ values: Values; baseVersion: number }>(shell.user.id, draftKey);
         setDetail(loaded);
-        setVersion(loaded.version);
-        setValues(kept ?? toValues(loaded));
+        // A kept draft is saved against the version it was started from. If the item changed while the
+        // panel was closed, the save is refused as a conflict and both versions are shown, never overwritten.
+        setVersion(kept ? kept.baseVersion : loaded.version);
+        setValues(kept ? kept.values : toValues(loaded));
         setState(kept ? "unsaved" : "clean");
         requestAnimationFrame(() => document.getElementById(fieldId("name"))?.focus());
       })
       .catch((error) => {
-        if (!cancelled) setMessage(error instanceof ApiError ? error.message : "Can't reach the LabReport host. Close this panel and try again.");
+        if (!cancelled) setMessage(error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Close this panel and try again.");
       });
     return () => {
       cancelled = true;
@@ -88,7 +92,7 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
     setValues((current) => {
       if (!current) return current;
       const next = { ...current, ...patch };
-      setDraft(shell.user.id, draftKey, next);
+      setDraft(shell.user.id, draftKey, { values: next, baseVersion: versionRef.current });
       return next;
     });
     setState("unsaved");
@@ -286,7 +290,11 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
               type="button"
               className="button primary"
               onClick={() => {
-                if (latest) setVersion(latest.version);
+                if (latest) {
+                  setVersion(latest.version);
+                  // The person has now seen the newer version: the draft continues from it.
+                  if (values) setDraft(shell.user.id, draftKey, { values, baseVersion: latest.version });
+                }
                 setState("unsaved");
                 conflictRef.current?.close();
               }}

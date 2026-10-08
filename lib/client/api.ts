@@ -18,7 +18,7 @@ export class ApiError extends Error {
 /** The host did not answer. `saved` is false only when the host confirmed nothing was saved. */
 export class NetworkError extends Error {
   constructor(readonly confirmedNotSaved: boolean) {
-    super("Can't reach the LabReport host.");
+    super("Can't reach the Asset Management host.");
   }
 }
 
@@ -63,22 +63,26 @@ async function send(method: "GET" | "POST", url: string, body: unknown, timeoutM
       cache: "no-store",
     });
   } catch {
-    throw new NetworkError(false);
-  } finally {
     clearTimeout(timer);
+    throw new NetworkError(false);
   }
   let data: unknown = null;
+  let readable = true;
   try {
     data = await response.json();
   } catch {
-    data = null;
+    readable = false;
+  } finally {
+    clearTimeout(timer);
   }
+  // Headers said success but the answer could not be read: the outcome is unknown, not a success.
+  if (response.ok && !readable) throw new NetworkError(false);
   if (!response.ok) {
     const info = (data ?? {}) as { error?: string; code?: string; refId?: string | null; issues?: Issue[] };
     throw new ApiError(
       response.status,
       info.code ?? "UNKNOWN",
-      info.error ?? "Something went wrong on the LabReport host. Your entries are kept. Try again.",
+      info.error ?? "Something went wrong on the Asset Management host. Your entries are kept. Try again.",
       info.refId ?? null,
       Array.isArray(info.issues) ? info.issues : [],
     );
@@ -142,9 +146,15 @@ export async function write<T>(
       if (error instanceof ApiError) {
         setReachable(true);
         if (error.code === "MUTATION_CHANGED") {
-          // An earlier send of this request did land. Show what was really saved.
-          const earlier = await lookup<T>(requestId).catch(() => null);
-          if (earlier) return earlier;
+          // An earlier send of this request landed with different values. That is NOT this save succeeding:
+          // say so, and leave what the person has typed where it is.
+          throw new ApiError(
+            409,
+            "EARLIER_SAVE",
+            "An earlier attempt at this save already went through, with the values it had then. Your later changes were not saved. Open the saved record to change it.",
+            null,
+            [],
+          );
         }
         throw error;
       }
@@ -169,11 +179,16 @@ export async function write<T>(
 
 /** The stored result of a request ID, or null when the host says nothing was saved. */
 async function lookup<T>(requestId: string): Promise<T | null> {
-  try {
-    const found = (await send("GET", `/api/mutations/${requestId}`, undefined, 8_000)) as { result: T };
-    return found.result;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
+  // The request row is committed together with the change, so a save that is still running
+  // looks exactly like one that never arrived. Ask a few times before concluding it did not save.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const found = (await send("GET", `/api/mutations/${requestId}`, undefined, 8_000)) as { result: T };
+      return found.result;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+      if (attempt >= 3) return null;
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+    }
   }
 }

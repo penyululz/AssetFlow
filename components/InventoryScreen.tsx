@@ -145,7 +145,7 @@ export function InventoryScreen() {
           : { message: `Restored ${item.name} ${item.tag}.` },
       );
     } catch (error) {
-      shell.toast({ message: error instanceof ApiError ? error.message : "Can't reach the LabReport host. Nothing was changed." });
+      shell.toast({ message: error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Nothing was changed." });
     }
   }
 

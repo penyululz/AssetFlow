@@ -6,7 +6,7 @@ import { requireLabRead } from "./inventory";
 
 export type Movement = {
   id: string;
-  kind: "opening" | "receive" | "use" | "adjust";
+  kind: "opening" | "receive" | "use" | "adjust" | "dispose" | "transfer_out" | "transfer_in";
   delta: number;
   balanceAfter: number;
   note: string | null;

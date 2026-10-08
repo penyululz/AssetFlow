@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ApiError, post, type Issue } from "@/lib/client/api";
 import { clearAllDrafts } from "@/lib/client/drafts";
 
-const failureText = (error: unknown) => (error instanceof ApiError ? error.message : "Can't reach the LabReport host. Try again.");
+const failureText = (error: unknown) => (error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Try again.");
 
 function PasswordField({ id, label, name, hint, error, autoComplete }: { id: string; label: string; name: string; hint?: string; error?: string; autoComplete: string }) {
   const [shown, setShown] = useState(false);
@@ -118,7 +118,7 @@ export function SetupForm() {
       )}
       {text("organisationName", "Organisation or campus")}
       {text("name", "Your name")}
-      {text("login", "Administrator login", "You sign in with this.", "admin@labreport.local")}
+      {text("login", "Administrator login", "You sign in with this.", "admin@assets.local")}
       <PasswordField id="setup-password" name="password" label="Password" autoComplete="new-password" hint="At least 12 characters. A few unrelated words work well. This is the password you will sign in with." error={issue("password")} />
       <PasswordField id="setup-confirm" name="confirm" label="Password again" autoComplete="new-password" error={issue("confirm")} />
       <button type="submit" className="button primary large" disabled={busy}>

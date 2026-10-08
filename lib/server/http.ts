@@ -29,7 +29,7 @@ async function checkOrigin(request: Request) {
   } catch {
     originHost = null;
   }
-  if (!host || originHost !== host) throw forbidden("This request did not come from the LabReport page.", "BAD_ORIGIN");
+  if (!host || originHost !== host) throw forbidden("This request did not come from the Asset Management page.", "BAD_ORIGIN");
 }
 
 export async function currentActor(db: Db = getDb()): Promise<Actor | null> {

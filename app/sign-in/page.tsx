@@ -13,7 +13,7 @@ export default async function SignInPage() {
   return (
     <main className="auth">
       <p className="auth-brand">
-        <span className="tag">LR-3</span> LabReport
+        <span className="tag">AM</span> Asset Management
       </p>
       <h1>Sign in</h1>
       <SignInForm />

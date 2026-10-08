@@ -58,7 +58,7 @@ export function parseUserCreate(payload: unknown): UserCreateInput {
   const role = source.role;
   const issues: Issue[] = [];
   if (!name) issues.push({ path: "name", message: "Enter the person's name." });
-  if (!/^\S+@\S+$/.test(login) || login.length > 120) issues.push({ path: "login", message: "Enter a login such as name@labreport.local." });
+  if (!/^\S+@\S+$/.test(login) || login.length > 120) issues.push({ path: "login", message: "Enter a login such as name@assets.local." });
   if (role !== "administrator" && role !== "technician" && role !== "approver") {
     issues.push({ path: "role", message: "Choose administrator, technician or approver." });
   }

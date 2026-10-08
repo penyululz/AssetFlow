@@ -176,6 +176,7 @@ export const items = pgTable(
     index("items_lab_created_idx").on(t.labId, t.createdAt, t.id),
     index("items_name_idx").on(t.nameId),
     check("items_kind_ck", sql`${t.kind} in ('equipment','tool','supply')`),
+    check("items_lifecycle_ck", sql`${t.lifecycle} in ('active','retired','disposed','lost')`),
     check("items_tracking_ck", sql`${t.tracking} in ('individual','group','stock')`),
     check("items_quantity_ck", sql`${t.quantity} >= 0`),
     check("items_individual_ck", sql`${t.tracking} <> 'individual' or ${t.quantity} = 1`),
@@ -261,7 +262,7 @@ export const stockMovements = pgTable(
   },
   (t) => [
     index("stock_movements_item_idx").on(t.itemId, t.createdAt),
-    check("stock_movements_kind_ck", sql`${t.kind} in ('opening','receive','use','adjust')`),
+    check("stock_movements_kind_ck", sql`${t.kind} in ('opening','receive','use','adjust','dispose','transfer_out','transfer_in')`),
     check("stock_movements_balance_ck", sql`${t.balanceAfter} >= 0`),
   ],
 );
@@ -318,7 +319,7 @@ export const transferOrders = pgTable(
   },
   (t) => [
     index("transfer_orders_labs_idx").on(t.fromLabId, t.toLabId),
-    check("transfer_orders_status_ck", sql`${t.status} in ('in_transit','partially_received','received','cancelled')`),
+    check("transfer_orders_status_ck", sql`${t.status} in ('in_transit','partially_received','closed_unresolved','received','cancelled')`),
     check("transfer_orders_labs_ck", sql`${t.fromLabId} <> ${t.toLabId}`),
   ],
 );
@@ -349,7 +350,7 @@ export const transferLines = pgTable(
   (t) => [
     uniqueIndex("transfer_lines_order_item_uq").on(t.orderId, t.itemId),
     check("transfer_lines_quantity_ck", sql`${t.quantity} >= 1`),
-    check("transfer_lines_accounted_ck", sql`${t.receivedQuantity} >= 0 and ${t.returnedQuantity} >= 0 and ${t.receivedQuantity} + ${t.returnedQuantity} <= ${t.quantity}`),
+    check("transfer_lines_accounted_ck", sql`${t.receivedQuantity} >= 0 and ${t.returnedQuantity} >= 0 and ${t.writtenOffQuantity} >= 0 and ${t.receivedQuantity} + ${t.returnedQuantity} + ${t.writtenOffQuantity} <= ${t.quantity}`),
   ],
 );
 
@@ -470,4 +471,146 @@ export const refOptions = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("ref_options_seed_key_uq").on(t.seedKey), index("ref_options_field_idx").on(t.field, t.parentId, t.sortOrder)],
+);
+
+// Every tag an item has ever had. A tag belongs to one item for good, even after the item is renamed,
+// so a label that is still stuck on a device can never come to mean a different record.
+export const itemTags = pgTable("item_tags", {
+  tagLower: text("tag_lower").primaryKey(),
+  itemId: uuid("item_id")
+    .notNull()
+    .references(() => items.id),
+  createdAt: createdAt(),
+});
+
+// A problem with an item. It keeps one identity and its original date from the day it is first
+// identified until it is resolved, however many weekly reports mention it.
+export const issues = pgTable(
+  "issues",
+  {
+    id: id(),
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    summary: text("summary").notNull(),
+    affectedQuantity: integer("affected_quantity").notNull(),
+    resolvedQuantity: integer("resolved_quantity").notNull().default(0),
+    status: text("status").notNull().default("open"),
+    firstIdentified: date("first_identified").notNull(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("issues_item_idx").on(t.itemId, t.status),
+    check("issues_status_ck", sql`${t.status} in ('open','resolved')`),
+    check("issues_quantity_ck", sql`${t.affectedQuantity} >= 1 and ${t.resolvedQuantity} >= 0 and ${t.resolvedQuantity} <= ${t.affectedQuantity}`),
+  ],
+);
+
+export const issueTypeLinks = pgTable(
+  "issue_type_links",
+  {
+    issueId: uuid("issue_id")
+      .notNull()
+      .references(() => issues.id),
+    optionId: uuid("option_id")
+      .notNull()
+      .references(() => refOptions.id),
+  },
+  (t) => [primaryKey({ columns: [t.issueId, t.optionId] })],
+);
+
+export const issueEvents = pgTable(
+  "issue_events",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    issueId: uuid("issue_id")
+      .notNull()
+      .references(() => issues.id),
+    kind: text("kind").notNull(),
+    quantity: integer("quantity"),
+    note: text("note"),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("issue_events_issue_idx").on(t.issueId, t.id)],
+);
+
+// A piece of work on an item. Its priority and status are its own: an item can have several
+// work orders at different stages, and finishing one says nothing about the others or the item.
+export const workOrders = pgTable(
+  "work_orders",
+  {
+    id: id(),
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    issueId: uuid("issue_id").references(() => issues.id),
+    title: text("title").notNull(),
+    description: text("description"),
+    priorityId: uuid("priority_id")
+      .notNull()
+      .references(() => refOptions.id),
+    statusId: uuid("status_id")
+      .notNull()
+      .references(() => refOptions.id),
+    ownerId: uuid("owner_id").references(() => users.id),
+    dueDate: date("due_date"),
+    holdReason: text("hold_reason"),
+    requiresTest: boolean("requires_test").notNull().default(false),
+    testResult: text("test_result"),
+    outcome: text("outcome"),
+    completionNote: text("completion_note"),
+    completedBy: uuid("completed_by").references(() => users.id),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("work_orders_item_idx").on(t.itemId, t.statusId, t.priorityId), index("work_orders_issue_idx").on(t.issueId)],
+);
+
+export const workOrderActions = pgTable(
+  "work_order_actions",
+  {
+    workOrderId: uuid("work_order_id")
+      .notNull()
+      .references(() => workOrders.id),
+    optionId: uuid("option_id")
+      .notNull()
+      .references(() => refOptions.id),
+  },
+  (t) => [primaryKey({ columns: [t.workOrderId, t.optionId] })],
+);
+
+export const workOrderEvents = pgTable(
+  "work_order_events",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    workOrderId: uuid("work_order_id")
+      .notNull()
+      .references(() => workOrders.id),
+    fromStatusId: uuid("from_status_id").references(() => refOptions.id),
+    toStatusId: uuid("to_status_id")
+      .notNull()
+      .references(() => refOptions.id),
+    note: text("note"),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("work_order_events_order_idx").on(t.workOrderId, t.id)],
 );

@@ -6,7 +6,7 @@ import type { LabRef, UserRow } from "@/lib/client/types";
 import { Icon } from "./Icon";
 
 const failureText = (error: unknown) =>
-  error instanceof ApiError ? error.message : "Can't reach the LabReport host. Your changes are kept. Try again.";
+  error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Your changes are kept. Try again.";
 
 export function UsersScreen() {
   const [users, setUsers] = useState<UserRow[] | null>(null);
@@ -245,7 +245,7 @@ function AddStaff({ onCreated }: { onCreated: (user: UserRow) => void }) {
           </p>
         )}
         {field("name", "Name")}
-        {field("login", "Login", "text", "For example aisyah@labreport.local")}
+        {field("login", "Login", "text", "For example aisyah@assets.local")}
         <div className="field">
           <label className="label" htmlFor="staff-role">
             Role

@@ -122,11 +122,12 @@ export function parseItemCreate(payload: unknown): ItemCreateInput {
 }
 
 export async function tagOwner(tx: Tx, tag: string) {
-  return rows<{ name: string; lab: string; tag: string }>(
+  // item_tags holds current and former tags: a tag stays with its first item for good.
+  return rows<{ id: string; name: string; lab: string; tag: string }>(
     await tx.execute(sql`
-      select n.name, l.name as lab, i.tag from items i
+      select i.id, n.name, l.name as lab, i.tag from item_tags r join items i on i.id = r.item_id
       join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
-      where lower(i.tag) = lower(${tag})`),
+      where r.tag_lower = lower(${tag})`),
   )[0];
 }
 

@@ -37,7 +37,7 @@ export function StockPanel({ item, initialMode, onClose, onSaved }: { item: Item
 
   // Opening the panel puts the keyboard in it, so typing and Escape work straight away.
   useEffect(() => {
-    const input = document.getElementById(`-quantity`) as HTMLInputElement | null;
+    const input = document.getElementById(`${uid}-quantity`) as HTMLInputElement | null;
     input?.focus();
     input?.select();
   }, [uid]);

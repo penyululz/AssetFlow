@@ -13,7 +13,7 @@ const failureText = (error: unknown) =>
     ? error.code === "VERSION_CONFLICT"
       ? "Someone else changed this choice. The list has been refreshed; try again."
       : (error.issues[0]?.message ?? error.message)
-    : "Can't reach the LabReport host. Nothing was changed. Try again.";
+    : "Could not confirm whether this was saved. Try again: the same request is sent, so it cannot be applied twice.";
 
 /** Administration of every list of choices: product hierarchy, licence facets, assessment and work options. */
 export function ReferenceScreen() {
@@ -78,7 +78,7 @@ export function ReferenceScreen() {
       <header className="page-head">
         <div>
           <h1>Reference data</h1>
-          <p className="muted">The lists of choices used across LabReport. Renaming or archiving a choice never breaks the records that use it.</p>
+          <p className="muted">The lists of choices used across Asset Management. Renaming or archiving a choice never breaks the records that use it.</p>
         </div>
         <button type="button" className="button primary" onClick={() => setAdding(true)} aria-expanded={adding}>
           <Icon name="plus" /> Add a choice
@@ -237,7 +237,7 @@ function OptionForm({ field, option, parents, parentField, defaultParent, onCanc
     } catch (failure) {
       setError(failureText(failure));
       if (failure instanceof ApiError && failure.code === "VERSION_CONFLICT") onStale?.();
-      requestId.current = newRequestId();
+      if (failure instanceof ApiError) requestId.current = newRequestId();
       setBusy(false);
     }
   }

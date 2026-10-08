@@ -1,0 +1,185 @@
+import { sql, type SQL } from "drizzle-orm";
+import { TERMINAL } from "@/lib/domain/work-status";
+import { isDate, todayIn } from "@/lib/domain/weeks";
+import { visibleLabs } from "./access";
+import type { Actor } from "./auth";
+import { rows, type Db, type Tx } from "./db";
+
+export type Issue = {
+  id: string;
+  ref: string;
+  itemId: string;
+  tag: string;
+  itemName: string;
+  labId: string;
+  summary: string;
+  issueTypes: string[];
+  affectedQuantity: number;
+  resolvedQuantity: number;
+  outstandingQuantity: number;
+  status: "open" | "resolved";
+  /** The day the problem was first identified. It never changes, so the issue's age is real. */
+  firstIdentified: string;
+  /** Days from first identified to the date asked about (today unless a report date is given). */
+  ageDays: number;
+  version: number;
+  events: { kind: string; quantity: number | null; note: string | null; actor: string; at: string }[];
+};
+
+export type WorkOrder = {
+  id: string;
+  ref: string;
+  itemId: string;
+  tag: string;
+  itemName: string;
+  labId: string;
+  issueId: string | null;
+  issueRef: string | null;
+  title: string;
+  description: string | null;
+  actions: string[];
+  priority: string;
+  priorityId: string;
+  status: string;
+  /** Permanent key of the status, for the transition rules. */
+  statusKey: string | null;
+  owner: string | null;
+  ownerId: string | null;
+  dueDate: string | null;
+  holdReason: string | null;
+  requiresTest: boolean;
+  testResult: string | null;
+  outcome: string | null;
+  completionNote: string | null;
+  completedBy: string | null;
+  completedAt: string | null;
+  version: number;
+  events: { from: string | null; to: string; note: string | null; actor: string; at: string }[];
+};
+
+const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
+const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => sql`${id}::uuid`), sql`, `)})`;
+
+/** Issues and work orders follow their item: whoever may see the item's lab may see them. */
+async function labScope(db: Tx, actor: Actor, labId?: string): Promise<SQL | null> {
+  const labs = (await visibleLabs(db, actor)).map((lab) => lab.id);
+  const scope = labId ? labs.filter((id) => id === labId) : labs;
+  if (actor.role !== "technician" && !labId) return sql`true`;
+  return scope.length ? sql`i.lab_id in ${uuids(scope)}` : null;
+}
+
+export type IssueQuery = { labId?: string; itemId?: string; status?: "open" | "resolved"; asOf?: string; ids?: string[] };
+
+export async function listIssues(db: Tx, actor: Actor, query: IssueQuery): Promise<Issue[]> {
+  const scope = await labScope(db, actor, query.labId);
+  if (!scope) return [];
+  const asOf = isDate(query.asOf) ? query.asOf : todayIn();
+  const filters: SQL[] = [scope];
+  if (query.itemId) filters.push(sql`s.item_id = ${query.itemId}`);
+  if (query.status) filters.push(sql`s.status = ${query.status}`);
+  if (query.ids) filters.push(query.ids.length ? sql`s.id in ${uuids(query.ids)}` : sql`false`);
+  if (isDate(query.asOf)) {
+    // As of a report date: identified on or before it, and not yet resolved on it.
+    filters.push(sql`s.first_identified <= ${asOf}::date and (s.resolved_at is null or (s.resolved_at at time zone 'Asia/Kuala_Lumpur')::date > ${asOf}::date)`);
+  }
+  const found = rows<Omit<Issue, "events" | "issueTypes" | "outstandingQuantity">>(
+    await db.execute(sql`
+      select s.id, 'ISS-' || lpad(s.number::text, 5, '0') as ref, s.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
+        s.summary, s.affected_quantity as "affectedQuantity", s.resolved_quantity as "resolvedQuantity", s.status,
+        to_char(s.first_identified, 'YYYY-MM-DD') as "firstIdentified", (${asOf}::date - s.first_identified) as "ageDays", s.version
+      from issues s join items i on i.id = s.item_id join item_names n on n.id = i.name_id
+      where ${sql.join(filters, sql` and `)} order by s.first_identified, s.number limit 500`),
+  );
+  if (found.length === 0) return [];
+  const ids = uuids(found.map((issue) => issue.id));
+  const types = rows<{ issueId: string; label: string }>(
+    await db.execute(sql`select l.issue_id as "issueId", o.label from issue_type_links l join ref_options o on o.id = l.option_id where l.issue_id in ${ids} order by o.sort_order`),
+  );
+  const events = rows<Issue["events"][number] & { issueId: string }>(
+    await db.execute(sql`
+      select e.issue_id as "issueId", e.kind, e.quantity, e.note, u.name as actor, ${iso("e.at")} as at
+      from issue_events e join users u on u.id = e.actor_id where e.issue_id in ${ids} order by e.id`),
+  );
+  return found.map((issue) => ({
+    ...issue,
+    outstandingQuantity: issue.affectedQuantity - issue.resolvedQuantity,
+    issueTypes: types.filter((entry) => entry.issueId === issue.id).map((entry) => entry.label),
+    events: events.filter((entry) => entry.issueId === issue.id).map(({ issueId: _issueId, ...event }) => event),
+  }));
+}
+
+export type WorkOrderQuery = {
+  labId?: string;
+  itemId?: string;
+  ownerId?: string;
+  /** Any of these priorities AND any of these statuses, on the SAME work order. */
+  priorityIds?: string[];
+  statusIds?: string[];
+  open?: boolean;
+  ids?: string[];
+};
+
+export async function listWorkOrders(db: Tx, actor: Actor, query: WorkOrderQuery): Promise<WorkOrder[]> {
+  const scope = await labScope(db, actor, query.labId);
+  if (!scope) return [];
+  const filters: SQL[] = [scope];
+  if (query.itemId) filters.push(sql`w.item_id = ${query.itemId}`);
+  if (query.ownerId) filters.push(sql`w.owner_id = ${query.ownerId}`);
+  if (query.priorityIds?.length) filters.push(sql`w.priority_id in ${uuids(query.priorityIds)}`);
+  if (query.statusIds?.length) filters.push(sql`w.status_id in ${uuids(query.statusIds)}`);
+  if (query.open) filters.push(sql`(st.seed_key is null or st.seed_key not in (${sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `)}))`);
+  if (query.ids) filters.push(query.ids.length ? sql`w.id in ${uuids(query.ids)}` : sql`false`);
+  const found = rows<Omit<WorkOrder, "events" | "actions">>(
+    await db.execute(sql`
+      select w.id, 'WO-' || lpad(w.number::text, 5, '0') as ref, w.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
+        w.issue_id as "issueId", case when s.id is null then null else 'ISS-' || lpad(s.number::text, 5, '0') end as "issueRef",
+        w.title, w.description, pr.label as priority, w.priority_id as "priorityId", st.label as status, st.seed_key as "statusKey",
+        ow.name as owner, w.owner_id as "ownerId", to_char(w.due_date, 'YYYY-MM-DD') as "dueDate", w.hold_reason as "holdReason",
+        w.requires_test as "requiresTest", w.test_result as "testResult", w.outcome, w.completion_note as "completionNote",
+        cb.name as "completedBy", ${iso("w.completed_at")} as "completedAt", w.version
+      from work_orders w join items i on i.id = w.item_id join item_names n on n.id = i.name_id
+        join ref_options pr on pr.id = w.priority_id join ref_options st on st.id = w.status_id
+        left join issues s on s.id = w.issue_id left join users ow on ow.id = w.owner_id left join users cb on cb.id = w.completed_by
+      where ${sql.join(filters, sql` and `)} order by pr.sort_order, w.due_date nulls last, w.number limit 500`),
+  );
+  if (found.length === 0) return [];
+  const ids = uuids(found.map((order) => order.id));
+  const actions = rows<{ orderId: string; label: string }>(
+    await db.execute(sql`select a.work_order_id as "orderId", o.label from work_order_actions a join ref_options o on o.id = a.option_id where a.work_order_id in ${ids} order by o.sort_order`),
+  );
+  const events = rows<WorkOrder["events"][number] & { orderId: string }>(
+    await db.execute(sql`
+      select e.work_order_id as "orderId", f.label as "from", t.label as "to", e.note, u.name as actor, ${iso("e.at")} as at
+      from work_order_events e join ref_options t on t.id = e.to_status_id left join ref_options f on f.id = e.from_status_id join users u on u.id = e.actor_id
+      where e.work_order_id in ${ids} order by e.id`),
+  );
+  return found.map((order) => ({
+    ...order,
+    actions: actions.filter((entry) => entry.orderId === order.id).map((entry) => entry.label),
+    events: events.filter((entry) => entry.orderId === order.id).map(({ orderId: _orderId, ...event }) => event),
+  }));
+}
+
+export type IssueSummary = {
+  /** Number of open issues. Two issues on one item count as two. */
+  openIssues: number;
+  /** Number of different items that have at least one open issue. */
+  distinctItems: number;
+  openWorkOrders: number;
+  highestOpenPriority: string | null;
+  overdueWorkOrders: number;
+};
+
+/** Counts for a lab or an item. Issue counts and item counts are different measures and are reported separately. */
+export async function issueSummary(db: Db, actor: Actor, query: { labId?: string; itemId?: string; asOf?: string }): Promise<IssueSummary> {
+  const asOf = isDate(query.asOf) ? query.asOf : todayIn();
+  const open = await listIssues(db, actor, { labId: query.labId, itemId: query.itemId, status: "open" });
+  const orders = await listWorkOrders(db, actor, { labId: query.labId, itemId: query.itemId, open: true });
+  return {
+    openIssues: open.length,
+    distinctItems: new Set(open.map((issue) => issue.itemId)).size,
+    openWorkOrders: orders.length,
+    highestOpenPriority: orders[0]?.priority ?? null, // already sorted most urgent first
+    overdueWorkOrders: orders.filter((order) => order.dueDate !== null && order.dueDate < asOf).length,
+  };
+}

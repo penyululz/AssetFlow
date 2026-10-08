@@ -55,11 +55,17 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
   const productTypeId = input.productTypeId === undefined ? current.product_type_id : await resolveProductType(tx, input.productTypeId, current.product_type_id);
   const tag = input.tag ?? current.tag; // a tag is never blanked: it stays until replaced
   if (tag.toLowerCase() !== current.tag.toLowerCase()) {
+    // The item may take back a tag it had before; nobody else's.
     const owner = await tagOwner(tx, tag);
-    if (owner) throw duplicateTag(tag, owner);
+    if (owner && owner.id !== input.id) throw duplicateTag(tag, owner);
   }
   // Only a group's count is edited here. Individual assets are always 1; stock moves through the ledger.
   const quantity = current.tracking === "group" ? (input.quantity ?? current.quantity) : current.quantity;
+  if (current.in_transit && quantity !== current.quantity) {
+    throw conflict("IN_TRANSIT", "This group is on a transfer, which records how many were sent. Its count cannot change until the transfer is received or resolved.", [
+      { path: "quantity", message: "The count cannot change while the group is on a transfer." },
+    ]);
+  }
   const specs = Object.entries(input.specs ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string");
 
   await tx.execute(sql`

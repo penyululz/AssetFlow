@@ -14,7 +14,7 @@ const failureText = (error: unknown) =>
     ? error.code === "VERSION_CONFLICT"
       ? "Someone else updated this transfer. The latest version is shown; check it and try again."
       : (error.issues[0]?.message ?? error.message)
-    : "Can't reach the LabReport host. Nothing was changed. Try again.";
+    : "Could not confirm whether this was saved. Try again: the same request is sent, so it cannot be applied twice.";
 
 const STATUS: Record<TransferOrder["status"], { label: string; icon: IconName; tone: string }> = {
   in_transit: { label: "In transit", icon: "move", tone: "info" },
@@ -188,7 +188,7 @@ export function TransfersScreen() {
                   open.mode === "receive" ? (
                     <ReceiveForm order={order} onDone={apply} onCancel={() => setOpen(null)} onStale={load} />
                   ) : open.mode === "resolve" ? (
-                    <ResolveForm order={order} onDone={apply} onCancel={() => setOpen(null)} onStale={load} />
+                    <ResolveForm order={order} canReturn={canFinish} onDone={apply} onCancel={() => setOpen(null)} onStale={load} />
                   ) : (
                     <FinishForm order={order} mode={open.mode} onDone={apply} onCancel={() => setOpen(null)} onStale={load} />
                   )
@@ -200,19 +200,19 @@ export function TransfersScreen() {
                           <Icon name="check" size={16} /> {closed ? "Receive a late arrival" : "Receive"}
                         </button>
                       )}
-                      {(canFinish || canReceive) && unresolvedTotal > 0 && order.status !== "in_transit" && (
+                      {(canFinish || canReceive) && unresolvedTotal > 0 && (
                         <button type="button" className="button small" onClick={() => setOpen({ id: order.id, mode: "resolve" })} aria-label={`Record what happened to missing units on ${order.ref}`}>
                           Record what happened
                         </button>
                       )}
-                      {canFinish && order.status === "partially_received" && (
+                      {canFinish && (order.status === "partially_received" || order.status === "in_transit") && (
                         <button type="button" className="button small" onClick={() => setOpen({ id: order.id, mode: "close" })} aria-label={`Close ${order.ref}`}>
                           Close transfer
                         </button>
                       )}
                       {canFinish && order.status === "in_transit" && (
                         <button type="button" className="button small" onClick={() => setOpen({ id: order.id, mode: "cancel" })} aria-label={`Cancel ${order.ref}`}>
-                          Cancel transfer
+                          Nothing was sent: cancel
                         </button>
                       )}
                     </div>
@@ -257,7 +257,8 @@ function ReceiveForm({ order, onDone, onCancel, onStale }: { order: TransferOrde
     } catch (failure) {
       setError(failureText(failure));
       if (failure instanceof ApiError && failure.code === "VERSION_CONFLICT") onStale();
-      requestId.current = newRequestId();
+      // Keep the same request ID while the outcome is unknown, so trying again cannot apply it twice.
+      if (failure instanceof ApiError) requestId.current = newRequestId();
       setBusy(false);
     }
   }
@@ -313,7 +314,8 @@ function FinishForm({ order, mode, onDone, onCancel, onStale }: { order: Transfe
     } catch (failure) {
       setError(failureText(failure));
       if (failure instanceof ApiError && failure.code === "VERSION_CONFLICT") onStale();
-      requestId.current = newRequestId();
+      // Keep the same request ID while the outcome is unknown, so trying again cannot apply it twice.
+      if (failure instanceof ApiError) requestId.current = newRequestId();
       setBusy(false);
     }
   }
@@ -349,11 +351,11 @@ function FinishForm({ order, mode, onDone, onCancel, onStale }: { order: Transfe
   );
 }
 
-function ResolveForm({ order, onDone, onCancel, onStale }: { order: TransferOrder; onDone: (order: TransferOrder) => void; onCancel: () => void; onStale: () => void }) {
+function ResolveForm({ order, canReturn, onDone, onCancel, onStale }: { order: TransferOrder; canReturn: boolean; onDone: (order: TransferOrder) => void; onCancel: () => void; onStale: () => void }) {
   const shell = useShell();
   const pending = order.lines.filter((line) => line.unresolved > 0);
   const [lineId, setLineId] = useState(pending[0]?.id ?? "");
-  const [kind, setKind] = useState<TransferOrder["resolutions"][number]["kind"]>("returned_to_sender");
+  const [kind, setKind] = useState<TransferOrder["resolutions"][number]["kind"]>(canReturn ? "returned_to_sender" : "reported_lost");
   const line = pending.find((entry) => entry.id === lineId) ?? pending[0];
   const whole = line ? line.tracking !== "stock" && !line.split : false;
   const [quantity, setQuantity] = useState(line?.unresolved ?? 1);
@@ -362,7 +364,11 @@ function ResolveForm({ order, onDone, onCancel, onStale }: { order: TransferOrde
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(newRequestId());
   const id = `resolve-${order.id}`;
-  const kinds = (Object.keys(RESOLUTION_LABEL) as (keyof typeof RESOLUTION_LABEL)[]).filter((entry) => entry !== "written_off" || shell.user.role === "administrator");
+  // Only the choices this person is allowed to record are offered: returns need rights on the sending lab,
+  // a write-off needs an administrator, and either lab may report a loss.
+  const kinds = (Object.keys(RESOLUTION_LABEL) as (keyof typeof RESOLUTION_LABEL)[]).filter((entry) =>
+    entry === "written_off" ? shell.user.role === "administrator" : entry === "reported_lost" ? true : canReturn,
+  );
 
   useEffect(() => {
     if (line) setQuantity(line.unresolved);
@@ -380,7 +386,8 @@ function ResolveForm({ order, onDone, onCancel, onStale }: { order: TransferOrde
     } catch (failure) {
       setError(failureText(failure));
       if (failure instanceof ApiError && failure.code === "VERSION_CONFLICT") onStale();
-      requestId.current = newRequestId();
+      // Keep the same request ID while the outcome is unknown, so trying again cannot apply it twice.
+      if (failure instanceof ApiError) requestId.current = newRequestId();
       setBusy(false);
     }
   }

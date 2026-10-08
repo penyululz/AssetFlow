@@ -192,3 +192,41 @@ test("part of a grouped item is sent: 10 screwdrivers become 6 here and 4 there 
   const totals = await owner.query("select sum(i.quantity)::int total, count(*)::int records from items i join item_names n on n.id = i.name_id where n.name = $1", [name]);
   expect(totals.rows[0]).toEqual({ total: 10, records: 2 });
 });
+
+test("audit 10: a transfer nothing arrived from can be closed, and each person sees only the outcomes they may record", async ({ page, playwright, baseURL, browser }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const from = await createLab(admin);
+  const to = await createLab(admin);
+  const sender = await createStaff(playwright.request, baseURL!, admin, "technician", [from.id]);
+  const receiver = await createStaff(playwright.request, baseURL!, admin, "technician", [to.id]);
+  const name = unique("Never Arrived PC");
+  const pc = await mutate<Item>(admin, "item.create", { labId: from.id, kind: "equipment", name, tracking: "individual" });
+  await mutate(admin, "transfer.dispatch", { fromLabId: from.id, toLabId: to.id, lines: [{ itemId: pc.item.id }] });
+  await admin.dispose();
+
+  await signIn(page, sender.login, sender.password);
+  await page.goto("/transfers");
+  const card = page.getByTestId("transfers").locator("> li").first();
+  await expect(card).toContainText("In transit");
+  await card.getByRole("button", { name: /^Close TR-/ }).click();
+  await card.getByLabel(/What did not arrive/).fill("Courier lost the box");
+  await card.getByRole("button", { name: "Close transfer" }).click();
+  await expect(card).toContainText("Closed, with units unaccounted for");
+  await card.getByRole("button", { name: /^Record what happened/ }).click();
+  await expect(card.getByRole("radio")).toHaveCount(3); // returned, never left, report lost; no write-off for a technician
+  await expect(card.getByRole("radio", { name: /Write off/ })).toHaveCount(0);
+
+  const other = await browser.newContext({ baseURL, viewport: page.viewportSize() });
+  const receiverPage = await other.newPage();
+  await signIn(receiverPage, receiver.login, receiver.password);
+  await receiverPage.goto("/transfers");
+  const incoming = receiverPage.getByTestId("transfers").locator("> li").first();
+  await incoming.getByRole("button", { name: /^Record what happened/ }).click();
+  await expect(incoming.getByRole("radio")).toHaveCount(1);
+  await expect(incoming.getByRole("radio", { name: /Report as lost/ })).toBeChecked();
+  await incoming.getByLabel("How do you know?").fill("Never reached our lab");
+  await incoming.getByRole("button", { name: "Record this" }).click();
+  await expect(incoming).toContainText("1 reported lost");
+  await expect(incoming.getByTestId("unresolved-note")).toContainText("1 unit is unaccounted for");
+  await other.close();
+});

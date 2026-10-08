@@ -92,7 +92,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       dialogRef.current?.close();
       waiters.current.splice(0).forEach((resolve) => resolve());
     } catch (error) {
-      setSignInError(error instanceof ApiError ? error.message : "Can't reach the LabReport host. Your entries are kept. Try again.");
+      setSignInError(error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Your entries are kept. Try again.");
     } finally {
       setSigningIn(false);
     }
@@ -197,6 +197,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const nav: { href: string; label: string; icon: IconName }[] = [
     { href: "/", label: "Home", icon: "home" },
     { href: "/inventory", label: "Inventory", icon: "box" },
+    { href: "/actions", label: "Actions", icon: "wrench" },
     { href: "/transfers", label: "Transfers", icon: "move" },
     { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask" },
     ...(user.role === "administrator"
@@ -287,9 +288,9 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
         <nav className="nav" aria-label="Main">
           <div className="nav-brand">
             <span className="tag" aria-hidden="true">
-              LR-3
+              AM
             </span>
-            <span className="nav-brand-name">LabReport</span>
+            <span className="nav-brand-name">Asset Management</span>
           </div>
           <ul className="nav-list">
             {nav.map((entry) => (

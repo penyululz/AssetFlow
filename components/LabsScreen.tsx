@@ -9,7 +9,7 @@ import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 
 const failureText = (error: unknown) =>
-  error instanceof ApiError ? error.message : "Can't reach the LabReport host. Your changes are kept. Try again.";
+  error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Your changes are kept. Try again.";
 
 type LabResult = { lab: Pick<LabRow, "id" | "code" | "name" | "location" | "capacity" | "version" | "archived"> };
 

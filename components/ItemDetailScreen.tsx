@@ -6,11 +6,22 @@ import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { ItemDetail } from "@/lib/client/types";
 import type { Movement } from "@/lib/server/stock";
+import { ActionsScreen } from "./ActionsScreen";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { ItemEditPanel } from "./ItemEditPanel";
 import { SPEC_FIELDS } from "./ItemFields";
 import { KIND_LABEL, quantityText } from "./InventoryScreen";
+
+const MOVEMENT_LABEL: Record<string, string> = {
+  opening: "Opening quantity",
+  receive: "Received",
+  use: "Used",
+  adjust: "Count corrected",
+  dispose: "Disposed of",
+  transfer_out: "Sent on a transfer",
+  transfer_in: "Received from a transfer",
+};
 
 const HISTORY_LABEL: Record<string, string> = {
   "item.create": "Added",
@@ -39,13 +50,20 @@ export function ItemDetailScreen({ id }: { id: string }) {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState<"details" | "history" | "stock">("details");
+  const [tab, setTab] = useState<"details" | "history" | "stock" | "work">("details");
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "work") setTab("work");
+  }, []);
   const [movements, setMovements] = useState<Movement[] | null>(null);
+  const [movementsError, setMovementsError] = useState(false);
   useEffect(() => {
     if (tab !== "stock") return;
     read<{ movements: Movement[] }>(`/api/items/${id}/movements`)
       .then((result) => setMovements(result.movements))
-      .catch(() => setMovements([]));
+      .catch(() => {
+        setMovements([]);
+        setMovementsError(true);
+      });
   }, [tab, id]);
 
   const load = useCallback(async () => {
@@ -53,7 +71,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
       setItem(await read<ItemDetail>(`/api/items/${id}`));
       setError(null);
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "Can't reach the LabReport host.");
+      setError(failure instanceof ApiError ? failure.message : "Can't reach the Asset Management host.");
     }
   }, [id]);
   useEffect(() => void load(), [load]);
@@ -149,8 +167,8 @@ export function ItemDetailScreen({ id }: { id: string }) {
       )}
 
       <div className="tabs" role="tablist" aria-label="Item sections">
-        {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : []), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
-          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const order: ("details" | "history" | "stock")[] = ["details", ...(item.tracking === "stock" ? (["stock"] as const) : []), "history"]; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
+        {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : ([["work", "Issues and work"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const order: ("details" | "history" | "stock" | "work")[] = ["details", item.tracking === "stock" ? "stock" : "work", "history"]; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
             {label}
           </button>
         ))}
@@ -186,6 +204,22 @@ export function ItemDetailScreen({ id }: { id: string }) {
           <h2 id="stock-title">Stock movements</h2>
           {movements === null ? (
             <div className="skeleton" aria-busy="true" aria-label="Loading movements" />
+          ) : movementsError ? (
+            <p className="notice" role="status">
+              <Icon name="info" /> The movements could not be loaded. This does not mean there are none.
+              <button
+                type="button"
+                className="button quiet"
+                onClick={() => {
+                  setMovementsError(false);
+                  setMovements(null);
+                  setTab("details");
+                  setTimeout(() => setTab("stock"), 0);
+                }}
+              >
+                Try again
+              </button>
+            </p>
           ) : (
             <table className="plain-table" data-testid="movements">
               <thead>
@@ -203,7 +237,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
                   <tr key={move.id}>
                     <td data-label="When">{formatDateTime(move.at)}</td>
                     <td data-label="Who">{move.actor}</td>
-                    <td data-label="What">{{ opening: "Opening quantity", receive: "Received", use: "Used", adjust: "Count corrected" }[move.kind]}</td>
+                    <td data-label="What">{MOVEMENT_LABEL[move.kind] ?? move.kind}</td>
                     <td data-label="Change" className="num">{move.delta > 0 ? `+${move.delta}` : move.delta}</td>
                     <td data-label="Balance" className="num">{move.balanceAfter}</td>
                     <td data-label="Note">{move.note ?? ""}</td>
@@ -212,7 +246,12 @@ export function ItemDetailScreen({ id }: { id: string }) {
               </tbody>
             </table>
           )}
-        </section>        <section className="card" aria-labelledby="history-title" role="tabpanel" id="panel-history" hidden={tab !== "history"}>
+        </section>        {item.tracking !== "stock" && (
+          <section role="tabpanel" id="panel-work" aria-labelledby="tab-work" hidden={tab !== "work"}>
+            {tab === "work" && <ActionsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} />}
+          </section>
+        )}
+        <section className="card" aria-labelledby="history-title" role="tabpanel" id="panel-history" hidden={tab !== "history"}>
           <h2 id="history-title">History</h2>
           <ol className="timeline">
             {item.history.map((entry, index) => (
@@ -249,7 +288,7 @@ function RetireForm({ item, onDone }: { item: ItemDetail; onDone: () => void }) 
       shell.toast({ message: restoring ? `${item.name} ${item.tag} is back in use.` : `${item.name} ${item.tag} is now ${lifecycle === "retired" ? "retired" : "disposed of"}.` });
       onDone();
     } catch (failure) {
-      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the LabReport host. Nothing was changed.");
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the Asset Management host. Nothing was changed.");
       setBusy(false);
     }
   }

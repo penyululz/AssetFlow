@@ -212,8 +212,9 @@ async function destinationSupply(tx: Tx, actor: Actor, line: LineState, toLabId:
   const tag = await allocateTag(tx, toLabId, lab.code, "supply");
   return rows<{ id: string }>(
     await tx.execute(sql`
-      insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, created_by)
-      values (${toLabId}, ${line.name_id}, 'supply', 'stock', 0, ${line.stock_unit}, ${tag}, ${actor.id}) returning id`),
+      insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, model, product_type_id, split_from_item_id, created_by)
+      select ${toLabId}, s.name_id, 'supply', 'stock', 0, s.stock_unit, ${tag}, s.model, s.product_type_id, s.id, ${actor.id}
+      from items s where s.id = ${line.item_id} returning id`),
   )[0]!.id;
 }
 
@@ -224,16 +225,27 @@ async function destinationSupply(tx: Tx, actor: Actor, line: LineState, toLabId:
  */
 async function destinationGroup(tx: Tx, actor: Actor, line: LineState, order: OrderState, quantity: number): Promise<string> {
   if (line.received_item_id) {
-    await moveGroup(tx, actor, line.received_item_id, order.to_lab_id, quantity, `Received on ${refOf(order.number)}`);
-    return line.received_item_id;
+    // Top up the record made by the earlier delivery only if it is still a usable group in the destination lab.
+    // If it has since been moved, archived, retired or sent on, these units get a new record here instead.
+    const earlier = rows<{ ok: boolean }>(
+      await tx.execute(sql`
+        select (lab_id = ${order.to_lab_id} and archived_at is null and lifecycle = 'active' and transit_order_id is null and tracking = 'group') as ok
+        from items where id = ${line.received_item_id} for update`),
+    )[0];
+    if (earlier?.ok) {
+      await moveGroup(tx, actor, line.received_item_id, order.to_lab_id, quantity, `Received on ${refOf(order.number)}`);
+      return line.received_item_id;
+    }
   }
   const lab = rows<{ code: string }>(await tx.execute(sql`select code from labs where id = ${order.to_lab_id}`))[0]!;
   const tag = await allocateTag(tx, order.to_lab_id, lab.code, line.kind as "equipment" | "tool");
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into items (lab_id, name_id, kind, tracking, quantity, tag, model, split_from_item_id, created_by)
-      values (${order.to_lab_id}, ${line.name_id}, ${line.kind}, 'group', ${quantity}, ${tag}, ${line.model}, ${line.item_id}, ${actor.id}) returning id`),
+      insert into items (lab_id, name_id, kind, tracking, quantity, tag, model, product_type_id, purchase_date, teaching_use, core_role, specs, split_from_item_id, created_by)
+      select ${order.to_lab_id}, s.name_id, s.kind, 'group', ${quantity}, ${tag}, s.model, s.product_type_id, s.purchase_date, s.teaching_use, s.core_role, s.specs, s.id, ${actor.id}
+      from items s where s.id = ${line.item_id} returning id`),
   )[0]!;
+  // Copied: what describes the product. Not copied: serial, IP and AnyDesk (they identify one unit), location and notes (they belong to the place).
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'item.splitCreate', 'item', ${created.id}, ${order.to_lab_id}, ${JSON.stringify({ tag, quantity, from: line.item_id, transfer: refOf(order.number) })}::jsonb)`);
@@ -284,6 +296,18 @@ export async function runReceive(tx: Tx, actor: Actor, input: ReceiveInput): Pro
 // ---- putting units back on the source's records (only with a stated reason) --
 
 async function backToSource(tx: Tx, actor: Actor, order: OrderState, line: LineState, quantity: number, note: string) {
+  if (line.tracking === "stock" || line.split) {
+    // The units rejoin the record they left. If that record has since left the sending lab or gone out of use,
+    // adding to it would put stock in the wrong place, so the return is refused and the units stay unaccounted for.
+    const source = rows<{ ok: boolean }>(
+      await tx.execute(sql`
+        select (lab_id = ${order.from_lab_id} and archived_at is null and lifecycle = 'active' and transit_order_id is null) as ok
+        from items where id = ${line.item_id} for update`),
+    )[0];
+    if (!source?.ok) {
+      throw conflict("SOURCE_MOVED", "The record these units came from is no longer in the sending lab, or is no longer in use. Ask an administrator to restore or return that record first; the units stay unaccounted for until then.");
+    }
+  }
   if (line.tracking === "stock") await moveStock(tx, actor, line.item_id, order.from_lab_id, "transfer_in", quantity, note);
   else if (line.split) await moveGroup(tx, actor, line.item_id, order.from_lab_id, quantity, note);
   else await tx.execute(sql`update items set transit_order_id = null where id = ${line.item_id}`);

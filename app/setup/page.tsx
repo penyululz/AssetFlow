@@ -10,7 +10,7 @@ export default async function SetupPage() {
   return (
     <main className="auth">
       <p className="auth-brand">
-        <span className="tag">LR-3</span> LabReport
+        <span className="tag">AM</span> Asset Management
       </p>
       <h1>Set up this system</h1>
       <p className="muted">This creates a new, empty system and its first administrator. Labs and staff come later and are never required before you add an item.</p>
