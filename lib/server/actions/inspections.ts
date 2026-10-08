@@ -47,7 +47,7 @@ export async function runOpen(tx: Tx, actor: Actor, input: OpenInput) {
 
 type InspectionState = { id: string; lab_id: string; status: string };
 
-async function editable(tx: Tx, actor: Actor, id: string): Promise<InspectionState> {
+export async function editable(tx: Tx, actor: Actor, id: string): Promise<InspectionState> {
   const inspection = rows<InspectionState>(await tx.execute(sql`select id, lab_id, status from inspections where id = ${id} for share`))[0];
   if (!inspection) throw notFound("That inspection no longer exists.");
   await requireLabWrite(tx, actor, inspection.lab_id);

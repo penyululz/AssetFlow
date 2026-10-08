@@ -582,3 +582,37 @@ p.error-summary { display: flex; gap: 8px; font-weight: 600; }
 .section-head h2 { margin: 0; }
 .work-list { display: grid; gap: 12px; }
 .check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 16px; }
+
+/* ---- weekly steps, checklist, preview and printed report ---- */
+.steps ol { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 8px; padding: 0; }
+.steps button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 16px; text-align: left; font: 600 16px/1.2 var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-bottom: 4px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.steps button[aria-current="step"] { border-bottom-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
+.step-number { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--bench); border: 1px solid var(--steel); font-size: 14px; }
+.steps button[aria-current="step"] .step-number { background: var(--blue); border-color: var(--blue); color: var(--blue-ink); }
+.check-list { display: grid; gap: 0; }
+.check-list > li { padding: 16px 0; border-bottom: 1px solid var(--line); }
+.check-list > li:last-child { border-bottom: 0; }
+.gap-list { display: grid; gap: 4px; }
+.gap-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gap-list li > span { flex: 1 1 240px; }
+.bullets { list-style: disc; padding-left: 24px; display: grid; gap: 4px; }
+.report h3 { margin-top: 8px; }
+p.saved-note { align-items: center; }
+@media (max-width: 1023px) { .steps ol { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 600px) { .steps button { min-height: 48px; padding: 8px 12px; font-size: 14px; } }
+@media print {
+  .nav, .topbar, .toast, .steps, .actions, .back-link, .button, form { display: none !important; }
+  .shell { display: block; }
+  body { background: #fff; color: #000; }
+  main#main { max-width: none; padding: 0; }
+  .card { border: 0; box-shadow: none; padding: 0 0 16px; break-inside: avoid-page; }
+  .plain-table { font-size: 12px; }
+  .plain-table thead { display: table-header-group; }
+  .plain-table tr { break-inside: avoid; }
+  .tag { background: transparent; border: 1px solid #000; }
+}
+
+.check-edit { display: grid; gap: 8px; margin-bottom: 8px; }
+.check-edit li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.check-edit input[type="text"] { flex: 1 1 280px; }
+.bullets.numbered { list-style: decimal; }

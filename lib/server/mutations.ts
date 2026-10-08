@@ -16,6 +16,10 @@ import {
 } from "./actions/issues";
 import { parseRefCreate, parseRefId, parseRefUpdate, runRefArchive, runRefCreate, runRefRestore, runRefUpdate } from "./actions/reference";
 import { parseAdjust, parseMove, runAdjust, runDispose, runReceive, runUse } from "./actions/stock";
+import {
+  parseAnswer, parseDeclare, parseReview, parseSubmit, parseTemplate,
+  runAnswer, runDeclare, runReview, runSaveTemplate, runSubmit,
+} from "./actions/workflow";
 import { parseDispatch, parseFinish, parseReceive, parseResolve, runCancel, runClose, runDispatch, runReceive as runTransferReceive, runResolve } from "./actions/transfers";
 import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
 import type { Actor } from "./auth";
@@ -48,6 +52,11 @@ const handlers: Record<string, Handler<unknown>> = {
   "workorder.transition": define({ parse: parseTransition, run: runTransition }),
   "workorder.reopen": define({ parse: parseReopen, run: runWorkOrderReopen }),
   "inspection.open": define({ parse: parseOpen, run: runOpen }),
+  "inspection.answer": define({ parse: parseAnswer, run: runAnswer }),
+  "inspection.declare": define({ parse: parseDeclare, run: runDeclare }),
+  "inspection.submit": define({ parse: parseSubmit, run: runSubmit }),
+  "inspection.review": define({ parse: parseReview, run: runReview }),
+  "checklist.saveTemplate": define({ parse: parseTemplate, run: runSaveTemplate }),
   "inspection.observe": define({ parse: parseObserve, run: runObserve }),
   "inspection.confirmUnchanged": define({ parse: parseConfirm, run: runConfirm }),
   "ref.create": define({ parse: parseRefCreate, run: runRefCreate }),

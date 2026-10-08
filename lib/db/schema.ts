@@ -365,6 +365,14 @@ export const inspections = pgTable(
     weekEnding: date("week_ending").notNull(),
     status: text("status").notNull().default("draft"),
     notes: text("notes"),
+    // "Nothing to report" for maintenance and incidents is a statement someone makes, not the absence of entries.
+    noIncidentsDeclared: boolean("no_incidents_declared").notNull().default(false),
+    // The checklist version this week answers. Pinned on first use so later template edits never change it.
+    checklistTemplateId: uuid("checklist_template_id"),
+    // How many times this week has been submitted. Each submission stores a revision.
+    revision: integer("revision").notNull().default(0),
+    submittedBy: uuid("submitted_by").references(() => users.id),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id),
@@ -613,4 +621,70 @@ export const workOrderEvents = pgTable(
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("work_order_events_order_idx").on(t.workOrderId, t.id)],
+);
+
+// One version of a checklist. Editing a checklist makes a new row with the next version number;
+// weeks that used an earlier version keep pointing at it.
+export const checklistTemplates = pgTable(
+  "checklist_templates",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    // null: applies to every lab that has no checklist of its own
+    labId: uuid("lab_id").references(() => labs.id),
+    version: integer("version").notNull(),
+    // [{ key, text, required }]
+    items: jsonb("items").notNull(),
+    active: boolean("active").notNull().default(true),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("checklist_templates_lab_idx").on(t.labId, t.active)],
+);
+
+export const checklistResponses = pgTable(
+  "checklist_responses",
+  {
+    id: id(),
+    inspectionId: uuid("inspection_id")
+      .notNull()
+      .references(() => inspections.id),
+    templateId: uuid("template_id")
+      .notNull()
+      .references(() => checklistTemplates.id),
+    itemKey: text("item_key").notNull(),
+    result: text("result").notNull(),
+    note: text("note"),
+    issueId: uuid("issue_id").references(() => issues.id),
+    checkedBy: uuid("checked_by")
+      .notNull()
+      .references(() => users.id),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("checklist_responses_item_uq").on(t.inspectionId, t.itemKey), check("checklist_responses_result_ck", sql`${t.result} in ('pass','fail','na')`)],
+);
+
+// What a week's report said each time it was submitted. The snapshot is the report: it is never
+// recalculated from live data, so later repairs, renames or edits cannot change an old report.
+export const reportRevisions = pgTable(
+  "report_revisions",
+  {
+    id: id(),
+    inspectionId: uuid("inspection_id")
+      .notNull()
+      .references(() => inspections.id),
+    revision: integer("revision").notNull(),
+    snapshot: jsonb("snapshot").notNull(),
+    submittedBy: uuid("submitted_by")
+      .notNull()
+      .references(() => users.id),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    decision: text("decision"),
+    reviewerId: uuid("reviewer_id").references(() => users.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    comment: text("comment"),
+  },
+  (t) => [uniqueIndex("report_revisions_uq").on(t.inspectionId, t.revision), check("report_revisions_decision_ck", sql`${t.decision} is null or ${t.decision} in ('approved','returned')`)],
 );

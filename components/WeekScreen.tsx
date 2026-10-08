@@ -9,6 +9,14 @@ import { nextFriday, previousFriday } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
 import { Stepper } from "./ItemFields";
+import { ChecklistStep, MaintenanceStep, PreviewStep } from "./WeekSteps";
+
+const STEPS = [
+  [1, "Inspect"],
+  [2, "Maintenance and incidents"],
+  [3, "Checklists"],
+  [4, "Preview and submit"],
+] as const;
 
 const PRESENCE: { value: Presence; label: string }[] = [
   { value: "present", label: "Present" },
@@ -55,6 +63,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
   const [onlyUnchecked, setOnlyUnchecked] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const inspectionId = useRef<string | null>(null);
 
   const load = useCallback(async () => {
@@ -143,10 +152,32 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
 
       {locked && (
         <p className="notice plain">
-          <Icon name="info" /> This week has been submitted and can no longer be changed here.
+          <Icon name="info" /> This week has been {week.inspection?.status === "approved" ? "approved" : "submitted"} and can no longer be changed here. See step 4 for the report.
         </p>
       )}
 
+      <nav className="steps" aria-label="Steps of the weekly report">
+        <ol>
+          {STEPS.map(([number, label]) => (
+            <li key={number}>
+              <button type="button" aria-current={step === number ? "step" : undefined} onClick={() => setStep(number)}>
+                <span className="step-number">{number}</span>
+                <span>{label}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        <p className="muted">
+          Step {step} of 4. You can move between steps in any order; everything you record is saved as you go.
+        </p>
+      </nav>
+
+      {step === 2 && <MaintenanceStep labId={labId} friday={friday} editable={editable} ensureInspection={ensureInspection} goTo={setStep} onChanged={() => void load()} />}
+      {step === 3 && <ChecklistStep labId={labId} friday={friday} editable={editable} ensureInspection={ensureInspection} goTo={setStep} onChanged={() => void load()} />}
+      {step === 4 && <PreviewStep labId={labId} friday={friday} editable={editable} ensureInspection={ensureInspection} goTo={setStep} onChanged={() => void load()} />}
+
+      {step === 1 && (
+      <>
       <section className="card progress-card" aria-labelledby="progress-title">
         <h2 id="progress-title" className="visually-hidden">
           Progress
@@ -216,6 +247,13 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
             />
           ))}
         </ul>
+      )}
+      <div className="actions">
+        <button type="button" className="button primary" onClick={() => setStep(2)}>
+          Next: maintenance and incidents
+        </button>
+      </div>
+      </>
       )}
     </div>
   );

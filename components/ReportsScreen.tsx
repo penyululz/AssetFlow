@@ -1,0 +1,479 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, newRequestId, read, write } from "@/lib/client/api";
+import { formatDate, formatDateTime } from "@/lib/client/format";
+import type { RevisionMeta, WeekReport } from "@/lib/client/types";
+import { useShell } from "./AppShell";
+import { Icon, type IconName } from "./Icon";
+import { GroupSummary } from "./WeekScreen";
+
+const failureText = (error: unknown) =>
+  error instanceof ApiError
+    ? error.code === "VERSION_CONFLICT"
+      ? "This week changed while you were reading it. The latest version is now shown; check it and decide again."
+      : (error.issues[0]?.message ?? error.message)
+    : "Could not confirm whether this was saved. Try again: the same request is sent, so it cannot be applied twice.";
+
+const STATUS: Record<WeekReport["summary"]["status"], { label: string; tone: string; icon: IconName }> = {
+  GOOD: { label: "Good", tone: "good", icon: "check" },
+  WATCH: { label: "Watch", tone: "warn", icon: "info" },
+  CRITICAL: { label: "Critical", tone: "bad", icon: "warning" },
+  UNAVAILABLE: { label: "Status unavailable", tone: "muted", icon: "clock" },
+};
+const DECISION: Record<string, { label: string; tone: string }> = { approved: { label: "Approved", tone: "good" }, returned: { label: "Returned for changes", tone: "warn" } };
+const RESULT = { pass: "Pass", fail: "Fail", na: "Not applicable" } as const;
+
+/** The body of a weekly report. The preview and the stored, reviewed report are drawn by this one component from the same data shape. */
+export function ReportView({ report }: { report: WeekReport }) {
+  const status = STATUS[report.summary.status];
+  const a = report.availability;
+  return (
+    <div className="stack-lg report" data-testid="report">
+      <section className="card stack" aria-labelledby="summary-title">
+        <h2 id="summary-title">Summary</h2>
+        <p className="transfer-head">
+          <span className="status-chip" data-tone={status.tone}>
+            <Icon name={status.icon} size={16} /> {status.label}
+          </span>
+          <strong>{report.summary.headline}</strong>
+        </p>
+        {report.summary.attention.length > 0 && (
+          <>
+            <h3>Needs attention</h3>
+            <ul className="bullets">
+              {report.summary.attention.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        <dl className="facts">
+          <div>
+            <dt>Availability</dt>
+            <dd>{a.percent === null ? "Not available" : `${a.percent}%`}</dd>
+          </div>
+          <div>
+            <dt>Working and present</dt>
+            <dd>
+              {a.workingUnits} of {a.eligibleUnits} units
+            </dd>
+          </div>
+          <div>
+            <dt>Checked this week</dt>
+            <dd>{a.coveragePercent === null ? "Nothing to check" : `${a.checkedUnits} of ${a.eligibleUnits} units (${a.coveragePercent}%)`}</dd>
+          </div>
+          <div>
+            <dt>Not checked</dt>
+            <dd>{a.unknownUnits} units</dd>
+          </div>
+        </dl>
+        <p className="hint">Availability counts units checked this week and found present and working, out of all equipment and tools in the lab. Supplies are not counted, and unchecked units are not assumed to work.</p>
+      </section>
+
+      <section className="card stack" aria-labelledby="equipment-title">
+        <h2 id="equipment-title">Equipment and tools</h2>
+        {report.rows.length === 0 ? (
+          <p className="muted">Nothing to inspect in this lab.</p>
+        ) : (
+          <table className="plain-table">
+            <thead>
+              <tr>
+                <th scope="col">Tag</th>
+                <th scope="col">Item</th>
+                <th scope="col" className="num">Units</th>
+                <th scope="col">This week</th>
+                <th scope="col">Checked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.rows.map((row) => (
+                <tr key={row.item.id}>
+                  <td data-label="Tag">
+                    <span className="tag small">{row.item.tag}</span>
+                  </td>
+                  <td data-label="Item">{row.item.name}</td>
+                  <td data-label="Units" className="num">{row.item.quantity}</td>
+                  <td data-label="This week">{row.current ? <GroupSummary groups={row.current.groups} total={row.item.quantity} /> : <span className="muted">Not checked this week</span>}</td>
+                  <td data-label="Checked">{row.current ? `${formatDate(row.current.checkedAt)}, ${row.current.checkedBy}${row.current.carried ? " (confirmed unchanged)" : ""}` : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="card stack" aria-labelledby="work-title">
+        <h2 id="work-title">Maintenance and incidents</h2>
+        {report.issues.length === 0 && report.workOrders.length === 0 && (
+          <p className={report.noIncidentsDeclared ? undefined : "muted"}>{report.noIncidentsDeclared ? "Confirmed: no maintenance or incidents to report this week." : "Nothing recorded."}</p>
+        )}
+        {report.issues.length > 0 && (
+          <>
+            <h3>Open issues ({report.issues.length})</h3>
+            <table className="plain-table">
+              <thead>
+                <tr>
+                  <th scope="col">Issue</th>
+                  <th scope="col">Item</th>
+                  <th scope="col">Problem</th>
+                  <th scope="col">First noticed</th>
+                  <th scope="col" className="num">Outstanding</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.issues.map((issue) => (
+                  <tr key={issue.ref}>
+                    <td data-label="Issue">{issue.ref}</td>
+                    <td data-label="Item">
+                      <span className="tag small">{issue.tag}</span> {issue.itemName}
+                    </td>
+                    <td data-label="Problem">
+                      {issue.summary} <span className="muted">{issue.types.join(", ")}</span>
+                    </td>
+                    <td data-label="First noticed">
+                      {formatDate(issue.firstIdentified)}, {issue.ageDays} days before this report
+                    </td>
+                    <td data-label="Outstanding" className="num">
+                      {issue.outstanding} of {issue.affected}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+        {report.workOrders.length > 0 && (
+          <>
+            <h3>Open work orders ({report.workOrders.length})</h3>
+            <table className="plain-table">
+              <thead>
+                <tr>
+                  <th scope="col">Work order</th>
+                  <th scope="col">Item</th>
+                  <th scope="col">Priority</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Owner</th>
+                  <th scope="col">Due</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.workOrders.map((order) => (
+                  <tr key={order.ref}>
+                    <td data-label="Work order">
+                      {order.ref} {order.title}
+                    </td>
+                    <td data-label="Item">
+                      <span className="tag small">{order.tag}</span> {order.itemName}
+                    </td>
+                    <td data-label="Priority">{order.priority}</td>
+                    <td data-label="Status">
+                      {order.status}
+                      {order.holdReason ? `: ${order.holdReason}` : ""}
+                    </td>
+                    <td data-label="Owner">{order.owner ?? "Not assigned"}</td>
+                    <td data-label="Due">
+                      {order.dueDate ? formatDate(order.dueDate) : "No date set"}
+                      {order.overdue && (
+                        <span className="status-chip" data-tone="bad">
+                          <Icon name="warning" size={16} /> Overdue
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+
+      <section className="card stack" aria-labelledby="checklist-title">
+        <h2 id="checklist-title">Checklist</h2>
+        {!report.checklist ? (
+          <p className="muted">No checklist is set up for this lab.</p>
+        ) : (
+          <>
+            <p className="muted">
+              {report.checklist.name}, version {report.checklist.version}
+            </p>
+            <table className="plain-table">
+              <thead>
+                <tr>
+                  <th scope="col">Check</th>
+                  <th scope="col">Result</th>
+                  <th scope="col">Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.checklist.items.map((item) => (
+                  <tr key={item.key}>
+                    <td data-label="Check">{item.text}</td>
+                    <td data-label="Result">
+                      {item.result ? (
+                        <span className="status-chip" data-tone={item.result === "pass" ? "good" : item.result === "fail" ? "bad" : "muted"}>
+                          <Icon name={item.result === "pass" ? "check" : item.result === "fail" ? "close" : "info"} size={16} /> {RESULT[item.result]}
+                        </span>
+                      ) : (
+                        <span className="muted">Not answered</span>
+                      )}
+                    </td>
+                    <td data-label="Note">{item.note ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** Reports: weeks waiting for review first, then everything that has been submitted. */
+export function ReportsScreen() {
+  const shell = useShell();
+  const [data, setData] = useState<{ queue: RevisionMeta[]; history: RevisionMeta[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const canReview = shell.user.role !== "technician";
+
+  const load = useCallback(async () => {
+    try {
+      setData(await read("/api/review"));
+      setError(null);
+    } catch (failure) {
+      setError(failureText(failure));
+      setData((current) => current ?? { queue: [], history: [] });
+    }
+  }, []);
+  useEffect(() => void load(), [load]);
+
+  const row = (entry: RevisionMeta) => (
+    <tr key={`${entry.inspectionId}-${entry.revision}`}>
+      <td data-label="Report">
+        <Link href={`/reports/${entry.inspectionId}?revision=${entry.revision}`}>
+          {entry.ref}
+          {entry.revision > 1 ? `, revision ${entry.revision}` : ""}
+        </Link>
+      </td>
+      <td data-label="Lab">{entry.lab}</td>
+      <td data-label="Week ending">{formatDate(entry.weekEnding)}</td>
+      <td data-label="Submitted">
+        {entry.submittedBy}, {formatDateTime(entry.submittedAt)}
+      </td>
+      <td data-label="Decision">
+        {entry.decision ? (
+          <span className="status-chip" data-tone={DECISION[entry.decision]!.tone}>
+            {DECISION[entry.decision]!.label}
+          </span>
+        ) : (
+          <span className="status-chip" data-tone="info">
+            <Icon name="clock" size={16} /> Waiting for review
+          </span>
+        )}
+      </td>
+    </tr>
+  );
+  const head = (
+    <thead>
+      <tr>
+        <th scope="col">Report</th>
+        <th scope="col">Lab</th>
+        <th scope="col">Week ending</th>
+        <th scope="col">Submitted</th>
+        <th scope="col">Decision</th>
+      </tr>
+    </thead>
+  );
+
+  return (
+    <div className="stack-lg">
+      <header className="page-head">
+        <div>
+          <h1>Reports</h1>
+          <p className="muted">Weekly reports that have been submitted. A submitted report is stored as it was and never changes afterwards.</p>
+        </div>
+      </header>
+      {error && (
+        <p className="notice" role="status">
+          <Icon name="info" /> {error}
+          <button type="button" className="button quiet" onClick={() => void load()}>
+            Refresh
+          </button>
+        </p>
+      )}
+      {data === null ? (
+        <div className="skeleton" aria-busy="true" aria-label="Loading reports" />
+      ) : (
+        <>
+          <section className="card stack" aria-labelledby="queue-title">
+            <h2 id="queue-title">{canReview ? `Waiting for your review (${data.queue.length})` : `Waiting for review (${data.queue.length})`}</h2>
+            {data.queue.length === 0 ? (
+              <p className="muted">Nothing is waiting for review.</p>
+            ) : (
+              <table className="plain-table" data-testid="review-queue">
+                {head}
+                <tbody>{data.queue.map(row)}</tbody>
+              </table>
+            )}
+          </section>
+          <section className="card stack" aria-labelledby="history-title">
+            <h2 id="history-title">Submitted reports</h2>
+            {data.history.length === 0 ? (
+              <p className="muted">No report has been submitted yet. Weekly reports are submitted from a lab&apos;s weekly inspection.</p>
+            ) : (
+              <table className="plain-table" data-testid="report-history">
+                {head}
+                <tbody>{data.history.map(row)}</tbody>
+              </table>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** One stored report revision, with the reviewer's decision controls when it is waiting for review. */
+export function ReportScreen({ inspectionId, revision }: { inspectionId: string; revision?: number }) {
+  const shell = useShell();
+  const [data, setData] = useState<{ meta: RevisionMeta; report: WeekReport } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const requestId = useRef(newRequestId());
+
+  const load = useCallback(async () => {
+    try {
+      setData(await read(`/api/reports/${inspectionId}${revision ? `?revision=${revision}` : ""}`));
+      setError(null);
+    } catch (failure) {
+      setError(failureText(failure));
+    }
+  }, [inspectionId, revision]);
+  useEffect(() => void load(), [load]);
+
+  async function decide(decision: "approved" | "returned") {
+    if (!data || busy) return;
+    setBusy(true);
+    setSaveError(null);
+    try {
+      await write("inspection.review", { inspectionId, expectedVersion: data.meta.inspectionVersion, decision, comment }, requestId.current);
+      requestId.current = newRequestId();
+      shell.toast({ message: decision === "approved" ? `Approved ${data.meta.ref}.` : `Returned ${data.meta.ref} for changes.` });
+      await load();
+    } catch (failure) {
+      setSaveError(failureText(failure));
+      if (failure instanceof ApiError) {
+        requestId.current = newRequestId();
+        if (failure.code === "VERSION_CONFLICT") await load();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (error && !data) {
+    return (
+      <div className="stack-lg">
+        <p className="notice">
+          <Icon name="info" /> {error}
+        </p>
+        <Link href="/reports">Back to Reports</Link>
+      </div>
+    );
+  }
+  if (!data) return <div className="skeleton" aria-busy="true" aria-label="Loading the report" />;
+  const { meta, report } = data;
+  const waiting = meta.decision === null && meta.inspectionStatus === "submitted";
+  const mayReview = shell.user.role !== "technician";
+  const own = meta.submittedById === shell.user.id;
+
+  return (
+    <div className="stack-lg">
+      <nav aria-label="Breadcrumb">
+        <Link href="/reports" className="back-link">
+          <Icon name="back" size={16} /> Reports
+        </Link>
+      </nav>
+      <header className="page-head">
+        <div>
+          <h1>Weekly report</h1>
+          <p className="week-identity">
+            <span className="tag plain">{meta.ref}</span>
+            <strong>{meta.lab}</strong>
+            <span>Week ending Fri {formatDate(meta.weekEnding)}</span>
+            <span>Revision {meta.revision}</span>
+          </p>
+          <p className="muted">
+            Submitted by {meta.submittedBy}, {formatDateTime(meta.submittedAt)}. This is the report as submitted; later changes to the inventory do not alter it.
+          </p>
+        </div>
+        <button type="button" className="button" onClick={() => window.print()}>
+          Print
+        </button>
+      </header>
+
+      {meta.decision ? (
+        <p className={meta.decision === "approved" ? "saved-note" : "notice"} data-testid="decision">
+          <Icon name={meta.decision === "approved" ? "check" : "info"} />
+          <span>
+            <strong>{DECISION[meta.decision]!.label}</strong> by {meta.reviewer}, {meta.reviewedAt ? formatDateTime(meta.reviewedAt) : ""}
+            {meta.comment ? `. ${meta.comment}` : "."}
+          </span>
+        </p>
+      ) : (
+        <p className="notice plain" data-testid="decision">
+          <Icon name="clock" /> Waiting for review.
+        </p>
+      )}
+
+      {waiting && mayReview && (
+        <form
+          className="card stack"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void decide("approved");
+          }}
+        >
+          <h2>Your decision</h2>
+          {own ? (
+            <p className="notice plain">
+              <Icon name="info" /> You submitted this report, so someone else must review it.
+            </p>
+          ) : (
+            <>
+              <div className="field">
+                <label className="label" htmlFor="review-comment">
+                  Comment
+                </label>
+                <textarea id="review-comment" rows={3} value={comment} onChange={(event) => setComment(event.target.value)} aria-describedby="review-comment-hint" />
+                <span className="hint" id="review-comment-hint">
+                  Needed when returning for changes: say what must change. Optional when approving.
+                </span>
+              </div>
+              {saveError && (
+                <p className="error-text" role="alert">
+                  {saveError}
+                </p>
+              )}
+              <div className="actions">
+                <button type="submit" className="button primary" disabled={busy}>
+                  {busy ? "Saving…" : "Approve report"}
+                </button>
+                <button type="button" className="button" disabled={busy} onClick={() => void decide("returned")}>
+                  Return for changes
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      )}
+
+      <ReportView report={report} />
+    </div>
+  );
+}

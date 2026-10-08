@@ -1,0 +1,199 @@
+/** The weekly workflow after Inspect: checklists, the "nothing to report" declaration, submission and review. */
+import { sql } from "drizzle-orm";
+import { tidyName } from "@/lib/domain/names";
+import { requireAdministrator, requireLabWrite } from "../access";
+import type { Actor } from "../auth";
+import { rows, type Tx } from "../db";
+import { AppError, conflict, forbidden, notFound, validation, type Issue } from "../errors";
+import { activeTemplate, buildWeekReport, type ChecklistItem } from "../reports";
+import { editable } from "./inspections";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);
+
+const audit = (tx: Tx, actor: Actor, action: string, entity: string, id: string, labId: string | null, detail: Record<string, unknown>) =>
+  tx.execute(sql`
+    insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail) values (${actor.id}, ${action}, ${entity}, ${id}, ${labId}, ${JSON.stringify(detail)}::jsonb)`);
+
+// ---- checklist.saveTemplate -------------------------------------------------
+
+export type TemplateInput = { name: string; labId: string | null; items: { text: string; required: boolean }[] };
+
+export function parseTemplate(payload: unknown): TemplateInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  const name = text(source.name, 120);
+  const list = Array.isArray(source.items) ? source.items : [];
+  if (!name) issues.push({ path: "name", message: "Name the checklist." });
+  if (source.labId != null && source.labId !== "" && !isUuid(source.labId)) issues.push({ path: "labId", message: "Choose a lab, or all labs." });
+  if (list.length < 1 || list.length > 100) issues.push({ path: "items", message: "Add between 1 and 100 checks." });
+  const items = list.map((entry, row) => {
+    const item = (entry ?? {}) as Record<string, unknown>;
+    const label = text(item.text, 300);
+    if (!label) issues.push({ path: "text", message: "Write what is to be checked.", row });
+    return { text: label ?? "", required: item.required !== false };
+  });
+  if (issues.length) throw validation(issues);
+  return { name: name!, labId: isUuid(source.labId) ? source.labId : null, items };
+}
+
+/**
+ * Saves a checklist as a new version. Earlier versions are kept and switched off, so weeks that
+ * already used them, and their stored reports, still show exactly what was asked at the time.
+ */
+export async function runSaveTemplate(tx: Tx, actor: Actor, input: TemplateInput) {
+  requireAdministrator(actor, "change checklists");
+  await tx.execute(sql`select pg_advisory_xact_lock(3004)`);
+  const previous = rows<{ version: number }>(
+    await tx.execute(sql`select coalesce(max(version), 0) as version from checklist_templates where lab_id is not distinct from ${input.labId}`),
+  )[0]!;
+  await tx.execute(sql`update checklist_templates set active = false where lab_id is not distinct from ${input.labId} and active`);
+  const items: ChecklistItem[] = input.items.map((item, index) => ({ key: `c${index + 1}`, text: item.text, required: item.required }));
+  const created = rows<{ id: string; version: number }>(
+    await tx.execute(sql`
+      insert into checklist_templates (name, lab_id, version, items, created_by)
+      values (${input.name}, ${input.labId}, ${previous.version + 1}, ${JSON.stringify(items)}::jsonb, ${actor.id}) returning id, version`),
+  )[0]!;
+  await audit(tx, actor, "checklist.saveTemplate", "checklist", created.id, input.labId, { name: input.name, version: created.version, items: items.length });
+  return { template: { id: created.id, name: input.name, labId: input.labId, version: created.version, items } };
+}
+
+// ---- inspection.answer ------------------------------------------------------
+
+export type AnswerInput = { inspectionId: string; itemKey: string; result: "pass" | "fail" | "na"; note: string | null };
+
+export function parseAnswer(payload: unknown): AnswerInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
+  if (typeof source.itemKey !== "string" || !/^c\d{1,3}$/.test(source.itemKey)) issues.push({ path: "itemKey", message: "That check is not on this checklist." });
+  if (source.result !== "pass" && source.result !== "fail" && source.result !== "na") issues.push({ path: "result", message: "Choose Pass, Fail or Not applicable." });
+  const note = text(source.note);
+  if ((source.result === "fail" || source.result === "na") && !note) {
+    issues.push({ path: "note", message: source.result === "fail" ? "Say what failed." : "Say why it does not apply." });
+  }
+  if (issues.length) throw validation(issues);
+  return { inspectionId: source.inspectionId as string, itemKey: source.itemKey as string, result: source.result as AnswerInput["result"], note };
+}
+
+/** Pins the lab's current checklist version to this week the first time it is needed. */
+async function pinTemplate(tx: Tx, inspectionId: string, labId: string): Promise<{ id: string; items: ChecklistItem[] } | null> {
+  const pinned = rows<{ id: string; items: ChecklistItem[] }>(
+    await tx.execute(sql`select t.id, t.items from inspections i join checklist_templates t on t.id = i.checklist_template_id where i.id = ${inspectionId}`),
+  )[0];
+  if (pinned) return pinned;
+  const current = await activeTemplate(tx, labId);
+  if (!current) return null;
+  await tx.execute(sql`update inspections set checklist_template_id = ${current.id} where id = ${inspectionId}`);
+  return current;
+}
+
+export async function runAnswer(tx: Tx, actor: Actor, input: AnswerInput) {
+  const inspection = await editable(tx, actor, input.inspectionId);
+  const template = await pinTemplate(tx, inspection.id, inspection.lab_id);
+  if (!template || !template.items.some((item) => item.key === input.itemKey)) {
+    throw validation([{ path: "itemKey", message: "That check is not on this week's checklist." }]);
+  }
+  await tx.execute(sql`
+    insert into checklist_responses (inspection_id, template_id, item_key, result, note, checked_by)
+    values (${inspection.id}, ${template.id}, ${input.itemKey}, ${input.result}, ${input.note}, ${actor.id})
+    on conflict (inspection_id, item_key) do update set result = excluded.result, note = excluded.note, checked_by = excluded.checked_by, checked_at = now(), template_id = excluded.template_id`);
+  await audit(tx, actor, "inspection.answer", "inspection", inspection.id, inspection.lab_id, { itemKey: input.itemKey, result: input.result });
+  return { inspectionId: inspection.id, itemKey: input.itemKey, result: input.result, note: input.note };
+}
+
+// ---- inspection.declare -----------------------------------------------------
+
+export type DeclareInput = { inspectionId: string; noIncidents: boolean };
+export function parseDeclare(payload: unknown): DeclareInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  if (!isUuid(source.inspectionId) || typeof source.noIncidents !== "boolean") throw validation([{ path: "noIncidents", message: "Confirm whether there was anything to report." }]);
+  return { inspectionId: source.inspectionId, noIncidents: source.noIncidents };
+}
+
+export async function runDeclare(tx: Tx, actor: Actor, input: DeclareInput) {
+  const inspection = await editable(tx, actor, input.inspectionId);
+  await tx.execute(sql`update inspections set no_incidents_declared = ${input.noIncidents} where id = ${inspection.id}`);
+  await audit(tx, actor, "inspection.declare", "inspection", inspection.id, inspection.lab_id, { noIncidents: input.noIncidents });
+  return { inspectionId: inspection.id, noIncidents: input.noIncidents };
+}
+
+// ---- inspection.submit ------------------------------------------------------
+
+type Locked = { id: string; lab_id: string; week_ending: string; status: string; version: number; revision: number; submitted_by: string | null };
+async function lockInspection(tx: Tx, id: string, expectedVersion: number): Promise<Locked> {
+  const found = rows<Locked>(
+    await tx.execute(sql`
+      select id, lab_id, to_char(week_ending, 'YYYY-MM-DD') as week_ending, status, version, revision, submitted_by from inspections where id = ${id} for update`),
+  )[0];
+  if (!found) throw notFound("That inspection no longer exists.");
+  if (found.version !== expectedVersion) throw conflict("VERSION_CONFLICT", "This week has changed since you opened it. Review the latest version before continuing.");
+  return found;
+}
+
+export type SubmitInput = { inspectionId: string; expectedVersion: number };
+export function parseSubmit(payload: unknown): SubmitInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
+  if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
+  if (issues.length) throw validation(issues);
+  return { inspectionId: source.inspectionId as string, expectedVersion: source.expectedVersion as number };
+}
+
+/**
+ * Submits the week for review. The same checks the preview shows are run again here, on the server,
+ * and the report as it stands is stored as a revision that can never change afterwards.
+ */
+export async function runSubmit(tx: Tx, actor: Actor, input: SubmitInput) {
+  const inspection = await lockInspection(tx, input.inspectionId, input.expectedVersion);
+  await requireLabWrite(tx, actor, inspection.lab_id);
+  if (inspection.status !== "draft" && inspection.status !== "returned") throw conflict("ALREADY_SUBMITTED", "This week has already been submitted.");
+  await pinTemplate(tx, inspection.id, inspection.lab_id);
+  const report = await buildWeekReport(tx, actor, inspection.lab_id, inspection.week_ending);
+  if (report.blockers.length > 0) {
+    throw new AppError(
+      400,
+      "NOT_READY",
+      `${report.blockers.length} ${report.blockers.length === 1 ? "thing needs" : "things need"} completing before this week can be submitted.`,
+      report.blockers.map((gap) => ({ path: `step${gap.step}`, message: gap.message })),
+    );
+  }
+  const revision = inspection.revision + 1;
+  const snapshot = { ...report, inspection: { ...report.inspection!, status: "submitted", revision }, blockers: [] };
+  await tx.execute(sql`
+    insert into report_revisions (inspection_id, revision, snapshot, submitted_by) values (${inspection.id}, ${revision}, ${JSON.stringify(snapshot)}::jsonb, ${actor.id})`);
+  await tx.execute(sql`update inspections set status = 'submitted', revision = ${revision}, submitted_by = ${actor.id}, submitted_at = now() where id = ${inspection.id}`);
+  await audit(tx, actor, "inspection.submit", "inspection", inspection.id, inspection.lab_id, { revision, availability: report.availability.percent });
+  return { inspectionId: inspection.id, revision, status: "submitted" };
+}
+
+// ---- inspection.review ------------------------------------------------------
+
+export type ReviewInput = { inspectionId: string; expectedVersion: number; decision: "approved" | "returned"; comment: string | null };
+export function parseReview(payload: unknown): ReviewInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: Issue[] = [];
+  if (!isUuid(source.inspectionId)) issues.push({ path: "inspectionId", message: "That inspection no longer exists." });
+  if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
+  if (source.decision !== "approved" && source.decision !== "returned") issues.push({ path: "decision", message: "Choose approve or return for changes." });
+  const comment = text(source.comment, 1000);
+  if (source.decision === "returned" && !comment) issues.push({ path: "comment", message: "Say what needs changing." });
+  if (issues.length) throw validation(issues);
+  return { inspectionId: source.inspectionId as string, expectedVersion: source.expectedVersion as number, decision: source.decision as ReviewInput["decision"], comment };
+}
+
+/** An approver or administrator approves the submitted revision or returns it with a comment. Nobody reviews their own submission. */
+export async function runReview(tx: Tx, actor: Actor, input: ReviewInput) {
+  if (actor.role !== "approver" && actor.role !== "administrator") throw forbidden("Only an approver or an administrator can review a submitted week.");
+  const inspection = await lockInspection(tx, input.inspectionId, input.expectedVersion);
+  if (inspection.status !== "submitted") throw conflict("NOT_SUBMITTED", "This week is not waiting for review.");
+  if (inspection.submitted_by === actor.id) throw forbidden("You submitted this week, so someone else must review it.", "SELF_REVIEW");
+  await tx.execute(sql`
+    update report_revisions set decision = ${input.decision}, reviewer_id = ${actor.id}, reviewed_at = now(), comment = ${input.comment}
+    where inspection_id = ${inspection.id} and revision = ${inspection.revision}`);
+  await tx.execute(sql`update inspections set status = ${input.decision} where id = ${inspection.id}`);
+  await audit(tx, actor, "inspection.review", "inspection", inspection.id, inspection.lab_id, { decision: input.decision, revision: inspection.revision });
+  return { inspectionId: inspection.id, revision: inspection.revision, status: input.decision };
+}

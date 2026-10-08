@@ -198,11 +198,13 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     { href: "/", label: "Home", icon: "home" },
     { href: "/inventory", label: "Inventory", icon: "box" },
     { href: "/actions", label: "Actions", icon: "wrench" },
+    { href: "/reports", label: "Reports", icon: "check" },
     { href: "/transfers", label: "Transfers", icon: "move" },
     { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask" },
     ...(user.role === "administrator"
       ? [
           { href: "/users", label: "Users", icon: "people" as const },
+          { href: "/checklists", label: "Checklists", icon: "check" as const },
           { href: "/reference", label: "Reference data", icon: "stack" as const },
         ]
       : []),

@@ -28,7 +28,7 @@ test("an issue is reported, work is ordered, blocked, tested and completed; the 
   await page.getByRole("button", { name: "Record issue" }).click();
   const issue = page.getByTestId("issues").locator("> li").first();
   await expect(issue).toContainText("Battery will not charge");
-  await expect(issue).toContainText("Battery Issue, Power Issue");
+  await expect(issue).toContainText("Power Issue, Battery Issue");
   await expect(issue).toContainText("Open");
 
   // Order the work from the issue.
@@ -113,7 +113,7 @@ test("accessibility: Actions and an item's Issues and work tab have no WCAG 2.2 
   await expect(page.getByTestId("issues")).toBeVisible();
   await page.getByRole("button", { name: "Report an issue" }).click();
   await scan("item issues and work with the report form");
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.locator("form", { hasText: "Report an issue with" }).getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: "New work order" }).click();
   await scan("new work order form");
 });
