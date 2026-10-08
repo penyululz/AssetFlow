@@ -658,4 +658,19 @@ p.saved-note { align-items: center; }
 .attention-list .status-chip { min-width: 44px; justify-content: center; font-variant-numeric: tabular-nums; }
 .bell { position: relative; }
 .bell-count { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 6px; font-size: 14px; font-weight: 700; color: #ffffff; background: var(--bad); border-radius: 999px; }
-@media (max-width: 720px) { .bell-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@media (max-width: 720px) { .bell-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }/* ---- list tools: multi-choice filters, saved views, columns, bulk selection ---- */
+.multi-filter { position: relative; align-self: end; }
+.multi-filter > summary { list-style: none; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0; min-height: 44px; cursor: pointer; text-align: left; }
+.multi-filter > summary::-webkit-details-marker { display: none; }
+.multi-filter > summary .label { font-size: 12px; color: var(--steel); margin: 0; }
+.multi-filter-list { position: absolute; z-index: 6; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 320px; overflow-y: auto; display: grid; gap: 0; margin: 0; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgb(0 0 0 / 0.16); }
+.list-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; }
+.saved-views { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; }
+.saved-views .actions { flex-wrap: nowrap; }
+.select-cell { width: 44px; }
+.select-cell input { width: 20px; height: 20px; }
+.inventory[data-hidden~="lab"] :is(th[data-col="lab"], td[data-label="Lab"]),
+.inventory[data-hidden~="kind"] :is(th[data-col="kind"], td[data-label="Kind, model and location"]),
+.inventory[data-hidden~="condition"] :is(th[data-col="condition"], td[data-label="Condition"]) { display: none; }
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; background: var(--blue-soft); border: 1px solid var(--blue); border-radius: var(--radius); }
+@media (max-width: 600px) { .multi-filter-list { position: static; box-shadow: none; } .saved-views .actions { flex-wrap: wrap; } }

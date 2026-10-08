@@ -29,3 +29,20 @@ test("settings start at their defaults, only an administrator changes them, and 
   expect(trail[0].detail.before.licenceWarningDays).toBe(60);
   expect(trail[0].detail.after.licenceWarningDays).toBe(30);
 });
+test("saved views are private to the person, replace by name, and can be deleted", async () => {
+  const { listViews } = await import("@/lib/server/views");
+  const one = await addUser(t, "technician", "View One");
+  const two = await addUser(t, "technician", "View Two");
+  type Views = { views: { id: string; name: string; query: string; hiddenColumns: string[] }[] };
+  const save = (name: string, query: string, hiddenColumns: string[] = []) => mutate<Views>(t.db, one, "view.save", { screen: "inventory", name, query, hiddenColumns });
+  await save("Not working", "cond=abc&lab=1", ["lab"]);
+  const again = await save("not WORKING", "cond=xyz");
+  expect(again.views).toHaveLength(1);
+  expect(again.views[0]).toMatchObject({ name: "not WORKING", query: "cond=xyz", hiddenColumns: [] });
+  await save("Supplies", "kind=supply");
+  expect((await listViews(t.db, one, "inventory")).map((view) => view.name)).toEqual(["not WORKING", "Supplies"]);
+  expect(await listViews(t.db, two, "inventory")).toEqual([]);
+  await expect(mutate(t.db, two, "view.delete", { id: again.views[0]!.id })).rejects.toMatchObject({ status: 404 });
+  await expect(mutate(t.db, one, "view.save", { screen: "users", name: "x", query: "" })).rejects.toMatchObject({ status: 400 });
+  expect((await mutate<Views>(t.db, one, "view.delete", { id: again.views[0]!.id })).views.map((view) => view.name)).toEqual(["Supplies"]);
+});

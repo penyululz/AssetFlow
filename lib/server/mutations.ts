@@ -8,6 +8,7 @@ import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAss
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import { parseNotificationRead, runNotificationRead } from "./attention";
 import { parseSettings, runSettingsUpdate } from "./settings";
+import { parseViewDelete, parseViewSave, runViewDelete, runViewSave } from "./views";
 import {
   parsePurchaseCancel, parsePurchaseDecide, parsePurchaseOrder, parsePurchaseReceive, parsePurchaseRequest,
   runPurchaseCancel, runPurchaseDecide, runPurchaseOrder, runPurchaseReceive, runPurchaseRequest,
@@ -89,6 +90,8 @@ const handlers: Record<string, Handler<unknown>> = {
   "purchase.cancel": define({ parse: parsePurchaseCancel, run: runPurchaseCancel }),
   "notification.read": define({ parse: parseNotificationRead, run: runNotificationRead }),
   "settings.update": define({ parse: parseSettings, run: runSettingsUpdate }),
+  "view.save": define({ parse: parseViewSave, run: runViewSave }),
+  "view.delete": define({ parse: parseViewDelete, run: runViewDelete }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
   "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
   "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),

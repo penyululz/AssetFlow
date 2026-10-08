@@ -1067,3 +1067,21 @@ export const settings = pgTable("settings", {
   updatedBy: uuid("updated_by").references(() => users.id),
   updatedAt: updatedAt(),
 });
+// A person's saved combination of filters, sort order and visible columns for a list screen.
+export const savedViews = pgTable(
+  "saved_views",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    screen: text("screen").notNull(),
+    name: text("name").notNull(),
+    // The filters as the address bar holds them, and the hidden columns.
+    query: text("query").notNull(),
+    hiddenColumns: jsonb("hidden_columns").notNull().default([]),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("saved_views_name_uq").on(t.userId, t.screen, sql`lower(${t.name})`)],
+);

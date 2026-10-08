@@ -9,6 +9,8 @@ import { formatDate } from "@/lib/client/format";
 import { deriveAvailability } from "@/lib/domain/availability";
 import type { InventoryPage, ItemRow, RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { BulkBar } from "./BulkBar";
+import { ColumnChooser, MultiFilter, SavedViews, useHiddenColumns } from "./ListTools";
 import { Icon } from "./Icon";
 import { BatchPanel } from "./BatchPanel";
 import { ItemEditPanel } from "./ItemEditPanel";
@@ -19,6 +21,11 @@ export const KIND_LABEL = { equipment: "Equipment", tool: "Tool", supply: "Suppl
 export const quantityText = (item: ItemRow) =>
   item.tracking === "individual" ? "1" : item.tracking === "stock" ? `${item.quantity} ${item.stockUnit ?? ""}`.trim() : `${item.quantity} in group`;
 
+const COLUMNS = [
+  { key: "lab", label: "Lab" },
+  { key: "kind", label: "Kind, model and location" },
+  { key: "condition", label: "Condition" },
+];
 const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "cond", "issue", "action", "sort", "archived"] as const;
 
 /** The availability summary, with the fact it rests on as a tooltip and for screen readers. */
@@ -81,6 +88,9 @@ export function InventoryScreen() {
   const [stock, setStock] = useState<{ item: ItemRow; mode: "receive" | "use" } | null>(null);
   const [moving, setMoving] = useState<ItemRow | null>(null);
   const [batch, setBatch] = useState(false);
+  const [hidden, setHidden] = useHiddenColumns("inventory");
+  // Rows ticked for a bulk action. It is always the rows on this page that were ticked, never "everything that matches".
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const generation = useRef(0);
   const lastQuery = useRef<string | null>(null);
   const freshRef = useRef(fresh);
@@ -293,46 +303,9 @@ export function InventoryScreen() {
         )}
         {findings && filter.kind !== "supply" && (
           <>
-            <div className="field">
-              <label className="label" htmlFor="inventory-cond">
-                Condition
-              </label>
-              <select id="inventory-cond" value={filter.cond} onChange={(event) => setFilter({ cond: event.target.value })} aria-describedby="inventory-cond-hint">
-                <option value="">Any condition</option>
-                <option value="none">Not assessed yet</option>
-                {findings.conditions.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="inventory-issue">
-                Issue type
-              </label>
-              <select id="inventory-issue" value={filter.issue} onChange={(event) => setFilter({ issue: event.target.value })}>
-                <option value="">Any or none</option>
-                {findings.issueTypes.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="inventory-action">
-                Action needed
-              </label>
-              <select id="inventory-action" value={filter.action} onChange={(event) => setFilter({ action: event.target.value })}>
-                <option value="">Any or none</option>
-                {findings.actions.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <MultiFilter id="inventory-cond" label="Condition" value={filter.cond} onChange={(cond) => setFilter({ cond })} choices={[{ value: "none", label: "Not assessed yet" }, ...findings.conditions.map((option) => ({ value: option.id, label: option.label }))]} />
+            <MultiFilter id="inventory-issue" label="Issue type" value={filter.issue} onChange={(issue) => setFilter({ issue })} choices={findings.issueTypes.map((option) => ({ value: option.id, label: option.label }))} />
+            <MultiFilter id="inventory-action" label="Action needed" value={filter.action} onChange={(action) => setFilter({ action })} choices={findings.actions.map((option) => ({ value: option.id, label: option.label }))} />
           </>
         )}
         <div className="field">
@@ -356,6 +329,20 @@ export function InventoryScreen() {
           Show archived and retired
         </label>
       </form>
+
+      <div className="list-tools card">
+        <SavedViews
+          screen="inventory"
+          query={FILTERS.filter((key) => filter[key]).map((key) => `${key}=${encodeURIComponent(filter[key])}`).join("&")}
+          hiddenColumns={hidden}
+          onApply={(view) => {
+            setHidden(view.hiddenColumns);
+            setSearch(new URLSearchParams(view.query).get("q") ?? "");
+            router.replace(view.query ? `${pathname}?${view.query}` : pathname);
+          }}
+        />
+        <ColumnChooser columns={COLUMNS} hidden={hidden} onChange={setHidden} />
+      </div>
 
       {loadError && (
         <p className="notice" role="status" data-testid="list-error">
@@ -402,14 +389,27 @@ export function InventoryScreen() {
             {Math.max(total, items.length)} {Math.max(total, items.length) === 1 ? "item" : "items"}
             {items.length < total ? `, showing ${items.length}` : ""}
           </p>
-          <table className="inventory" data-testid="inventory">
+          {canWrite && selected.size > 0 && (
+            <BulkBar items={items.filter((item) => selected.has(item.id))} labs={summary.labs} onClear={() => setSelected(new Set())} onDone={() => { setSelected(new Set()); void load(); }} merge={merge} />
+          )}
+          <table className="inventory" data-testid="inventory" data-hidden={hidden.join(" ") || undefined}>
             <thead>
               <tr>
+                {canWrite && (
+                  <th scope="col" className="select-cell">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select all ${items.length} items shown on this page`}
+                      checked={items.length > 0 && items.every((item) => selected.has(item.id))}
+                      onChange={(event) => setSelected(event.target.checked ? new Set(items.map((item) => item.id)) : new Set())}
+                    />
+                  </th>
+                )}
                 <th scope="col">Tag</th>
                 <th scope="col">Name</th>
-                <th scope="col">Lab</th>
-                <th scope="col">Kind, model and location</th>
-                <th scope="col">Condition</th>
+                <th scope="col" data-col="lab">Lab</th>
+                <th scope="col" data-col="kind">Kind, model and location</th>
+                <th scope="col" data-col="condition">Condition</th>
                 <th scope="col" className="num">
                   Quantity
                 </th>
@@ -419,6 +419,21 @@ export function InventoryScreen() {
             <tbody>
               {items.map((item) => (
                 <tr key={item.id} data-fresh={fresh.has(item.id) || undefined} data-archived={item.archived || undefined}>
+                  {canWrite && (
+                    <td className="select-cell">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${item.name} ${item.tag}`}
+                        checked={selected.has(item.id)}
+                        onChange={(event) => {
+                          const next = new Set(selected);
+                          if (event.target.checked) next.add(item.id);
+                          else next.delete(item.id);
+                          setSelected(next);
+                        }}
+                      />
+                    </td>
+                  )}
                   <td data-label="Tag">
                     <span className="tag">{item.tag}</span>
                   </td>
