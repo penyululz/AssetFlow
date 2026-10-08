@@ -79,6 +79,8 @@ export function ItemDetailScreen({ id }: { id: string }) {
     }
   }, [id]);
   useEffect(() => void load(), [load]);
+  // Someone else assessed this item, changed its work or handed it out: what is shown here follows.
+  useEffect(() => shell.onChanges((page) => (page.reload || page.changes.some((change) => change.entity === "item" && change.entityId === id)) && void load()), [shell, load, id]);
 
   if (error && !item) {
     return (
@@ -267,18 +269,19 @@ export function ItemDetailScreen({ id }: { id: string }) {
                 item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity, tracking: item.tracking }}
                 canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"}
                 onCreateWork={() => setTab("work")}
+                onChanged={load}
               />
             )}
           </section>
         )}
         {item.tracking !== "stock" && (
           <section role="tabpanel" id="panel-custody" aria-labelledby="tab-custody" hidden={tab !== "custody"}>
-            {tab === "custody" && <CheckoutsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} canHandOut={!item.archived && item.lifecycle === "active" && !item.inTransit} />}
+            {tab === "custody" && <CheckoutsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} canHandOut={!item.archived && item.lifecycle === "active" && !item.inTransit} onChanged={load} />}
           </section>
         )}
         {item.tracking !== "stock" && (
           <section role="tabpanel" id="panel-work" aria-labelledby="tab-work" hidden={tab !== "work"}>
-            {tab === "work" && <ActionsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} />}
+            {tab === "work" && <ActionsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} onChanged={load} />}
           </section>
         )}
         <section className="card" aria-labelledby="history-title" role="tabpanel" id="panel-history" hidden={tab !== "history"}>

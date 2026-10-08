@@ -225,17 +225,14 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
 
   async function save(next = result, text = note) {
     if (!next || saver.busy) return;
-    let inspectionId: string;
-    try {
-      inspectionId = await ensureInspection();
-    } catch (failure) {
-      saver.setError(failureText(failure));
-      return;
-    }
-    const outcome = await saver.save("inspection.answer", { inspectionId, templateId, itemKey: item.key, expectedVersion: version, result: next, note: text });
+    // What is being submitted. Anything typed while the save is on its way makes a newer draft, which is kept.
+    const submitted = form.raw();
+    // Opening the week (if it is not open yet) happens inside the same attempt, so a second click cannot start another.
+    const outcome = await saver.save("inspection.answer", async () => ({ inspectionId: await ensureInspection(), templateId, itemKey: item.key, expectedVersion: version, result: next, note: text }));
     if (outcome.ok) {
-      form.clear();
+      // Reload first, then drop the draft, so the saved answer is on screen the whole time.
       await onSaved();
+      form.clearIf(submitted);
       return;
     }
     const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
@@ -291,8 +288,9 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
             {item.note ? ` (${item.note})` : ""}. Your answer here is not saved. Save it to replace theirs, or discard it.
           </p>
         )}
+        {saver.problem}
         <p className="save-state" data-state={saver.error ? "failed" : dirty ? "unsaved" : item.result ? "saved" : undefined} aria-live="polite">
-          {saver.error ?? (saver.busy ? "Saving…" : dirty ? "Not saved yet" : item.result && item.checkedBy && item.checkedAt ? `Saved. ${item.checkedBy}, ${formatDateTime(item.checkedAt)}` : "Not answered")}
+          {saver.busy ? "Saving…" : dirty ? "Not saved yet" : item.result && item.checkedBy && item.checkedAt ? `Saved. ${item.checkedBy}, ${formatDateTime(item.checkedAt)}` : "Not answered"}
         </p>
         {editable && (dirty || result === "fail" || result === "na") && (
           <div className="actions">
@@ -303,10 +301,9 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
               <button
                 type="button"
                 className="button small quiet"
+                disabled={!saver.canDiscard}
                 onClick={() => {
-                  form.clear();
-                  saver.renew();
-                  saver.setError(null);
+                  saver.discard(form);
                 }}
               >
                 Discard my change
@@ -332,10 +329,10 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
   const { data, error, load } = useReport(labId, friday);
   const submitKey = `submit:${labId}:${friday}`;
   // What was sent is kept until the host has answered, so a retry is the same request and cannot be turned into a different one.
-  const sent = useKept<{ inspectionId: string; expectedVersion: number } | null>(shell.user.id, submitKey, null);
+  const sent = useKept<{ inspectionId: string; expectedVersion: number; previewToken: string } | null>(shell.user.id, submitKey, null);
   const saver = useSaver(shell.user.id, submitKey);
   const busy = saver.busy;
-  const message = saver.error;
+  const [notice, setNotice] = useState<string | null>(null);
   if (!data) return <Loading error={error} retry={load} />;
   const { report, revisions } = data;
   const status = report.inspection?.status ?? "draft";
@@ -344,17 +341,21 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
+    setNotice(null);
     let payload = sent.value;
     if (!payload) {
-      try {
-        const inspectionId = await ensureInspection();
-        // The version may have moved while answering; read it fresh so an honest first attempt is not a false conflict.
-        const fresh = await read<Loaded>(`/api/labs/${labId}/week/${friday}/report`);
-        payload = { inspectionId, expectedVersion: fresh.report.inspection?.version ?? 1 };
-      } catch (failure) {
-        saver.setError(failureText(failure));
+      if (!report.inspection || !report.token) {
+        // Nothing has been recorded for this week yet, so there is no report to submit. Open it and show it first.
+        try {
+          await ensureInspection();
+        } catch (failure) {
+          saver.setError(failureText(failure));
+        }
+        await load();
         return;
       }
+      // Exactly what is on the screen is what is submitted: this version and this content, not a fresher one.
+      payload = { inspectionId: report.inspection.id, expectedVersion: report.inspection.version, previewToken: report.token };
       sent.set(payload);
     }
     const outcome = await saver.save("inspection.submit", payload);
@@ -362,7 +363,9 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
       sent.clear();
       shell.toast({ message: `Submitted ${report.ref} for review.` });
     } else if (definitelyRejected(outcome.failure) || (outcome.failure instanceof ApiError && outcome.failure.code === "EARLIER_SAVE")) {
-      sent.clear(); // the host refused it, so the next attempt is a new request with the version as it is then
+      sent.clear(); // the host refused it, so the next attempt is a new request for the report as it is then
+      const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
+      if (code === "VERSION_CONFLICT" || code === "PREVIEW_CHANGED") setNotice("The report below is now the latest. Read it again, then press Submit if it is right.");
     }
     await load();
     onChanged();
@@ -427,9 +430,10 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
               </ul>
             </>
           )}
-          {message && (
-            <p className="error-text" role="alert">
-              {message}
+          {saver.problem}
+          {notice && (
+            <p className="notice plain" role="status">
+              <Icon name="info" /> {notice}
             </p>
           )}
           <div className="actions">

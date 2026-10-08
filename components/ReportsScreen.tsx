@@ -269,7 +269,22 @@ export function ReportView({ report }: { report: WeekReport }) {
 /** Reports: weeks waiting for review first, then everything that has been submitted. */
 export function ReportsScreen() {
   const shell = useShell();
-  const [data, setData] = useState<{ queue: RevisionMeta[]; history: RevisionMeta[] } | null>(null);
+  const [data, setData] = useState<{ queue: RevisionMeta[]; history: RevisionMeta[]; nextCursor: string | null } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  /** Submitted reports come 100 at a time, newest first. This fetches the next 100 and adds them to the list. */
+  async function loadMore() {
+    if (!data?.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await read<{ history: RevisionMeta[]; nextCursor: string | null }>(`/api/review?after=${encodeURIComponent(data.nextCursor)}`);
+      setData({ ...data, history: [...data.history, ...next.history], nextCursor: next.nextCursor });
+      setError(null);
+    } catch (failure) {
+      setError(`The older reports could not be loaded. ${failureText(failure)}`);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
   const [error, setError] = useState<string | null>(null);
   const canReview = shell.user.role !== "technician";
 
@@ -279,7 +294,7 @@ export function ReportsScreen() {
       setError(null);
     } catch (failure) {
       setError(failureText(failure));
-      setData((current) => current ?? { queue: [], history: [] });
+      setData((current) => current ?? { queue: [], history: [], nextCursor: null });
     }
   }, []);
   useEffect(() => void load(), [load]);
@@ -368,6 +383,11 @@ export function ReportsScreen() {
                 <tbody>{data.history.map(row)}</tbody>
               </table>
             )}
+            {data.nextCursor && (
+              <button type="button" className="button start" onClick={() => void loadMore()} disabled={loadingMore}>
+                {loadingMore ? "Loading…" : "Show older reports"}
+              </button>
+            )}
           </section>
         </>
       )}
@@ -387,7 +407,6 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
   const comment = commentKept.value;
   const setComment = commentKept.set;
   const busy = saver.busy;
-  const saveError = saver.error;
 
   const load = useCallback(async () => {
     try {
@@ -401,9 +420,8 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
 
   async function decide(decision: "approved" | "returned") {
     if (!data || busy) return;
-    const outcome = await saver.save("inspection.review", { inspectionId, expectedVersion: data.meta.inspectionVersion, decision, comment });
+    const outcome = await saver.save("inspection.review", { inspectionId, expectedVersion: data.meta.inspectionVersion, decision, comment }, commentKept);
     if (outcome.ok) {
-      commentKept.clear();
       shell.toast({ message: decision === "approved" ? `Approved ${data.meta.ref}.` : `Returned ${data.meta.ref} for changes.` });
       await load();
       return;
@@ -500,11 +518,7 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
                   Needed when returning for changes: say what must change. Optional when approving.
                 </span>
               </div>
-              {saveError && (
-                <p className="error-text" role="alert">
-                  {saveError}
-                </p>
-              )}
+              {saver.problem}
               <div className="actions">
                 <button type="submit" className="button primary" disabled={busy}>
                   {busy ? "Saving…" : "Approve report"}

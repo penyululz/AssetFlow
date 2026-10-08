@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, read } from "@/lib/client/api";
-import { useKept, useSaver } from "@/lib/client/save";
+import { useKept, useSaver, type DraftHandle } from "@/lib/client/save";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { IssueSummary, RefOption, TrackedIssue, WorkOrder } from "@/lib/client/types";
 import { COMPLETED, NEEDS_REASON, REOPEN_TO, TRANSITIONS } from "@/lib/client/work-status";
@@ -28,7 +28,7 @@ type Target = { id: string; name: string; tag: string; quantity: number };
  * Issues and work orders. Used as the Actions screen (everything the person may see) and,
  * with `item`, as the Issues and work section of one item's page.
  */
-export function ActionsScreen({ item }: { item?: Target }) {
+export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: () => void }) {
   const shell = useShell();
   const canWrite = shell.summary.canAddItems;
   const [issues, setIssues] = useState<TrackedIssue[] | null>(null);
@@ -97,6 +97,7 @@ export function ActionsScreen({ item }: { item?: Target }) {
   const done = async (message: string) => {
     setOpen(null);
     shell.toast({ message });
+    onChanged?.(); // the item page shows availability, which depends on the work that is under way
     await load();
   };
   const today = todayIn();
@@ -372,21 +373,28 @@ function useSave(key: string) {
   const shell = useShell();
   const saver = useSaver(shell.user.id, key);
   /**
-   * `saved` clears the form's kept entries before the caller moves on. When the record turns out to have
-   * changed, or an earlier attempt turns out to have been saved, `onStale` reloads the list so the person
-   * sees what is really there before deciding what to do next. Their entries stay in the form.
+   * `kept` is the form's draft. It is cleared on success only if it is still what was submitted; if the
+   * person typed more while the save was on its way, the form stays open with those entries, unsaved.
+   * When the record turns out to have changed, or an earlier attempt turns out to have been saved,
+   * `onStale` reloads the list so the person sees what is really there. Their entries stay in the form.
    */
-  async function save<T>(action: string, payload: unknown, onSaved: (result: T) => void, onStale?: () => void, saved?: () => void) {
-    const outcome = await saver.save<T>(action, payload);
+  async function save<T>(action: string, payload: unknown, onSaved: (result: T) => void, onStale?: () => void, kept?: DraftHandle) {
+    const outcome = await saver.save<T>(action, payload, kept);
     if (outcome.ok) {
-      saved?.();
-      onSaved(outcome.result);
+      if (outcome.keptNewer) {
+        shell.toast({ message: "Saved. What you typed after pressing Save is still in the form and has not been saved." });
+        onStale?.();
+      } else onSaved(outcome.result);
       return;
     }
     const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
     if (code === "VERSION_CONFLICT" || code === "EARLIER_SAVE") onStale?.();
   }
-  return { busy: saver.busy, error: saver.error, save, abandon: saver.renew, userId: shell.user.id };
+  /** Closes a form. Its entries are dropped unless a save is unsettled, in which case they are kept for when it is opened again. */
+  const abandon = (kept?: DraftHandle) => {
+    if (!saver.discard(kept)) shell.toast({ message: "A save from this form has not been confirmed yet, so what you entered is kept. Open the form again to finish it." });
+  };
+  return { busy: saver.busy, problem: saver.problem, save, abandon, userId: shell.user.id };
 }
 function Checks({ legend, options, chosen, onChange }: { legend: string; options: RefOption[]; chosen: string[]; onChange: (ids: string[]) => void }) {
   return (
@@ -406,7 +414,7 @@ function Checks({ legend, options, chosen, onChange }: { legend: string; options
 
 function IssueForm({ item, lists, onCancel, onSaved, onStale }: { item: Target; lists: Lists; onCancel: () => void; onSaved: (issue: TrackedIssue) => void; onStale: () => void }) {
   const key = `actions:issue:${item.id}`;
-  const { busy, error, save, abandon, userId } = useSave(key);
+  const { busy, problem, save, abandon, userId } = useSave(key);
   const kept = useKept(userId, key, { summary: "", types: [] as string[], affected: 1, first: todayIn() });
   const { summary, types, affected, first } = kept.value;
   const setSummary = (value: string) => kept.set({ ...kept.value, summary: value });
@@ -414,8 +422,7 @@ function IssueForm({ item, lists, onCancel, onSaved, onStale }: { item: Target; 
   const setAffected = (value: number) => kept.set({ ...kept.value, affected: value });
   const setFirst = (value: string) => kept.set({ ...kept.value, first: value });
   const cancel = () => {
-    kept.clear();
-    abandon();
+    abandon(kept);
     onCancel();
   };
   return (
@@ -424,7 +431,7 @@ function IssueForm({ item, lists, onCancel, onSaved, onStale }: { item: Target; 
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save<{ issue: TrackedIssue }>("issue.create", { itemId: item.id, summary, issueTypeIds: types, affectedQuantity: affected, firstIdentified: first }, (result) => onSaved(result.issue), onStale, kept.clear);
+        void save<{ issue: TrackedIssue }>("issue.create", { itemId: item.id, summary, issueTypeIds: types, affectedQuantity: affected, firstIdentified: first }, (result) => onSaved(result.issue), onStale, kept);
       }}
     >
       <h3>Report an issue with {item.name}</h3>
@@ -454,11 +461,7 @@ function IssueForm({ item, lists, onCancel, onSaved, onStale }: { item: Target; 
           </span>
         </div>
       </div>
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
+      {problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : "Record issue"}
@@ -473,7 +476,7 @@ function IssueForm({ item, lists, onCancel, onSaved, onStale }: { item: Target; 
 
 function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, onStale }: { item: Target; lists: Lists; owners: { id: string; name: string }[]; issues: TrackedIssue[]; issueId?: string; onCancel: () => void; onSaved: (order: WorkOrder) => void; onStale: () => void }) {
   const key = `actions:order:${item.id}`;
-  const { busy, error, save, abandon, userId } = useSave(key);
+  const { busy, problem, save, abandon, userId } = useSave(key);
   const kept = useKept(userId, key, {
     form: { title: "", issueId: issueId ?? "", priorityId: lists.priorities.find((option) => option.seedKey === "priority.medium")?.id ?? "", ownerId: "", dueDate: "", requiresTest: false, assessmentId: "" },
     actions: [] as string[],
@@ -482,8 +485,7 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
   const setForm = (value: typeof form) => kept.set({ ...kept.value, form: value });
   const setActions = (value: string[]) => kept.set({ ...kept.value, actions: value });
   const cancel = () => {
-    kept.clear();
-    abandon();
+    abandon(kept);
     onCancel();
   };
   return (
@@ -492,7 +494,7 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save<{ workOrder: WorkOrder }>("workorder.create", { itemId: item.id, ...form, actionIds: actions }, (result) => onSaved(result.workOrder), onStale, kept.clear);
+        void save<{ workOrder: WorkOrder }>("workorder.create", { itemId: item.id, ...form, actionIds: actions }, (result) => onSaved(result.workOrder), onStale, kept);
       }}
     >
       <h3>New work order for {item.name}</h3>
@@ -556,11 +558,7 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
         <input type="checkbox" checked={form.requiresTest} onChange={(event) => setForm({ ...form, requiresTest: event.target.checked })} />
         A test result is needed before this can be completed
       </label>
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
+      {problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : "Create work order"}
@@ -575,7 +573,7 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
 
 function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: WorkOrder; to: string; toLabel: string; onCancel: () => void; onSaved: (order: WorkOrder) => void; onStale: () => void }) {
   const key = `actions:step:${order.id}:${to}`;
-  const { busy, error, save, abandon, userId } = useSave(key);
+  const { busy, problem, save, abandon, userId } = useSave(key);
   // The test result starts from what has been recorded in this cycle of the work; reopening clears it on the host.
   const kept = useKept(userId, key, { note: "", outcome: "", testResult: order.testResult ?? "" });
   const { note, outcome, testResult } = kept.value;
@@ -583,8 +581,7 @@ function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: W
   const setOutcome = (value: string) => kept.set({ ...kept.value, outcome: value });
   const setTestResult = (value: string) => kept.set({ ...kept.value, testResult: value });
   const cancel = () => {
-    kept.clear();
-    abandon();
+    abandon(kept);
     onCancel();
   };
   const completing = to === COMPLETED;
@@ -596,7 +593,7 @@ function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: W
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save<{ workOrder: WorkOrder }>("workorder.transition", { id: order.id, expectedVersion: order.version, to, note, outcome, testResult }, (result) => onSaved(result.workOrder), onStale, kept.clear);
+        void save<{ workOrder: WorkOrder }>("workorder.transition", { id: order.id, expectedVersion: order.version, to, note, outcome, testResult }, (result) => onSaved(result.workOrder), onStale, kept);
       }}
     >
       <h3>{completing ? `Complete ${order.ref}` : `${order.ref}: ${toLabel}`}</h3>
@@ -628,11 +625,7 @@ function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: W
           <input id={`${id}-test`} type="text" value={testResult} onChange={(event) => setTestResult(event.target.value)} autoComplete="off" />
         </div>
       )}
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
+      {problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : completing ? "Complete work order" : `Set to ${toLabel}`}
@@ -647,15 +640,14 @@ function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: W
 
 function ResolveIssueForm({ issue, onCancel, onSaved, onStale }: { issue: TrackedIssue; onCancel: () => void; onSaved: (issue: TrackedIssue) => void; onStale: () => void }) {
   const key = `actions:resolve:${issue.id}`;
-  const { busy, error, save, abandon, userId } = useSave(key);
+  const { busy, problem, save, abandon, userId } = useSave(key);
   const kept = useKept(userId, key, { quantity: issue.outstandingQuantity, note: "" });
   const quantity = Math.min(kept.value.quantity, Math.max(1, issue.outstandingQuantity));
   const note = kept.value.note;
   const setQuantity = (value: number) => kept.set({ ...kept.value, quantity: value });
   const setNote = (value: string) => kept.set({ ...kept.value, note: value });
   const cancel = () => {
-    kept.clear();
-    abandon();
+    abandon(kept);
     onCancel();
   };
   const id = `resolve-issue-${issue.id}`;
@@ -665,7 +657,7 @@ function ResolveIssueForm({ issue, onCancel, onSaved, onStale }: { issue: Tracke
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save<{ issue: TrackedIssue }>("issue.resolve", { id: issue.id, expectedVersion: issue.version, quantity, note }, (result) => onSaved(result.issue), onStale, kept.clear);
+        void save<{ issue: TrackedIssue }>("issue.resolve", { id: issue.id, expectedVersion: issue.version, quantity, note }, (result) => onSaved(result.issue), onStale, kept);
       }}
     >
       <h3>Record a resolution for {issue.ref}</h3>
@@ -683,11 +675,7 @@ function ResolveIssueForm({ issue, onCancel, onSaved, onStale }: { issue: Tracke
         </label>
         <input id={`${id}-note`} type="text" value={note} onChange={(event) => setNote(event.target.value)} autoComplete="off" autoFocus />
       </div>
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
+      {problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : "Record resolution"}
@@ -702,13 +690,12 @@ function ResolveIssueForm({ issue, onCancel, onSaved, onStale }: { issue: Tracke
 
 function ReasonForm({ title, label, action, id, version, button, onCancel, onSaved, onStale }: { title: string; label: string; action: string; id: string; version: number; button: string; onCancel: () => void; onSaved: () => void; onStale: () => void }) {
   const key = `actions:${action}:${id}`;
-  const { busy, error, save, abandon, userId } = useSave(key);
+  const { busy, problem, save, abandon, userId } = useSave(key);
   const kept = useKept(userId, key, "");
   const note = kept.value;
   const setNote = kept.set;
   const cancel = () => {
-    kept.clear();
-    abandon();
+    abandon(kept);
     onCancel();
   };
   return (
@@ -717,7 +704,7 @@ function ReasonForm({ title, label, action, id, version, button, onCancel, onSav
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void save(action, { id, expectedVersion: version, note }, onSaved, onStale, kept.clear);
+        void save(action, { id, expectedVersion: version, note }, onSaved, onStale, kept);
       }}
     >
       <h3>{title}</h3>
@@ -727,11 +714,7 @@ function ReasonForm({ title, label, action, id, version, button, onCancel, onSav
         </label>
         <input id={`reason-${id}`} type="text" value={note} onChange={(event) => setNote(event.target.value)} autoComplete="off" autoFocus />
       </div>
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
+      {problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : button}

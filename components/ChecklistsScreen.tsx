@@ -108,24 +108,23 @@ function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: st
   });
   const saver = useSaver(shell.user.id, key);
   const { name, lab, lines } = kept.value;
-  const { busy, error } = saver;
+  const { busy, problem } = saver;
   const setName = (value: string) => kept.set({ ...kept.value, name: value });
   const setLab = (value: string) => kept.set({ ...kept.value, lab: value });
   const setLines = (value: Line[]) => kept.set({ ...kept.value, lines: value });
   const patch = (index: number, change: Partial<Line>) => setLines(lines.map((line, i) => (i === index ? { ...line, ...change } : line)));
   const cancel = () => {
-    kept.clear();
-    saver.renew();
+    // Entries are dropped unless a save is unsettled; then they are kept and the editor can be opened again.
+    if (!saver.discard(kept)) shell.toast({ message: "A save of this checklist has not been confirmed yet, so what you entered is kept." });
     onCancel();
   };
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    const outcome = await saver.save<{ template: { version: number } }>("checklist.saveTemplate", { name, labId: lab || null, items: lines.filter((line) => line.text.trim()) });
-    if (outcome.ok) {
-      kept.clear();
-      onSaved(outcome.result.template.version);
-    }
+    const outcome = await saver.save<{ template: { version: number } }>("checklist.saveTemplate", { name, labId: lab || null, items: lines.filter((line) => line.text.trim()) }, kept);
+    if (!outcome.ok) return;
+    if (outcome.keptNewer) shell.toast({ message: `Saved as version ${outcome.result.template.version}. What you changed after pressing Save is still here and has not been saved.` });
+    else onSaved(outcome.result.template.version);
   }
 
   return (
@@ -175,11 +174,7 @@ function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: st
           <Icon name="plus" size={16} /> Add a check
         </button>
       </fieldset>
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
+      {problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy}>
           {busy ? "Saving…" : "Save as a new version"}

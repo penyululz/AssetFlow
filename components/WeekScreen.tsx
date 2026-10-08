@@ -92,7 +92,11 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
     setConfirming(true);
     try {
       // Each item goes with the result count this screen last saw, so a result someone else has just recorded is not replaced unseen.
-      const items = [...selected].map((itemId) => ({ itemId, expectedRevision: week?.rows.find((row) => row.item.id === itemId)?.revision ?? 0 }));
+      const items = [...selected].map((itemId) => {
+        const row = week?.rows.find((entry) => entry.item.id === itemId);
+        // The ids of the earlier result as it is shown on this screen: that result, and no other, is what gets confirmed.
+        return { itemId, expectedRevision: row?.revision ?? 0, sourceObservationIds: (row?.previous?.groups ?? []).map((group) => group.id) };
+      });
       await write("inspection.confirmUnchanged", { inspectionId: await ensureInspection(), items }, newRequestId());
       shell.toast({ message: `Confirmed ${selected.size} ${selected.size === 1 ? "item" : "items"} as unchanged.` });
       setSelected(new Set());
@@ -277,15 +281,11 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
   const open = form.value !== null;
   const groups = form.value?.groups ?? [];
   const setGroups = (next: Draft[]) => form.set({ groups: next, base: form.value?.base ?? row.revision });
-  const close = () => {
-    form.clear();
-    saver.renew();
-    saver.setError(null);
-  };
+  // Closing drops what was entered, unless a save of it is unsettled: then the form stays, so nothing that may have been saved is lost sight of.
+  const close = () => void saver.discard(form);
   // Someone else recorded this item after this form was opened. Their result is shown above; nothing is replaced until this person chooses to.
   const overtaken = open && form.value!.base !== row.revision;
   const state = saver.busy ? "saving" : "idle";
-  const message = saver.error;
   const total = groups.reduce((sum, group) => sum + group.quantity, 0);
   const over = total > item.quantity;
   const id = `inspect-${item.id}`;
@@ -304,17 +304,12 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (saver.busy || over) return;
-    let inspectionId: string;
-    try {
-      inspectionId = await ensureInspection();
-    } catch (failure) {
-      saver.setError(saveFailureText(failure));
-      return;
-    }
-    const outcome = await saver.save("inspection.observe", { inspectionId, itemId: item.id, expectedRevision: row.revision, groups });
+    // What is being submitted. Anything changed while the save is on its way makes a newer draft, which is kept, with the form open.
+    const submitted = form.raw();
+    const outcome = await saver.save("inspection.observe", async () => ({ inspectionId: await ensureInspection(), itemId: item.id, expectedRevision: row.revision, groups }));
     if (outcome.ok) {
-      form.clear();
       await onSaved();
+      form.clearIf(submitted);
       return;
     }
     const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
@@ -449,16 +444,12 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
               <Icon name="info" /> Someone else recorded this item after you started. Their result is shown above. Yours is not saved: save it to replace theirs, or cancel.
             </p>
           )}
-          {message && (
-            <p className="error-text" role="alert">
-              {message}
-            </p>
-          )}
+          {saver.problem}
           <div className="actions">
             <button type="submit" className="button primary" disabled={state === "saving" || over}>
               {state === "saving" ? "Saving…" : overtaken ? "Replace with my result" : "Save result"}
             </button>
-            <button type="button" className="button quiet" onClick={close}>
+            <button type="button" className="button quiet" onClick={close} disabled={!saver.canDiscard}>
               Cancel
             </button>
           </div>

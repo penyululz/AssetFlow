@@ -256,8 +256,9 @@ function PeriodView({ report }: { report: PeriodReport }) {
       <section className="card stack" aria-labelledby="period-issues">
         <h2 id="period-issues">Issues</h2>
         <p data-testid="issue-balance">
-          Open at the start <strong>{issues.opening}</strong> + reported <strong>{issues.raised}</strong> + reopened <strong>{issues.reopened}</strong> − resolved <strong>{issues.resolved}</strong> = open at the end <strong>{issues.closing}</strong>
+          Open at the start <strong>{issues.opening}</strong> + reported <strong>{issues.raised}</strong> + reopened <strong>{issues.reopened}</strong> + moved in <strong>{issues.transferredIn}</strong> − resolved <strong>{issues.resolved}</strong> − moved out <strong>{issues.transferredOut}</strong> = open at the end <strong>{issues.closing}</strong>
         </p>
+        <p className="hint">Moved in and moved out are open issues on equipment that came into this lab, or left it, during the period. Everything is counted for the lab the equipment was in when it happened.</p>
         {!issues.balanced && (
           <p className="notice" role="alert">
             <Icon name="warning" /> These figures do not add up. Tell an administrator: the issue history needs checking.
@@ -286,7 +287,7 @@ function PeriodView({ report }: { report: PeriodReport }) {
                   </td>
                   <td data-label="Problem">{row.summary}</td>
                   <td data-label="First noticed">{formatDate(row.firstIdentified)}</td>
-                  <td data-label="In the period">{[row.raisedInPeriod && "Reported", row.reopened > 0 && `Reopened${row.reopened > 1 ? ` ${row.reopened} times` : ""}`, row.resolved > 0 && `Resolved${row.resolved > 1 ? ` ${row.resolved} times` : ""}`].filter(Boolean).join(", ") || "No change"}</td>
+                  <td data-label="In the period">{[row.raisedInPeriod && "Reported", row.reopened > 0 && `Reopened${row.reopened > 1 ? ` ${row.reopened} times` : ""}`, row.resolved > 0 && `Resolved${row.resolved > 1 ? ` ${row.resolved} times` : ""}`, row.movedIn > 0 && "Came with equipment moved in", row.movedOut > 0 && "Left with equipment moved out"].filter(Boolean).join(", ") || "No change"}</td>
                   <td data-label="At the end">
                     {row.openAtEnd ? (
                       <span className="status-chip" data-tone="warn">
@@ -308,7 +309,7 @@ function PeriodView({ report }: { report: PeriodReport }) {
       <section className="card stack" aria-labelledby="period-orders">
         <h2 id="period-orders">Work orders</h2>
         <p data-testid="order-balance">
-          Open at the start <strong>{workOrders.opening}</strong> + created <strong>{workOrders.created}</strong> + reopened <strong>{workOrders.reopened}</strong> − completed <strong>{workOrders.completed}</strong> − cancelled <strong>{workOrders.cancelled}</strong> = open at the end <strong>{workOrders.closing}</strong>
+          Open at the start <strong>{workOrders.opening}</strong> + created <strong>{workOrders.created}</strong> + reopened <strong>{workOrders.reopened}</strong> + moved in <strong>{workOrders.transferredIn}</strong> − completed <strong>{workOrders.completed}</strong> − cancelled <strong>{workOrders.cancelled}</strong> − moved out <strong>{workOrders.transferredOut}</strong> = open at the end <strong>{workOrders.closing}</strong>
         </p>
         {!workOrders.balanced && (
           <p className="notice" role="alert">

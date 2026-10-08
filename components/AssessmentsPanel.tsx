@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, read } from "@/lib/client/api";
-import { setDraft } from "@/lib/client/drafts";
+import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
 import { formatDateTime } from "@/lib/client/format";
 import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
 import type { Assessment, RefOption } from "@/lib/client/types";
@@ -55,7 +55,8 @@ export function AssessmentSummary({ assessment, total }: { assessment: Assessmen
 }
 
 /** The Assessments tab of an item: the latest assessment, recording a new one, amending, and the history. */
-export function AssessmentsPanel({ item, canWrite, onCreateWork }: { item: Target; canWrite: boolean; onCreateWork: () => void }) {
+/* `onChanged` tells the item page that what it shows about the item (condition, availability) is out of date. */
+export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { item: Target; canWrite: boolean; onCreateWork: () => void; onChanged: () => void }) {
   const shell = useShell();
   const [list, setList] = useState<Assessment[] | null>(null);
   const [lists, setLists] = useState<Lists | null>(null);
@@ -87,12 +88,39 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork }: { item: Targe
 
   const current = (list ?? []).filter((entry) => entry.current);
   const latest = current[0];
-  const amending = open?.amend ? current.find((entry) => entry.id === open.amend) : undefined;
+  // The revision the open amendment was started from. It is looked up among ALL revisions: if someone else
+  // has amended it meanwhile it is still found, as superseded, and the form must not quietly turn into a new assessment.
+  const requested = open?.amend ? (list ?? []).find((entry) => entry.id === open.amend) : undefined;
+  const staleAmendment = Boolean(open?.amend && list !== null && !requested?.current);
+  const amending = requested?.current ? requested : undefined;
+  const replacement = requested ? current.find((entry) => entry.chainId === requested.chainId) : undefined;
+  const oldKey = `assess:amend:${open?.amend ?? ""}`;
+  const unsettled = getDraft(shell.user.id, `${oldKey}#request`) !== undefined;
+
+  /** Carries the unsaved amendment over to the revision that replaced the one it was started from. */
+  function resumeOn(target: Assessment) {
+    const draft = getDraft(shell.user.id, oldKey);
+    if (draft !== undefined) setDraft(shell.user.id, `assess:amend:${target.id}`, draft);
+    clearDraft(shell.user.id, oldKey);
+    openKept.set({ amend: target.id });
+  }
+  function discardAmendment() {
+    clearDraft(shell.user.id, oldKey);
+    openKept.clear();
+  }
 
   /** Opens the work-order form on the Issues and work tab, filled in from the findings. Nothing is created until that form is saved. */
   function createWork(assessment: Assessment) {
     const actions = assessment.actions.filter((action) => action.key !== NO_ACTION);
-    setDraft(shell.user.id, `actions:order:${item.id}`, {
+    const orderKey = `actions:order:${item.id}`;
+    // A work order that is already being written, or whose save is not settled, is never overwritten.
+    if (getDraft(shell.user.id, orderKey) !== undefined || getDraft(shell.user.id, `${orderKey}#request`) !== undefined) {
+      shell.toast({ message: "You already have a work order being written for this item. It has been opened; finish or cancel it before starting one from these findings." });
+      setDraft(shell.user.id, `actions:open:${item.id}`, { kind: "order" });
+      onCreateWork();
+      return;
+    }
+    setDraft(shell.user.id, orderKey, {
       form: { title: actions.map((action) => action.label).join(", ").slice(0, 160), issueId: "", priorityId: lists?.priorities.find((option) => option.seedKey === "priority.medium")?.id ?? "", ownerId: "", dueDate: "", requiresTest: false, assessmentId: assessment.id },
       actions: actions.map((action) => action.id),
     });
@@ -148,9 +176,29 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork }: { item: Targe
         )}
       </section>
 
-      {open && lists && (
+      {open?.amend && staleAmendment && (
+        <section className="card stack" role="alert" data-testid="stale-amendment">
+          <h2>The revision you were amending has been replaced</h2>
+          <p>
+            {requested ? `${requested.ref}, revision ${requested.revision},` : "That assessment"} was amended by someone else after you started. What you entered is kept and has not been saved.
+            {replacement ? ` The current revision is ${replacement.revision}, by ${replacement.assessor}; it is shown below.` : ""}
+          </p>
+          {unsettled && <p className="muted">A save from your amendment has not been confirmed yet, so it cannot be moved or discarded for now. Reload this page in a moment.</p>}
+          <div className="actions">
+            {replacement && (
+              <button type="button" className="button primary" onClick={() => resumeOn(replacement)} disabled={unsettled}>
+                I have read the current revision. Continue my amendment on it
+              </button>
+            )}
+            <button type="button" className="button quiet" onClick={discardAmendment} disabled={unsettled}>
+              Discard my amendment
+            </button>
+          </div>
+        </section>
+      )}
+      {open && lists && list !== null && (open.amend ? Boolean(amending) : true) && (
         <AssessmentForm
-          key={amending?.id ?? "new"}
+          key={open.amend ?? `new:${item.id}`}
           item={item}
           lists={lists}
           latest={latest}
@@ -160,6 +208,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork }: { item: Targe
           onSaved={async (assessment) => {
             openKept.clear();
             setSaved(assessment);
+            onChanged();
             shell.toast({ message: amending ? `Amended ${assessment.ref}. The earlier revision is kept in the history.` : `Recorded ${assessment.ref}.` });
             await load();
           }}
@@ -250,8 +299,8 @@ function AssessmentForm({ item, lists, latest, amending, onCancel, onSaved, onSt
   }
 
   const cancel = () => {
-    form.clear();
-    saver.renew();
+    // Entries are dropped unless a save is unsettled; then they are kept and the form can be opened again.
+    if (!saver.discard(form)) shell.toast({ message: "A save of this assessment has not been confirmed yet, so what you entered is kept." });
     onCancel();
   };
 
@@ -267,11 +316,14 @@ function AssessmentForm({ item, lists, latest, amending, onCancel, onSaved, onSt
       issueTypes: draft.issueTypes.map((type) => ({ id: type.id, evidence: type.evidence || null })),
     };
     const outcome = amending
-      ? await saver.save<{ assessment: Assessment }>("assessment.amend", { id: amending.id, reason: draft.reason, ...body })
-      : await saver.save<{ assessment: Assessment }>("assessment.create", { itemId: item.id, ...body });
+      ? await saver.save<{ assessment: Assessment }>("assessment.amend", { id: amending.id, reason: draft.reason, ...body }, form)
+      : await saver.save<{ assessment: Assessment }>("assessment.create", { itemId: item.id, ...body }, form);
     if (outcome.ok) {
-      form.clear();
-      onSaved(outcome.result.assessment);
+      if (outcome.keptNewer) {
+        // More was entered while the save was on its way. It is still in the form, unsaved; the list shows what was saved.
+        shell.toast({ message: `Saved ${outcome.result.assessment.ref}. What you entered after pressing Save is still in the form and has not been saved.` });
+        onStale();
+      } else onSaved(outcome.result.assessment);
       return;
     }
     if (outcome.failure instanceof ApiError) {
@@ -460,7 +512,8 @@ function AssessmentForm({ item, lists, latest, amending, onCancel, onSaved, onSt
         </div>
       </div>
 
-      {(saver.error || issues.length > 0) && (
+      {saver.state === "earlier" && saver.problem}
+      {saver.state !== "earlier" && (saver.error || issues.length > 0) && (
         <div className="error-text" role="alert" data-field="groups" tabIndex={-1}>
           <p>{issues.length > 1 ? `${issues.length} things need correcting:` : (issues[0]?.message ?? saver.error)}</p>
           {issues.length > 1 && (
@@ -476,8 +529,8 @@ function AssessmentForm({ item, lists, latest, amending, onCancel, onSaved, onSt
         <button type="submit" className="button primary" disabled={saver.busy || over}>
           {saver.busy ? "Saving…" : amending ? "Save as a new revision" : "Save assessment"}
         </button>
-        <button type="button" className="button quiet" onClick={cancel}>
-          {form.dirty ? "Discard and close" : "Cancel"}
+        <button type="button" className="button quiet" onClick={cancel} disabled={saver.busy}>
+          {!form.dirty ? "Cancel" : saver.canDiscard ? "Discard and close" : "Close and keep what I entered"}
         </button>
       </div>
     </form>

@@ -34,16 +34,20 @@ function useForm<T>(key: string, fresh: T) {
     value: kept.value,
     set: kept.set,
     busy: saver.busy,
-    error: saver.error,
+    /** The error, or the notice that an earlier attempt was saved, ready to show. */
+    problem: saver.problem,
+    /** Closes the form: entries are dropped unless a save is unsettled, in which case they are kept for when it is opened again. */
     abandon() {
-      kept.clear();
-      saver.renew();
+      if (!saver.discard(kept)) shell.toast({ message: "A save from this form has not been confirmed yet, so what you entered is kept. Open the form again to finish it." });
     },
     async save<R>(action: string, payload: unknown, onSaved: (result: R) => void, onStale: () => void) {
-      const outcome = await saver.save<R>(action, payload);
+      // The draft is cleared only if it is still what was submitted; anything typed during the save stays, unsaved.
+      const outcome = await saver.save<R>(action, payload, kept);
       if (outcome.ok) {
-        kept.clear();
-        onSaved(outcome.result);
+        if (outcome.keptNewer) {
+          shell.toast({ message: "Saved. What you typed after pressing Save is still in the form and has not been saved." });
+          onStale();
+        } else onSaved(outcome.result);
         return;
       }
       const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
@@ -52,13 +56,12 @@ function useForm<T>(key: string, fresh: T) {
     },
   };
 }
-
 /**
  * Who has what. With `item`, it is that item's Custody tab: hand out, take back, requests and history.
  * Without, it is the Checkouts page: what is waiting for you, everything that is out, and open requests.
  */
 /* `canHandOut` is false for an item that is archived, retired or in transit: nothing new can go out, but what is out can still be returned. */
-export function CheckoutsScreen({ item, canHandOut = true }: { item?: Target; canHandOut?: boolean }) {
+export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?: Target; canHandOut?: boolean; onChanged?: () => void }) {
   const shell = useShell();
   const canWrite = shell.summary.canAddItems;
   const isAdmin = shell.user.role === "administrator";
@@ -93,6 +96,7 @@ export function CheckoutsScreen({ item, canHandOut = true }: { item?: Target; ca
   const done = async (message: string) => {
     setOpen(null);
     shell.toast({ message });
+    onChanged?.(); // the item page shows availability, which depends on what is checked out
     await load();
   };
 
@@ -332,11 +336,7 @@ function ConfirmButtons({ entry, onDecline, onSaved, onStale }: { entry: Checkou
         void form.save("checkout.respond", { id: entry.id, expectedVersion: entry.version, decision: "accepted" }, onSaved, onStale);
       }}
     >
-      {form.error && (
-        <p className="error-text" role="alert">
-          {form.error}
-        </p>
-      )}
+      {form.problem}
       <div className="actions">
         <button type="submit" className="button primary small" disabled={form.busy}>
           {form.busy ? "Saving…" : "I have it"}
@@ -440,11 +440,7 @@ function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }
           Ask them to confirm they have received it
         </label>
       )}
-      {form.error && (
-        <p className="error-text" role="alert">
-          {form.error}
-        </p>
-      )}
+      {form.problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy}>
           {form.busy ? "Saving…" : "Hand out"}
@@ -495,11 +491,7 @@ function ReturnForm({ entry, onCancel, onSaved, onStale }: { entry: Checkout; on
           If it came back damaged, say so here and record an assessment of the item afterwards. A return does not change its condition.
         </span>
       </div>
-      {form.error && (
-        <p className="error-text" role="alert">
-          {form.error}
-        </p>
-      )}
+      {form.problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy}>
           {form.busy ? "Saving…" : "Record return"}
@@ -555,11 +547,7 @@ function RequestForm({ item, onCancel, onSaved, onStale }: { item: Target; onCan
           <input id="request-needed" type="date" value={value.neededBy} onChange={(event) => form.set({ ...value, neededBy: event.target.value })} />
         </div>
       </div>
-      {form.error && (
-        <p className="error-text" role="alert">
-          {form.error}
-        </p>
-      )}
+      {form.problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy}>
           {form.busy ? "Saving…" : "Send request"}
@@ -604,11 +592,7 @@ function NoteForm({ formKey, title, label, hint, button, action, payload, onCanc
           </span>
         )}
       </div>
-      {form.error && (
-        <p className="error-text" role="alert">
-          {form.error}
-        </p>
-      )}
+      {form.problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy}>
           {form.busy ? "Saving…" : button}

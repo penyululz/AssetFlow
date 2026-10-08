@@ -442,8 +442,9 @@ main#main { padding-top: 24px; }
 .plain-table tbody tr:last-child td { border-bottom: 0; }
 .lab-list li:last-child, .recent-list li:last-child { border-bottom: 0; }
 
-.tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--line); }
-.tabs [role="tab"] { min-height: 44px; padding: 8px 20px; margin-bottom: -2px; font: 600 16px/1.2 var(--font); color: var(--steel); background: transparent; border: 0; border-bottom: 3px solid transparent; cursor: pointer; }
+.tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+/* Tabs keep their size and the row scrolls sideways when a narrow screen cannot show them all; they never overlap. */
+.tabs [role="tab"] { flex: none; white-space: nowrap; min-height: 44px; padding: 8px 20px; margin-bottom: 0; font: 600 16px/1.2 var(--font); color: var(--steel); background: transparent; border: 0; border-bottom: 3px solid transparent; cursor: pointer; }
 .tabs [role="tab"][aria-selected="true"] { color: var(--blue); border-bottom-color: var(--blue); }
 .tabs + div { margin-top: -8px; }
 [hidden] { display: none !important; }

@@ -10,6 +10,8 @@ export class ApiError extends Error {
     message: string,
     readonly refId: string | null,
     readonly issues: Issue[],
+    /** For EARLIER_SAVE: the result of the earlier attempt that was saved, when the host could give it. */
+    readonly saved?: unknown,
   ) {
     super(message);
   }
@@ -133,14 +135,24 @@ export const hasUnsettledSave = (requestId: string) => unsettled.has(requestId);
  */
 export const definitelyRejected = (failure: unknown): failure is ApiError => failure instanceof ApiError && failure.status < 500 && failure.code !== "EARLIER_SAVE";
 
-const earlierSave = () =>
+const earlierSave = (saved?: unknown) =>
   new ApiError(
     409,
     "EARLIER_SAVE",
     "An earlier attempt at this save had already gone through, with what was entered then. Nothing more was saved just now. Check the saved record. If your later change is still needed, save again and it will be made as a separate change.",
     null,
     [],
+    saved,
   );
+
+/** After the host said a different request was saved under this ID: what that request produced, if it can be read. */
+async function earlierResult(requestId: string): Promise<unknown> {
+  try {
+    return ((await send("GET", `/api/mutations/${requestId}`, undefined, 8_000)) as { result: unknown }).result;
+  } catch {
+    return undefined;
+  }
+}
 
 async function sendWrite<T>(action: string, requestId: string, payload: unknown): Promise<T> {
   for (;;) {
@@ -180,14 +192,14 @@ export async function write<T>(
     // Something else was sent under this ID and nobody knows yet whether it was saved. Find out, by sending
     // exactly that again (the host applies a request ID once), before anything different is attempted.
     try {
-      await sendWrite(held.action, requestId, held.payload);
+      const saved = await sendWrite(held.action, requestId, held.payload);
       unsettled.delete(requestId);
-      throw earlierSave();
+      throw earlierSave(saved);
     } catch (error) {
       if (error instanceof ApiError && error.code === "EARLIER_SAVE") throw error;
       if (error instanceof ApiError && error.code === "MUTATION_CHANGED") {
         unsettled.delete(requestId);
-        throw earlierSave();
+        throw earlierSave(await earlierResult(requestId));
       }
       if (!definitelyRejected(error)) {
         if (!(error instanceof ApiError)) setReachable(false);
@@ -207,7 +219,7 @@ export async function write<T>(
       if (error.code === "MUTATION_CHANGED") {
         // An earlier send of this request landed with different values. That is NOT this save succeeding.
         unsettled.delete(requestId);
-        throw earlierSave();
+        throw earlierSave(await earlierResult(requestId));
       }
       if (error.status >= 500) unsettled.set(requestId, { action, payload: structuredClone(payload), body });
       else unsettled.delete(requestId);

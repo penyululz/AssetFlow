@@ -29,15 +29,19 @@ export function periodFacts(report: PeriodReport): [string, string | number][] {
     ["Issues: reported in the period", issues.raised],
     ["Issues: reopened in the period", issues.reopened],
     ["Issues: resolved in the period", issues.resolved],
+    ["Issues: came with equipment moved in", issues.transferredIn],
+    ["Issues: left with equipment moved out", issues.transferredOut],
     ["Issues: open at the end", issues.closing],
     ["Work orders: open at the start", workOrders.opening],
     ["Work orders: created in the period", workOrders.created],
     ["Work orders: reopened in the period", workOrders.reopened],
     ["Work orders: completed in the period", workOrders.completed],
     ["Work orders: cancelled in the period", workOrders.cancelled],
+    ["Work orders: came with equipment moved in", workOrders.transferredIn],
+    ["Work orders: left with equipment moved out", workOrders.transferredOut],
     ["Work orders: open at the end", workOrders.closing],
     ["Work orders: overdue at the end", workOrders.overdueAtEnd],
-    ["How to read this", "Weekly figures come only from submitted weekly reports; a week without one is a gap, not a zero. Unit checks are repeated checks of the same units and are not a count of equipment. Ages and overdue are judged on the last day of the period. Owners, priorities and due dates are as recorded today."],
+    ["How to read this", "Weekly figures come only from submitted weekly reports; a week without one is a gap, not a zero. Unit checks are repeated checks of the same units and are not a count of equipment. Issues and work orders are counted for the lab their equipment was in at the time. Ages and overdue are judged on the last day of the period. Owners, priorities and due dates are as recorded today."],
   ];
 }
 
@@ -111,7 +115,7 @@ export function periodToPdf(report: PeriodReport): Promise<Buffer> {
     );
 
     heading(`Issues (${report.issues.rows.length})`);
-    doc.text(`Open at the start ${report.issues.opening} + reported ${report.issues.raised} + reopened ${report.issues.reopened} - resolved ${report.issues.resolved} = open at the end ${report.issues.closing}.`, left, doc.y, { width }).moveDown(0.3);
+    doc.text(`Open at the start ${report.issues.opening} + reported ${report.issues.raised} + reopened ${report.issues.reopened} + moved in ${report.issues.transferredIn} - resolved ${report.issues.resolved} - moved out ${report.issues.transferredOut} = open at the end ${report.issues.closing}.`, left, doc.y, { width }).moveDown(0.3);
     table(
       [{ header: "Issue", width: 10 }, { header: "Item", width: 26 }, { header: "Problem", width: 30 }, { header: "First noticed", width: 13 }, { header: "In the period", width: 21 }],
       report.issues.rows.map((row) => [
@@ -122,7 +126,7 @@ export function periodToPdf(report: PeriodReport): Promise<Buffer> {
     );
 
     heading(`Work orders (${report.workOrders.rows.length})`);
-    doc.text(`Open at the start ${report.workOrders.opening} + created ${report.workOrders.created} + reopened ${report.workOrders.reopened} - completed ${report.workOrders.completed} - cancelled ${report.workOrders.cancelled} = open at the end ${report.workOrders.closing}. Overdue at the end: ${report.workOrders.overdueAtEnd}.`, left, doc.y, { width }).moveDown(0.3);
+    doc.text(`Open at the start ${report.workOrders.opening} + created ${report.workOrders.created} + reopened ${report.workOrders.reopened} + moved in ${report.workOrders.transferredIn} - completed ${report.workOrders.completed} - cancelled ${report.workOrders.cancelled} - moved out ${report.workOrders.transferredOut} = open at the end ${report.workOrders.closing}. Overdue at the end: ${report.workOrders.overdueAtEnd}.`, left, doc.y, { width }).moveDown(0.3);
     table(
       [{ header: "Work order", width: 26 }, { header: "Item", width: 22 }, { header: "Priority", width: 9 }, { header: "Status at the end", width: 18 }, { header: "Owner", width: 12 }, { header: "Due", width: 13 }],
       report.workOrders.rows.map((row) => [`${row.ref} ${row.title}`, `${row.tag} ${row.itemName}`, row.priority, row.statusAtEnd, row.owner ?? "Not assigned", `${row.dueDate ? displayDate(row.dueDate) : "No date set"}${row.overdueAtEnd ? " (overdue)" : ""}`]),

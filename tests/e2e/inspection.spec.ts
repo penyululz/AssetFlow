@@ -68,6 +68,8 @@ test("last week's results are shown as not checked, then confirmed unchanged in 
   const good = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Good PC"), tracking: "individual" });
   const noisy = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Noisy PC"), tracking: "individual" });
   const fresh = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "tool", name: unique("New Meter"), tracking: "individual" });
+  // Last week's results can only be recorded for equipment the lab had last week, so these two are dated back.
+  await owner.query("update item_state_history set valid_from = now() - interval '60 days' where item_id = any($1::uuid[])", [[good.item.id, noisy.item.id]]);
   const earlier = await mutate<Opened>(admin, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
   await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: good.item.id, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
   await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: noisy.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
