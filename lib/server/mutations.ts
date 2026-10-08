@@ -6,6 +6,7 @@ import {
 } from "./actions/admin";
 import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
+import { parseNotificationRead, runNotificationRead } from "./attention";
 import {
   parsePurchaseCancel, parsePurchaseDecide, parsePurchaseOrder, parsePurchaseReceive, parsePurchaseRequest,
   runPurchaseCancel, runPurchaseDecide, runPurchaseOrder, runPurchaseReceive, runPurchaseRequest,
@@ -85,6 +86,7 @@ const handlers: Record<string, Handler<unknown>> = {
   "purchase.order": define({ parse: parsePurchaseOrder, run: runPurchaseOrder }),
   "purchase.receive": define({ parse: parsePurchaseReceive, run: runPurchaseReceive }),
   "purchase.cancel": define({ parse: parsePurchaseCancel, run: runPurchaseCancel }),
+  "notification.read": define({ parse: parseNotificationRead, run: runNotificationRead }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
   "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
   "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),

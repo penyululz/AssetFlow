@@ -1041,3 +1041,22 @@ export const purchaseReceipts = pgTable(
   },
   (t) => [index("purchase_receipts_request_idx").on(t.requestId), check("purchase_receipts_quantity_ck", sql`${t.quantity} >= 1`)],
 );
+// A message for one person about something that concerns them. The row is written in the same transaction
+// as the change it reports, so a notification exists if and only if the change was saved.
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    href: text("href").notNull(),
+    // One notification per event per person, however often the save that caused it is retried.
+    dedupeKey: text("dedupe_key").notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("notifications_dedupe_uq").on(t.userId, t.dedupeKey), index("notifications_user_idx").on(t.userId, t.readAt, t.createdAt)],
+);

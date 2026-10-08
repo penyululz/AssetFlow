@@ -7,6 +7,7 @@ import type { ItemRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
+import { AttentionList } from "./NotificationsScreen";
 
 /** Friday that ends the current reporting week, in Malaysia time. */
 function weekEnding(): string {
@@ -99,6 +100,8 @@ export function HomeScreen() {
           </li>
         ))}
       </ul>
+
+      <AttentionList />
 
       {isAdmin && (summary.labs.length === 0 || summary.techniciansWithoutLabs.length > 0) && (
         <section className="card" aria-labelledby="setup-title">

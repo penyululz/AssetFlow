@@ -251,6 +251,22 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [openPalette]);
+  // ---- unread notifications: read when the page opens, when something changes and when the window is looked at again ----
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    const check = () =>
+      read<{ unread: number }>("/api/attention", { timeoutMs: 10_000, background: true })
+        .then((result) => setUnread(result.unread))
+        .catch(() => undefined);
+    void check();
+    const stop = (changeListeners.current.add(check), () => void changeListeners.current.delete(check));
+    window.addEventListener("focus", check);
+    return () => {
+      stop();
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+
   // ---- top bar: tag lookup and the Create menu ----
   const [lookup, setLookup] = useState("");
   const menuRef = useRef<HTMLDetailsElement>(null);
@@ -333,6 +349,10 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
                 <Icon name="search" />
               </button>
             </form>
+            <Link className="button quiet bell" href="/notifications" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-testid="bell">
+              <Icon name="info" /> <span className="bell-text">Notifications</span>
+              {unread > 0 && <span className="bell-count">{unread}</span>}
+            </Link>
             <button type="button" className="button quiet jump" onClick={openPalette} aria-keyshortcuts="Control+K">
               Jump to <kbd aria-hidden="true">Ctrl K</kbd>
             </button>

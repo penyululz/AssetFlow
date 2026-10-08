@@ -1,4 +1,5 @@
 /** Handing equipment out, taking it back, the recipient's acceptance, and requests. */
+import { notify } from "../attention";
 import { requireDetached } from "./parts";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
@@ -124,6 +125,7 @@ export async function runCheckoutCreate(tx: Tx, actor: Actor, input: CheckoutInp
       values (${item.id}, ${input.quantity}, ${input.recipientKind}, ${input.recipientUserId}, ${recipientName}, ${input.purpose}, ${input.dueDate}, ${actor.id}, ${input.requestId}, ${acceptance})
       returning id`),
   )[0]!;
+  await notify(tx, actor, input.recipientUserId, "checkout", acceptance === "pending" ? `${item.tag} was handed to you. Please confirm that you have it.` : `${item.tag} was handed to you.`, "/checkouts", `checkout:${created.id}`);
   await audit(tx, actor, "checkout.create", "checkout", created.id, item.lab_id, { itemId: item.id, quantity: input.quantity, recipient: recipientName, kind: input.recipientKind });
   return oneCheckout(tx, actor, created.id);
 }
@@ -209,6 +211,8 @@ export async function runCheckoutRespond(tx: Tx, actor: Actor, input: RespondInp
   if (checkout.status !== "active" || checkout.acceptance !== "pending") throw conflict("NOT_PENDING", "This handover is no longer waiting for your answer.");
   await tx.execute(sql`update checkouts set acceptance = ${input.decision}, acceptance_at = now(), acceptance_note = ${input.note} where id = ${checkout.id}`);
   if (input.decision === "declined") await takeBack(tx, actor, { ...checkout, acceptance: "declined" }, checkout.quantity - checkout.returned_quantity, input.note, "declined");
+  const giver = rows<{ checked_out_by: string; tag: string }>(await tx.execute(sql`select c.checked_out_by, i.tag from checkouts c join items i on i.id = c.item_id where c.id = ${checkout.id}`))[0]!;
+  await notify(tx, actor, giver.checked_out_by, "checkout", input.decision === "accepted" ? `${actor.name} confirmed receiving ${giver.tag}.` : `${actor.name} declined ${giver.tag}: ${input.note}. It is recorded as returned.`, "/checkouts", `checkout-response:${checkout.id}`);
   await audit(tx, actor, "checkout.respond", "checkout", checkout.id, checkout.lab_id, { decision: input.decision });
   return oneCheckout(tx, actor, checkout.id);
 }
@@ -295,6 +299,7 @@ export async function runRequestCancel(tx: Tx, actor: Actor, input: RequestCance
   if (request.version !== input.expectedVersion) throw stale("request");
   if (request.status !== "pending" && request.status !== "partly_fulfilled") throw conflict("REQUEST_CLOSED", "That request has already been fulfilled or cancelled.");
   await tx.execute(sql`update checkout_requests set status = 'cancelled', closed_by = ${actor.id}, close_note = ${input.note} where id = ${request.id}`);
+  await notify(tx, actor, request.requester_id, "request", `Your request for equipment was declined: ${input.note ?? ""}`, "/checkouts", `request-cancel:${request.id}`);
   await audit(tx, actor, "request.cancel", "request", request.id, request.lab_id, { note: input.note });
   return oneRequest(tx, actor, request.id);
 }

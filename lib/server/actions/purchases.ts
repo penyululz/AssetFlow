@@ -4,6 +4,7 @@
  * Each step is a separate record of who did what and when. Receiving a part does not finish the repair
  * it was bought for and does not resolve an issue: those are recorded where they belong.
  */
+import { notify } from "../attention";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { isDate } from "@/lib/domain/weeks";
@@ -116,6 +117,7 @@ export async function runPurchaseDecide(tx: Tx, actor: Actor, input: DecideInput
   await tx.execute(sql`
     update purchase_requests set status = ${input.decision}, approved_quantity = ${approved}, decided_by = ${actor.id}, decided_at = now(), decision_note = ${input.note}
     where id = ${request.id}`);
+  await notify(tx, actor, request.requester_id, "purchase", input.decision === "approved" ? `Your purchase request was approved${approved! < request.quantity ? ` for ${approved} of ${request.quantity}` : ""}.` : `Your purchase request was rejected: ${input.note}`, "/purchases", `purchase-decide:${request.id}`);
   await audit(tx, actor, "purchase.decide", request.id, request.lab_id, { decision: input.decision, approved, of: request.quantity });
   return one(tx, actor, request.id);
 }
@@ -198,6 +200,7 @@ export async function runPurchaseReceive(tx: Tx, actor: Actor, input: ReceiveInp
   await tx.execute(sql`insert into purchase_receipts (request_id, quantity, received_by, note, added_to_stock) values (${request.id}, ${input.quantity}, ${actor.id}, ${input.note}, ${addedToStock})`);
   const received = request.received_quantity + input.quantity;
   await tx.execute(sql`update purchase_requests set received_quantity = ${received}, status = ${received === request.approved_quantity ? "received" : "partly_received"} where id = ${request.id}`);
+  if (received === request.approved_quantity) await notify(tx, actor, request.requester_id, "purchase", "Everything on your purchase request has been delivered.", "/purchases", `purchase-received:${request.id}`);
   await audit(tx, actor, "purchase.receive", request.id, request.lab_id, { quantity: input.quantity, received, addedToStock });
   return one(tx, actor, request.id);
 }

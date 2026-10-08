@@ -626,3 +626,11 @@ p.saved-note { align-items: center; }
 .key-shown code { padding: 4px 8px; background: var(--bench); border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }
 /* inventory list: the condition column wraps instead of widening the table */
 .inventory td[data-label="Condition"] { max-width: 220px; overflow-wrap: anywhere; }
+/* needs attention, and the notifications link in the top bar */
+.attention-list { display: grid; gap: 4px; }
+.attention-list a { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 8px; color: var(--ink); text-decoration: none; border-radius: var(--radius); }
+.attention-list a:hover { background: var(--bench); text-decoration: underline; }
+.attention-list .status-chip { min-width: 44px; justify-content: center; font-variant-numeric: tabular-nums; }
+.bell { position: relative; }
+.bell-count { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 6px; font-size: 14px; font-weight: 700; color: #ffffff; background: var(--bad); border-radius: 999px; }
+@media (max-width: 720px) { .bell-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }

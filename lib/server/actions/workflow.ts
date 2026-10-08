@@ -1,4 +1,5 @@
 /** The weekly workflow after Inspect: checklists, the "nothing to report" declaration, submission and review. */
+import { notify } from "../attention";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { requireAdministrator, requireLabWrite } from "../access";
@@ -236,6 +237,7 @@ export async function runReview(tx: Tx, actor: Actor, input: ReviewInput) {
     update report_revisions set decision = ${input.decision}, reviewer_id = ${actor.id}, reviewed_at = now(), comment = ${input.comment}
     where inspection_id = ${inspection.id} and revision = ${inspection.revision}`);
   await tx.execute(sql`update inspections set status = ${input.decision} where id = ${inspection.id}`);
+  await notify(tx, actor, inspection.submitted_by, "review", input.decision === "approved" ? `Your weekly report for the week ending ${inspection.week_ending} was approved.` : `Your weekly report for the week ending ${inspection.week_ending} was returned for changes: ${input.comment}`, `/reports/${inspection.id}?revision=${inspection.revision}`, `review:${inspection.id}:${inspection.revision}`);
   await audit(tx, actor, "inspection.review", "inspection", inspection.id, inspection.lab_id, { decision: input.decision, revision: inspection.revision });
   return { inspectionId: inspection.id, revision: inspection.revision, status: input.decision };
 }

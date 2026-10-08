@@ -127,6 +127,13 @@
       "when": 1791458295851,
       "tag": "0017_procurement",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1791458666863,
+      "tag": "0018_notifications",
+      "breakpoints": true
     }
   ]
 }

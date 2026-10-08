@@ -1,3 +1,4 @@
+import { notify } from "../attention";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { isDate, todayIn } from "@/lib/domain/weeks";
@@ -236,6 +237,7 @@ export async function runWorkOrderCreate(tx: Tx, actor: Actor, input: WorkOrderC
   )[0]!;
   for (const action of actions) await tx.execute(sql`insert into work_order_actions (work_order_id, option_id) values (${created.id}, ${action.id})`);
   await tx.execute(sql`insert into work_order_events (work_order_id, to_status_id, note, actor_id) values (${created.id}, ${pending.id}, ${input.title}, ${actor.id})`);
+  await notify(tx, actor, input.ownerId, "work", `You were given a work order: ${input.title}`, `/inventory/${item.id}?tab=work`, `workorder-owner:${created.id}`);
   await audit(tx, actor, "workorder.create", "workorder", created.id, item.lab_id, { itemId: item.id, title: input.title });
   return oneOrder(tx, actor, created.id);
 }
