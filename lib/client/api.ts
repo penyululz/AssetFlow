@@ -122,6 +122,26 @@ export async function post<T>(url: string, body: unknown): Promise<T> {
 export const newRequestId = () => crypto.randomUUID();
 
 /**
+ * Sends a file to the host to keep. Keeping a file changes no record, so sending it twice does no harm;
+ * the save that then names the file (attaching it, importing it) is an ordinary save with its own identity.
+ */
+export async function upload(file: File, purpose: "assessment" | "import", labId?: string): Promise<{ id: string; name: string; mime: string; size: number }> {
+  const form = new FormData();
+  form.set("file", file);
+  form.set("purpose", purpose);
+  if (labId) form.set("lab", labId);
+  let response: Response;
+  try {
+    response = await fetch("/api/files", { method: "POST", body: form, credentials: "same-origin" });
+  } catch {
+    throw new ApiError(0, "NETWORK", "The file could not be sent: the Asset Management host cannot be reached. Nothing was attached. Try again.", null, []);
+  }
+  const body = (await response.json().catch(() => null)) as { file?: { id: string; name: string; mime: string; size: number }; error?: string; code?: string; issues?: { path: string; message: string }[] } | null;
+  if (!response.ok || !body?.file) throw new ApiError(response.status, body?.code ?? "UPLOAD", body?.issues?.[0]?.message ?? body?.error ?? "The file could not be kept. Nothing was attached.", null, body?.issues ?? []);
+  return body.file;
+}
+
+/**
  * Saves whose outcome is not known yet, by request ID, exactly as they were sent.
  * While one is here, that request is the one that gets retried: whatever the person
  * has typed since is a different change and is never sent under the same ID.

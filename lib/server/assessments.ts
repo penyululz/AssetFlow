@@ -40,11 +40,14 @@ export type Assessment = {
   recordedAt: string;
   /** Work orders raised from this assessment (any revision of it). */
   workOrders: string[];
+  /** Photos and documents attached as evidence. They belong to the assessment through all its revisions. */
+  attachments: Attachment[];
 };
+export type Attachment = { id: string; fileId: string; name: string; mime: string; size: number; caption: string | null; addedBy: string; addedAt: string };
 
 const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
 
-type Row = Omit<Assessment, "groups" | "actions" | "issueTypes" | "workOrders" | "recommendation"> & { labels: Record<string, string>; recommendationNow: string | null };
+type Row = Omit<Assessment, "groups" | "actions" | "issueTypes" | "workOrders" | "recommendation" | "attachments"> & { labels: Record<string, string>; recommendationNow: string | null };
 
 /** Loads assessments with their groups and findings. Labels are the ones stored with the revision, so a later rename does not rewrite history. */
 async function load(tx: Tx, where: SQL, order: SQL): Promise<Assessment[]> {
@@ -77,6 +80,12 @@ async function load(tx: Tx, where: SQL, order: SQL): Promise<Assessment[]> {
       select a.chain_id as "chainId", 'WO-' || lpad(w.number::text, greatest(5, length(w.number::text)), '0') as ref
       from work_orders w join assessments a on a.id = w.assessment_id where a.chain_id in ${chains} order by w.number`),
   );
+  const attachments = rows<Attachment & { chainId: string }>(
+    await tx.execute(sql`
+      select x.chain_id as "chainId", x.id, x.file_id as "fileId", f.name, f.mime, f.size, x.caption, u.name as "addedBy", ${iso("x.added_at")} as "addedAt"
+      from assessment_attachments x join files f on f.id = x.file_id join users u on u.id = x.added_by
+      where x.chain_id in ${chains} and x.removed_at is null order by x.added_at, x.id`),
+  );
   return found.map(({ labels, recommendationNow, ...entry }) => {
     const label = (id: string | null, now: string | null) => (id ? (labels[id] ?? now) : null);
     return {
@@ -90,6 +99,7 @@ async function load(tx: Tx, where: SQL, order: SQL): Promise<Assessment[]> {
         .filter((finding) => finding.assessmentId === entry.id && finding.field === "issue_types")
         .map((finding) => ({ id: finding.id, label: labels[finding.id] ?? finding.label, key: finding.key, evidence: finding.evidence })),
       workOrders: orders.filter((order) => order.chainId === entry.chainId).map((order) => order.ref),
+      attachments: attachments.filter((attachment) => attachment.chainId === entry.chainId).map(({ chainId: _chainId, ...attachment }) => attachment),
     };
   });
 }

@@ -4,7 +4,7 @@ import {
   parseAssignmentSet, parseId, parseLabCreate, parseLabUpdate, parsePasswordReset, parseUserCreate, parseUserUpdate,
   runAssignmentSet, runLabArchive, runLabCreate, runLabRestore, runLabUpdate, runPasswordReset, runUserCreate, runUserUpdate,
 } from "./actions/admin";
-import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
+import { parseAssessmentAmend, parseAssessmentAttach, parseAssessmentBulk, parseAssessmentCreate, parseAssessmentDetach, runAssessmentAmend, runAssessmentAttach, runAssessmentBulk, runAssessmentCreate, runAssessmentDetach } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import { parseNotificationRead, runNotificationRead } from "./attention";
 import { parseCustomFieldCreate, parseCustomFieldRef, parseCustomFieldUpdate, runCustomFieldArchive, runCustomFieldCreate, runCustomFieldUpdate } from "./custom-fields";
@@ -73,6 +73,9 @@ const handlers: Record<string, Handler<unknown>> = {
   "item.retire": define({ parse: parseItemRetire, run: runItemRetire }),
   "assessment.create": define({ parse: parseAssessmentCreate, run: runAssessmentCreate }),
   "assessment.amend": define({ parse: parseAssessmentAmend, run: runAssessmentAmend }),
+  "assessment.attach": define({ parse: parseAssessmentAttach, run: runAssessmentAttach }),
+  "assessment.detach": define({ parse: parseAssessmentDetach, run: runAssessmentDetach }),
+  "assessment.bulk": define({ parse: parseAssessmentBulk, run: runAssessmentBulk }),
   "checkout.create": define({ parse: parseCheckoutCreate, run: runCheckoutCreate }),
   "checkout.return": define({ parse: parseCheckoutReturn, run: runCheckoutReturn }),
   "checkout.respond": define({ parse: parseCheckoutRespond, run: runCheckoutRespond }),

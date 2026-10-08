@@ -5,7 +5,7 @@ import { requireLabWrite } from "../access";
 import { readAssessment } from "../assessments";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
-import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
+import { AppError, conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
 import { exclusive, optionsOf, type Option } from "./issues";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -228,4 +228,118 @@ export async function runAssessmentAmend(tx: Tx, actor: Actor, input: AmendInput
   );
   await audit(tx, actor, "assessment.amend", id, item.lab_id, { itemId: item.id, previous: previous.id, revision: previous.revision + 1, reason: input.reason });
   return { assessment: await readAssessment(tx, id) };
+}
+// ---- evidence: photos and documents attached to an assessment ----------------
+
+const MAX_ATTACHMENTS = 12;
+export type AttachInput = { assessmentId: string; fileId: string; caption: string | null };
+export function parseAssessmentAttach(payload: unknown): AttachInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: FieldIssue[] = [];
+  if (!isUuid(source.assessmentId)) issues.push({ path: "assessmentId", message: "That assessment no longer exists." });
+  if (!isUuid(source.fileId)) issues.push({ path: "fileId", message: "Choose a photo or a PDF to attach." });
+  if (issues.length) throw validation(issues);
+  return { assessmentId: source.assessmentId as string, fileId: source.fileId as string, caption: text(source.caption, 200) };
+}
+
+/** The current revision of the chain an assessment belongs to. Attachments are shown on it. */
+async function currentOf(tx: Tx, chainId: string) {
+  const current = rows<{ id: string }>(await tx.execute(sql`select id from assessments where chain_id = ${chainId} and superseded_at is null`))[0]!;
+  return readAssessment(tx, current.id);
+}
+
+/**
+ * Attaches a file that has already been uploaded. Evidence can be added to an assessment at any time
+ * without amending it: the findings do not change, and who added what and when is recorded.
+ */
+export async function runAssessmentAttach(tx: Tx, actor: Actor, input: AttachInput) {
+  const pointer = rows<{ item_id: string; chain_id: string }>(await tx.execute(sql`select item_id, chain_id from assessments where id = ${input.assessmentId}`))[0];
+  if (!pointer) throw notFound("That assessment no longer exists.");
+  // The item is locked, as for every assessment write, so the lab cannot change under the permission check.
+  const item = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from items where id = ${pointer.item_id} for update`))[0]!;
+  await requireLabWrite(tx, actor, item.lab_id);
+  const file = rows<{ purpose: string; created_by: string }>(await tx.execute(sql`select purpose, created_by from files where id = ${input.fileId}`))[0];
+  // Only a file this person uploaded as evidence: a file ID learnt some other way cannot be attached.
+  if (!file || file.purpose !== "assessment" || file.created_by !== actor.id) throw validation([{ path: "fileId", message: "Choose a photo or a PDF to attach." }]);
+  const on = rows<{ file_id: string }>(await tx.execute(sql`select file_id from assessment_attachments where chain_id = ${pointer.chain_id} and removed_at is null for update`));
+  if (on.some((entry) => entry.file_id === input.fileId)) throw validation([{ path: "fileId", message: "That file is already attached to this assessment." }]);
+  if (on.length >= MAX_ATTACHMENTS) throw validation([{ path: "fileId", message: `An assessment can have up to ${MAX_ATTACHMENTS} attachments.` }]);
+  const created = rows<{ id: string }>(
+    await tx.execute(sql`insert into assessment_attachments (chain_id, assessment_id, file_id, caption, added_by) values (${pointer.chain_id}, ${input.assessmentId}, ${input.fileId}, ${input.caption}, ${actor.id}) returning id`),
+  )[0]!;
+  await audit(tx, actor, "assessment.attach", input.assessmentId, item.lab_id, { attachmentId: created.id, fileId: input.fileId });
+  // The item's page is told that something about it changed.
+  await tx.execute(sql`insert into changes (lab_id, entity, entity_id) values (${item.lab_id}, 'item', ${pointer.item_id})`);
+  return { assessment: await currentOf(tx, pointer.chain_id) };
+}
+
+export type DetachInput = { id: string; reason: string };
+export function parseAssessmentDetach(payload: unknown): DetachInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: FieldIssue[] = [];
+  const reason = text(source.reason, 300);
+  if (!isUuid(source.id)) issues.push({ path: "id", message: "That attachment no longer exists." });
+  if (!reason) issues.push({ path: "reason", message: "Say why it is being removed." });
+  if (issues.length) throw validation(issues);
+  return { id: source.id as string, reason: reason! };
+}
+
+/** Takes an attachment off an assessment. The file and the record that it was attached are kept; it is only no longer shown. */
+export async function runAssessmentDetach(tx: Tx, actor: Actor, input: DetachInput) {
+  const pointer = rows<{ chain_id: string; assessment_id: string; item_id: string }>(
+    await tx.execute(sql`select x.chain_id, x.assessment_id, a.item_id from assessment_attachments x join assessments a on a.id = x.assessment_id where x.id = ${input.id}`),
+  )[0];
+  if (!pointer) throw notFound("That attachment no longer exists.");
+  const item = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from items where id = ${pointer.item_id} for update`))[0]!;
+  await requireLabWrite(tx, actor, item.lab_id);
+  const changed = rows(await tx.execute(sql`update assessment_attachments set removed_at = now(), removed_by = ${actor.id}, remove_reason = ${input.reason} where id = ${input.id} and removed_at is null returning id`));
+  if (changed.length === 0) throw conflict("ALREADY_REMOVED", "That attachment has already been removed.");
+  await audit(tx, actor, "assessment.detach", pointer.assessment_id, item.lab_id, { attachmentId: input.id, reason: input.reason });
+  await tx.execute(sql`insert into changes (lab_id, entity, entity_id) values (${item.lab_id}, 'item', ${pointer.item_id})`);
+  return { assessment: await currentOf(tx, pointer.chain_id) };
+}
+
+// ---- the same finding for many items at once ---------------------------------
+
+const MAX_BULK = 200;
+export type BulkInput = Omit<AssessmentInput, "itemId" | "inspectionId" | "groups" | "assessedAt"> & { itemIds: string[]; functionalConditionId: string | null; physicalConditionId: string | null };
+export function parseAssessmentBulk(payload: unknown): BulkInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: FieldIssue[] = [];
+  const ids = Array.isArray(source.itemIds) && source.itemIds.every(isUuid) ? [...new Set(source.itemIds as string[])] : [];
+  if (ids.length === 0) issues.push({ path: "itemIds", message: "Choose the items that were assessed." });
+  if (ids.length > MAX_BULK) issues.push({ path: "itemIds", message: `Assess ${MAX_BULK} items or fewer at a time.` });
+  // The shared parser is given one placeholder group; each item gets its own group of all its units below.
+  const { groups: _groups, inspectionId: _inspectionId, assessedAt: _assessedAt, ...body } = parseBody({ ...source, groups: [{ quantity: 1, functionalConditionId: source.functionalConditionId, physicalConditionId: source.physicalConditionId }], inspectionId: null, assessedAt: null }, issues);
+  if (issues.length) throw validation(issues);
+  return { ...body, itemIds: ids, functionalConditionId: optional(source.functionalConditionId), physicalConditionId: optional(source.physicalConditionId) };
+}
+
+/**
+ * Records one assessment for each chosen item, all saying the same thing: every unit of the item was found
+ * in the stated condition, now. It is for a walk-round where a whole shelf was checked and found alike.
+ * All of them are saved, or none: if any one item cannot be assessed this way, nothing is recorded and the
+ * item is named. An item whose units differ from each other is assessed on its own page instead.
+ */
+export async function runAssessmentBulk(tx: Tx, actor: Actor, input: BulkInput) {
+  const made: string[] = [];
+  // Items are locked in a fixed order, so two people assessing overlapping selections cannot deadlock.
+  for (const itemId of [...input.itemIds].sort()) {
+    const tag = rows<{ tag: string }>(await tx.execute(sql`select tag from items where id = ${itemId}`))[0]?.tag ?? "one of the items";
+    try {
+      const item = await lockItem(tx, actor, itemId);
+      const one = { ...input, inspectionId: null, assessedAt: null, groups: [{ quantity: item.quantity, functionalConditionId: input.functionalConditionId, physicalConditionId: input.physicalConditionId, note: null }] };
+      const { labels } = await check(tx, item, one, []);
+      const id = await insertRevision(tx, actor, item, one, labels, null, { quantity: item.quantity, poolRevision: item.pool_revision });
+      await audit(tx, actor, "assessment.create", id, item.lab_id, { itemId: item.id, groups: 1, bulk: input.itemIds.length });
+      made.push(id);
+    } catch (error) {
+      if (error instanceof AppError) {
+        const message = `${tag}: ${error.issues[0]?.message ?? error.message} Nothing was recorded for any of the items.`;
+        throw new AppError(error.status, error.code, message, [{ path: error.issues[0]?.path ?? "itemIds", message }]);
+      }
+      throw error;
+    }
+  }
+  return { assessed: made.length, assessmentIds: made };
 }

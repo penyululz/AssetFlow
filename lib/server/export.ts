@@ -62,6 +62,10 @@ export type SheetColumn = { header: string; key: string; width: number; numeric?
 export type SheetRow = Record<string, string | number | boolean | null | undefined | string[]>;
 
 /** A data sheet: frozen bold header row, filter, wrapped text, landscape A4 with the header repeated on each printed page. */
+/** An assessment's groups in words. A condition that was not recorded is said to be not recorded, never left to look fine. */
+export const assessmentCondition = (line: { groups: { quantity: number; functional: string | null; physical: string | null }[] }) =>
+  line.groups.map((group) => `${group.quantity}: ${group.functional ?? "function not recorded"}, ${group.physical ?? "physical condition not recorded"}`).join("; ");
+
 export function addSheet(book: ExcelJS.Workbook, name: string, columns: SheetColumn[], data: SheetRow[]) {
   const ws = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }], pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   ws.columns = columns.map((column) => ({ header: column.header, key: column.key, width: column.width }));
@@ -145,6 +149,19 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
       { header: "Item", key: "itemName", width: 30 }, { header: "Details", key: "text", width: 60 }, { header: "By", key: "by", width: 24 },
     ],
     (report.activity ?? []).map((line) => ({ ...line, on: displayDate(line.on), what: ACTIVITY[line.kind] ?? line.kind })),
+  );
+  sheet(
+    "Assessments",
+    [
+      { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Assessment", key: "ref", width: 16 }, { header: "Assessed", key: "assessed", width: 18 },
+      { header: "By", key: "assessor", width: 22 }, { header: "Condition", key: "condition", width: 50 }, { header: "Issue types", key: "types", width: 34 }, { header: "Actions needed", key: "actions", width: 34 },
+      { header: "Recommendation", key: "recommendation", width: 22 }, { header: "Notes", key: "notes", width: 44 }, { header: "Attachments", key: "attachments", width: 12, numeric: true }, { header: "Caution", key: "caution", width: 44 },
+    ],
+    (report.assessments ?? []).map((line) => ({
+      tag: line.tag, itemName: line.itemName, assessor: line.assessor, recommendation: line.recommendation, notes: line.notes, attachments: line.attachments, assessed: displayDate(line.assessedAt, true), ref: `${line.ref}${line.revision > 1 ? ` rev ${line.revision}` : ""}`, condition: assessmentCondition(line),
+      types: line.issueTypes.join("; "), actions: line.actions.join("; "),
+      caution: line.poolChanged ? `Assessed when the record held ${line.assessedQuantity} units; it held a different number at the end of this week.` : "",
+    })),
   );
   sheet(
     "Checklist",
@@ -256,6 +273,20 @@ export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buf
       findings(report).map((f) => [f.tag, f.name, f.units ? `${f.units} of ${f.registered}` : String(f.registered), f.presence, f.condition, f.note, f.checked ? `${f.checked}, ${f.by}` : ""]),
       "Nothing to inspect in this lab.",
     );
+
+    if (report.assessments) {
+      heading(`Latest detailed assessments (${report.assessments.length} of ${report.rows.length} items)`);
+      table(
+        [{ header: "Item", width: 24 }, { header: "Assessed", width: 18 }, { header: "Condition", width: 30 }, { header: "Actions and recommendation", width: 28 }],
+        report.assessments.map((line) => [
+          `${line.tag} ${line.itemName}`,
+          `${displayDate(line.assessedAt)}, ${line.assessor}`,
+          `${assessmentCondition(line)}${line.poolChanged ? ` (assessed as ${line.assessedQuantity} units)` : ""}`,
+          [...line.actions, line.recommendation].filter(Boolean).join("; "),
+        ]),
+        "No listed item had a detailed assessment by the end of this week.",
+      );
+    }
 
     heading(`During the week (${(report.activity ?? []).length})`);
     table(

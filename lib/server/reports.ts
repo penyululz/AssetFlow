@@ -7,6 +7,7 @@ import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
 import { getWeek, type WeekView } from "./inspections";
 import { requireLabRead } from "./inventory";
+import { latestAssessments } from "./assessments";
 import { activityBetween, addDays, issuesOpenAsOf, workOrdersOpenAsOf, type ActivityLine, type OpenIssue, type OpenOrder } from "./asof";
 
 export type ChecklistItem = { key: string; text: string; required: boolean };
@@ -47,6 +48,12 @@ export type WeekReport = {
    * reopened, and work-order steps including completions. Reports stored before this was added have none.
    */
   activity?: ActivityLine[];
+  /**
+   * The latest detailed assessment of each listed item that was made on or before the week-ending date.
+   * An item that had not been assessed by then is not in this list: its detailed condition is not known,
+   * and nothing is put in its place. Reports stored before this was added have none.
+   */
+  assessments?: AssessmentLine[];
   noIncidentsDeclared: boolean;
   checklist: { templateId: string; name: string; version: number; items: ChecklistAnswer[] } | null;
   summary: { status: "GOOD" | "WATCH" | "CRITICAL" | "UNAVAILABLE"; headline: string; attention: string[] };
@@ -60,6 +67,26 @@ export type WeekReport = {
   blockers: Gap[];
   /** Things worth a look that do not stop submission: an honest report may contain open problems. */
   warnings: Gap[];
+};
+
+export type AssessmentLine = {
+  itemId: string;
+  tag: string;
+  itemName: string;
+  ref: string;
+  revision: number;
+  assessedAt: string;
+  assessor: string;
+  /** How many units the record held when it was assessed. Null for older assessments. */
+  assessedQuantity: number | null;
+  /** True when the record held a different number of units at the end of this week than when it was assessed. */
+  poolChanged: boolean;
+  groups: { quantity: number; functional: string | null; physical: string | null; note: string | null }[];
+  actions: string[];
+  issueTypes: string[];
+  recommendation: string | null;
+  notes: string | null;
+  attachments: number;
 };
 
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -102,6 +129,21 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
   const workOrders = await workOrdersOpenAsOf(tx, labId, weekEnding);
   const activity = await activityBetween(tx, labId, addDays(weekEnding, -6), weekEnding);
   const nothingToReport = openIssues.length === 0 && workOrders.length === 0 && activity.length === 0;
+
+  // The detailed assessment that applied to each listed item at the end of the week.
+  const assessed = await latestAssessments(tx, week.rows.map((row) => row.item.id), weekEnding);
+  const assessments = week.rows.flatMap((row): AssessmentLine[] => {
+    const found = assessed.get(row.item.id);
+    if (!found) return [];
+    return [{
+      itemId: row.item.id, tag: row.item.tag, itemName: row.item.name, ref: found.ref, revision: found.revision, assessedAt: found.assessedAt, assessor: found.assessor,
+      assessedQuantity: found.assessedQuantity, poolChanged: found.assessedQuantity !== null && found.assessedQuantity !== row.item.quantity,
+      groups: found.groups.map((group) => ({ quantity: group.quantity, functional: group.functional, physical: group.physical, note: group.note })),
+      actions: found.actions.map((action) => action.label),
+      issueTypes: found.issueTypes.map((type) => (type.evidence ? `${type.label} (${type.evidence})` : type.label)),
+      recommendation: found.recommendation, notes: found.notes, attachments: found.attachments.length,
+    }];
+  });
 
   // Checklist: the version pinned to this week if there is one, otherwise the lab's current version.
   const template = state.checklist_template_id
@@ -196,6 +238,7 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     issues: openIssues,
     workOrders,
     activity,
+    assessments,
     checklist,
     declared: state.no_incidents_declared,
   };
@@ -216,6 +259,7 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     issues: openIssues,
     workOrders,
     activity,
+    assessments,
     // The declaration only means something while there really is nothing: it lapses as soon as anything is recorded.
     noIncidentsDeclared: state.no_incidents_declared && nothingToReport,
     checklist,

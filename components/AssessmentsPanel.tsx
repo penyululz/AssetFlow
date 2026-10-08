@@ -7,6 +7,7 @@ import { formatDateTime } from "@/lib/client/format";
 import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import type { Assessment, RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { AttachForm, AttachmentList } from "./AssessmentAttachments";
 import { Icon } from "./Icon";
 import { Stepper } from "./ItemFields";
 
@@ -165,6 +166,10 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
               {latest.revision > 1 ? `, revision ${latest.revision}` : ""}. Assessed {formatDateTime(latest.assessedAt)} by {latest.assessor}.
             </p>
             <AssessmentSummary assessment={latest} total={latest.assessedQuantity ?? item.quantity} />
+            <h3>Photos and documents</h3>
+            {latest.attachments.length === 0 && <p className="muted">Nothing is attached to this assessment.</p>}
+            <AttachmentList assessment={latest} canWrite={canWrite} onChanged={() => void load()} />
+            {canWrite && <AttachForm key={latest.chainId} assessment={latest} onChanged={() => void load()} />}
             {latest.assessedQuantity !== null && latest.assessedQuantity !== item.quantity && (
               <p className="notice" role="status">
                 <Icon name="warning" /> This record held {latest.assessedQuantity} units when it was assessed and holds {item.quantity} now. Assess the units that are there now.
@@ -248,6 +253,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
                   {!entry.current && <span className="status-chip" data-tone="muted">Revision {entry.revision}, replaced by a later revision</span>}
                 </div>
                 <AssessmentSummary assessment={entry} total={entry.assessedQuantity ?? item.quantity} />
+                {entry.current && entry.id !== latest?.id && <AttachmentList assessment={entry} />}
                 {entry.current && entry.workOrders.length > 0 && <p className="muted">Work raised from this assessment: {entry.workOrders.join(", ")}.</p>}
                 {entry.current && canWrite && lists && !open && (
                   <div className="actions">

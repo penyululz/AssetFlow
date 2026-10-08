@@ -108,6 +108,51 @@ export function ReportView({ report }: { report: WeekReport }) {
         )}
       </section>
 
+      {report.assessments && (
+        <section className="card stack" aria-labelledby="assess-title" data-testid="report-assessments">
+          <h2 id="assess-title">Latest detailed assessments</h2>
+          <p className="muted">
+            {report.assessments.length} of {report.rows.length} listed items had a detailed assessment by the end of this week. The others have none, so their detailed condition is not known.
+          </p>
+          {report.assessments.length > 0 && (
+            <table className="plain-table">
+              <thead>
+                <tr>
+                  <th scope="col">Item</th>
+                  <th scope="col">Assessed</th>
+                  <th scope="col">Condition</th>
+                  <th scope="col">Findings and actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.assessments.map((line) => (
+                  <tr key={line.itemId}>
+                    <td data-label="Item">
+                      <span className="tag small">{line.tag}</span> {line.itemName}
+                    </td>
+                    <td data-label="Assessed">
+                      {formatDate(line.assessedAt)} by {line.assessor} <span className="muted">{line.ref}{line.revision > 1 ? `, revision ${line.revision}` : ""}</span>
+                    </td>
+                    <td data-label="Condition">
+                      {line.groups.map((group, index) => (
+                        <div key={index}>
+                          {group.quantity}: {group.functional ?? "function not recorded"}, {group.physical ?? "physical condition not recorded"}
+                          {group.note ? ` (${group.note})` : ""}
+                        </div>
+                      ))}
+                      {line.poolChanged && <div className="muted">Assessed when the record held {line.assessedQuantity} units; it held a different number at the end of this week.</div>}
+                    </td>
+                    <td data-label="Findings and actions">
+                      {[...line.issueTypes, ...line.actions, line.recommendation].filter(Boolean).join("; ") || "None recorded"}
+                      {line.attachments > 0 ? ` (${line.attachments} ${line.attachments === 1 ? "attachment" : "attachments"})` : ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
       <section className="card stack" aria-labelledby="work-title">
         <h2 id="work-title">Maintenance and incidents</h2>
         {report.issues.length === 0 && report.workOrders.length === 0 && (report.activity ?? []).length === 0 && (
