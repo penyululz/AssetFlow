@@ -622,3 +622,5 @@ p.saved-note { align-items: center; }
 .assessed-on { display: block; font-size: 14px; }
 .availability-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .availability-line .assessed-on { display: inline-flex; }
+.key-shown { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.key-shown code { padding: 4px 8px; background: var(--bench); border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }

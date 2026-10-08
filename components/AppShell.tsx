@@ -201,6 +201,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     { href: "/reports", label: "Reports", icon: "check" },
     { href: "/transfers", label: "Transfers", icon: "move" },
     { href: "/checkouts", label: "Checkouts", icon: "people" },
+    { href: "/licences", label: "Licences", icon: "stack" },
     { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask" },
     ...(user.role === "administrator"
       ? [

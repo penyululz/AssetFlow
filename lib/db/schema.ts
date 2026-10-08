@@ -889,3 +889,85 @@ export const itemStateHistory = pgTable(
   },
   (t) => [index("item_state_history_item_idx").on(t.itemId, t.validFrom), index("item_state_history_lab_idx").on(t.labId, t.validFrom)],
 );
+// A software licence or entitlement held for a lab. The number of seats is what was bought; seats in
+// use are the rows of licence_seats that have not been released.
+export const licences = pgTable(
+  "licences",
+  {
+    id: id(),
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    labId: uuid("lab_id")
+      .notNull()
+      .references(() => labs.id),
+    name: text("name").notNull(),
+    publisher: text("publisher"),
+    // The product key or activation code. Never included in lists; read only through an audited request.
+    licenceKey: text("licence_key"),
+    seats: integer("seats").notNull(),
+    startDate: date("start_date"),
+    expiryDate: date("expiry_date"),
+    purchaseReference: text("purchase_reference"),
+    // Money is kept in the smallest unit of its currency (sen, cents) so sums are exact.
+    costMinor: bigint("cost_minor", { mode: "number" }),
+    currency: text("currency"),
+    notes: text("notes"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    version: version(),
+    archivedAt: archivedAt(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("licences_lab_idx").on(t.labId),
+    check("licences_seats_ck", sql`${t.seats} >= 1`),
+    check("licences_dates_ck", sql`${t.expiryDate} is null or ${t.startDate} is null or ${t.expiryDate} >= ${t.startDate}`),
+    check("licences_cost_ck", sql`(${t.costMinor} is null) = (${t.currency} is null) and (${t.costMinor} is null or ${t.costMinor} >= 0)`),
+  ],
+);
+
+// The classification of a licence: one choice per facet, except programme tags, which can be several.
+export const licenceFacets = pgTable(
+  "licence_facets",
+  {
+    licenceId: uuid("licence_id")
+      .notNull()
+      .references(() => licences.id),
+    optionId: uuid("option_id")
+      .notNull()
+      .references(() => refOptions.id),
+  },
+  (t) => [primaryKey({ columns: [t.licenceId, t.optionId] })],
+);
+
+// One seat of a licence given to a person or installed on a piece of equipment. Releasing a seat closes
+// the row; it is never deleted, so who had a seat and when stays on record.
+export const licenceSeats = pgTable(
+  "licence_seats",
+  {
+    id: id(),
+    licenceId: uuid("licence_id")
+      .notNull()
+      .references(() => licences.id),
+    holderKind: text("holder_kind").notNull(),
+    userId: uuid("user_id").references(() => users.id),
+    itemId: uuid("item_id").references(() => items.id),
+    // The holder's name as it was when the seat was given.
+    holderName: text("holder_name").notNull(),
+    note: text("note"),
+    assignedAt: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
+    assignedBy: uuid("assigned_by")
+      .notNull()
+      .references(() => users.id),
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+    releasedBy: uuid("released_by").references(() => users.id),
+    releaseNote: text("release_note"),
+  },
+  (t) => [
+    index("licence_seats_licence_idx").on(t.licenceId, t.releasedAt),
+    index("licence_seats_item_idx").on(t.itemId),
+    check("licence_seats_kind_ck", sql`${t.holderKind} in ('user','person','item')`),
+    check("licence_seats_holder_ck", sql`(${t.holderKind} = 'user') = (${t.userId} is not null) and (${t.holderKind} = 'item') = (${t.itemId} is not null)`),
+  ],
+);

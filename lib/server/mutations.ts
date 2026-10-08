@@ -7,6 +7,10 @@ import {
 import { parseAssessmentAmend, parseAssessmentCreate, runAssessmentAmend, runAssessmentCreate } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
 import {
+  parseLicenceCreate, parseLicenceRef, parseLicenceUpdate, parseSeatAssign, parseSeatRelease,
+  runLicenceArchive, runLicenceCreate, runLicenceRestore, runLicenceUpdate, runSeatAssign, runSeatRelease,
+} from "./actions/licences";
+import {
   parseCheckoutCreate, parseCheckoutRecover, parseCheckoutRespond, parseCheckoutReturn, parseRequestCancel, parseRequestCreate,
   runCheckoutCreate, runCheckoutRecover, runCheckoutRespond, runCheckoutReturn, runRequestCancel, runRequestCreate,
 } from "./actions/checkouts";
@@ -63,6 +67,12 @@ const handlers: Record<string, Handler<unknown>> = {
   "checkout.recover": define({ parse: parseCheckoutRecover, run: runCheckoutRecover }),
   "request.create": define({ parse: parseRequestCreate, run: runRequestCreate }),
   "request.cancel": define({ parse: parseRequestCancel, run: runRequestCancel }),
+  "licence.create": define({ parse: parseLicenceCreate, run: runLicenceCreate }),
+  "licence.update": define({ parse: parseLicenceUpdate, run: runLicenceUpdate }),
+  "licence.archive": define({ parse: parseLicenceRef, run: runLicenceArchive }),
+  "licence.restore": define({ parse: parseLicenceRef, run: runLicenceRestore }),
+  "seat.assign": define({ parse: parseSeatAssign, run: runSeatAssign }),
+  "seat.release": define({ parse: parseSeatRelease, run: runSeatRelease }),
   "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
   "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
   "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),

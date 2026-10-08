@@ -9,6 +9,7 @@ import type { Checkout, CheckoutRequest } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { Stepper } from "./ItemFields";
+import { useForm } from "./useForm";
 
 type Target = { id: string; name: string; tag: string; quantity: number };
 type Person = { id: string; name: string };
@@ -25,37 +26,6 @@ const ACCEPTANCE: Record<Checkout["acceptance"], { label: string; tone: string }
 const RETURN_REASON = { return: "Returned", declined: "Declined and returned", recovery: "Closed by an administrator" } as const;
 const units = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 
-/** Shared save handling for the forms here: keeps entries and the request identity until the host has answered. */
-function useForm<T>(key: string, fresh: T) {
-  const shell = useShell();
-  const kept = useKept(shell.user.id, key, fresh);
-  const saver = useSaver(shell.user.id, key);
-  return {
-    value: kept.value,
-    set: kept.set,
-    busy: saver.busy,
-    /** The error, or the notice that an earlier attempt was saved, ready to show. */
-    problem: saver.problem,
-    /** Closes the form: entries are dropped unless a save is unsettled, in which case they are kept for when it is opened again. */
-    abandon() {
-      if (!saver.discard(kept)) shell.toast({ message: "A save from this form has not been confirmed yet, so what you entered is kept. Open the form again to finish it." });
-    },
-    async save<R>(action: string, payload: unknown, onSaved: (result: R) => void, onStale: () => void) {
-      // The draft is cleared only if it is still what was submitted; anything typed during the save stays, unsaved.
-      const outcome = await saver.save<R>(action, payload, kept);
-      if (outcome.ok) {
-        if (outcome.keptNewer) {
-          shell.toast({ message: "Saved. What you typed after pressing Save is still in the form and has not been saved." });
-          onStale();
-        } else onSaved(outcome.result);
-        return;
-      }
-      const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
-      // Show what is really there now; what was typed stays in the form.
-      if (["VERSION_CONFLICT", "EARLIER_SAVE", "NOT_AVAILABLE", "NOT_PENDING", "ALREADY_RETURNED", "REQUEST_CLOSED"].includes(code)) onStale();
-    },
-  };
-}
 /**
  * Who has what. With `item`, it is that item's Custody tab: hand out, take back, requests and history.
  * Without, it is the Checkouts page: what is waiting for you, everything that is out, and open requests.
