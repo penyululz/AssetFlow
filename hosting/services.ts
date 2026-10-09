@@ -119,11 +119,14 @@ export const FIREWALL_RULES = ["Asset Management HTTPS", "Asset Management Disco
 export function firewallCommands(config: HostConfig): string[] {
   const node = programs().node.replace(/'/g, "''");
   return [
-    `New-NetFirewallRule -DisplayName '${FIREWALL_RULES[0]}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${config.ports.https} -Profile Private,Domain | Out-Null`,
-    `New-NetFirewallRule -DisplayName '${FIREWALL_RULES[1]}' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5353 -Program '${node}' -Profile Private,Domain | Out-Null`,
+    `$ErrorActionPreference = 'Stop'; New-NetFirewallRule -DisplayName '${FIREWALL_RULES[0]}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${config.ports.https} -Profile Private,Domain | Out-Null; exit 0`,
+    `$ErrorActionPreference = 'Stop'; New-NetFirewallRule -DisplayName '${FIREWALL_RULES[1]}' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5353 -Program '${node}' -Profile Private,Domain | Out-Null; exit 0`,
   ];
 }
-export const firewallRemoveCommands = () => FIREWALL_RULES.map((name) => `Remove-NetFirewallRule -DisplayName '${name}' -ErrorAction SilentlyContinue`);
+// A rule that is not there is not an error. (Removing a rule that does not exist makes PowerShell end with a
+// failure code even when told to be quiet about it, so the rule is looked for first.)
+export const firewallRemoveCommands = () =>
+  FIREWALL_RULES.map((name) => `$ErrorActionPreference = 'Stop'; $rule = Get-NetFirewallRule -DisplayName '${name}' -ErrorAction SilentlyContinue; if ($rule) { $rule | Remove-NetFirewallRule }; exit 0`);
 
 // ---- asking Windows about a service, and waiting for it to do as asked --------------------------------
 

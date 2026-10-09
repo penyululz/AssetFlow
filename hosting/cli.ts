@@ -202,7 +202,14 @@ const elevated = () => {
   }
 };
 const currentUserSid = () => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], { encoding: "utf8", windowsHide: true }).trim();
-const powershell = (command: string) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command], { stdio: "inherit", windowsHide: true });
+const powershell = (command: string) => {
+  try {
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", windowsHide: true });
+  } catch (error) {
+    const said = `${(error as { stderr?: string }).stderr ?? ""}`.trim().split(/\r?\n/)[0] ?? "";
+    throw new Error(`A Windows Firewall rule could not be set. Windows said: ${said || "nothing"}. The database and services are in place; run set-up again once this is sorted out.`);
+  }
+};
 const tryRun = (command: string[]) => {
   try {
     execFileSync(command[0]!, command.slice(1), { stdio: "ignore", windowsHide: true });

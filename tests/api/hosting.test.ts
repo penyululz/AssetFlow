@@ -26,7 +26,7 @@ import { APP_ROLE, databaseUrl, isRunning, OWNER_ROLE, startServer, stopServer }
 import { runGateway, SERVICE_TYPE } from "../../hosting/discovery";
 import { addressesOf, caddyfile, lanAddresses } from "../../hosting/proxy";
 import { loadAdminSecrets, loadAppSecrets, loadSecrets } from "../../hosting/secrets";
-import { firewallCommands, parseServiceState, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
+import { firewallCommands, firewallRemoveCommands, parseServiceState, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
 
 const PORTS = { database: 54411, app: 3211, https: 8643, local: 8644 };
 const project = path.resolve(import.meta.dirname, "../..");
@@ -342,6 +342,13 @@ test("J04 and J05: services run as non-administrator accounts, only what has bee
   expect(rules[1]).toContain("-Protocol UDP -LocalPort 5353");
   expect(rules.join(" ")).not.toContain(String(PORTS.database));
   expect(rules.join(" ")).not.toContain("Public");
+  // Found on a real first installation: taking away a rule that is not there yet must not count as a failure,
+  // or set-up stops before the rules are made and before the services are started.
+  for (const remove of firewallRemoveCommands()) {
+    const absent = remove.replace(/-DisplayName '[^']+'/, "-DisplayName 'Asset Management no such rule'");
+    expect(absent).not.toBe(remove);
+    expect(() => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", absent], { stdio: "pipe", windowsHide: true })).not.toThrow();
+  }
   if (!existsSync(programs().hostCli)) return void console.warn("NOT VERIFIED here: service files were not written because the host bundle is not built in this folder (npm run build:host).");
   const written = writeServiceFiles(config);
   const secrets = loadSecrets();
