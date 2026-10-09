@@ -28,7 +28,8 @@ import { addressesOf, caddyfile, lanAddresses } from "../../hosting/proxy";
 import { loadAdminSecrets, loadAppSecrets, loadSecrets } from "../../hosting/secrets";
 import { firewallCommands, firewallRemoveCommands, parseServiceState, servicesToStart, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
 
-// Ports that are free now, asked of Windows, so two runs of these tests at once never share one.
+// Ports that were free a moment ago, asked of Windows, instead of fixed numbers that every run would share.
+// They are not held until used: another program could take one in between, and the run would then fail at start-up.
 const freePorts = async (count: number) => {
   const servers = await Promise.all(Array.from({ length: count }, () => new Promise<net.Server>((resolve) => { const server = net.createServer(); server.listen(0, "127.0.0.1", () => resolve(server)); })));
   const ports = servers.map((server) => (server.address() as net.AddressInfo).port);
@@ -363,6 +364,10 @@ test("J04 and J05: services run as non-administrator accounts, only what has bee
   expect(servicesToStart({ completedBefore: true, wasRunning: null })).toHaveLength(3);
   expect(servicesToStart({ completedBefore: true, wasRunning: ["AssetManagementDatabase"] })).toEqual(["AssetManagementDatabase"]); // stopped on purpose stays stopped
   expect(servicesToStart({ completedBefore: true, wasRunning: [] })).toEqual([]);
+  // R01: after a failure, what was written down as meant to be running decides, not what is running now
+  expect(servicesToStart({ completedBefore: true, wasRunning: ["AssetManagementDatabase"], repair: ["AssetManagementDatabase", "AssetManagementGateway"] })).toEqual(["AssetManagementDatabase", "AssetManagementGateway"]);
+  expect(servicesToStart({ completedBefore: true, wasRunning: null, repair: ["AssetManagementDatabase"] })).toEqual(["AssetManagementDatabase"]); // stopped on purpose stays stopped through a repair
+  expect(servicesToStart({ completedBefore: false, wasRunning: [], repair: [] })).toHaveLength(3); // never completed: everything
   if (!existsSync(programs().hostCli)) return void console.warn("NOT VERIFIED here: service files were not written because the host bundle is not built in this folder (npm run build:host).");
   const written = writeServiceFiles(config);
   const secrets = loadSecrets();

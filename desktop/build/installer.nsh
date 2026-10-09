@@ -26,6 +26,36 @@
   Var AmWasRunning ; the services that were running before this began, separated by commas
   Var AmLockToken  ; the token of the lock this installer or uninstaller holds, or of the update it is part of
   Var AmOwned      ; "update", "removal", "part" (the older version's uninstaller inside an update) or ""
+
+  ; However the installer or uninstaller ends (finished, failed, cancelled, closed), a lock it still holds
+  ; is dealt with by the same step: see AmFinalizeOwnedOperation. A run that is killed, or ends silently,
+  ; never gets here; the next run finds its lock and offers to continue (see AmOwnAndStop).
+  !ifdef BUILD_UNINSTALLER
+    Function un.onUninstFailed
+      !insertmacro AmFinalizeOwnedOperation
+    FunctionEnd
+    Function un.onGUIEnd
+      !insertmacro AmFinalizeOwnedOperation
+    FunctionEnd
+  !else
+    Function .onInstFailed
+      !insertmacro AmFinalizeOwnedOperation
+    FunctionEnd
+    Function .onGUIEnd
+      !insertmacro AmFinalizeOwnedOperation
+    FunctionEnd
+  !endif
+!macroend
+
+; The one way an unfinished owned operation is ended. Before any program was touched, what was running is
+; started again. After that nothing is started (the programs may be a mixture): what should run is written
+; down for the next run of the installer, or for Repair. Either way the lock is given up.
+!macro AmFinalizeOwnedOperation
+  ${If} $AmLockToken != ""
+  ${AndIf} $AmOwned != "part"
+    !insertmacro AmRecover
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Asset Management did not finish its work on this host.$\r$\n$\r$\n$2" /SD IDOK
+  ${EndIf}
 !macroend
 
 ; Runs one step of update-coordinator.ps1. Leaves its exit code on the stack, and under it what it printed.
@@ -41,13 +71,24 @@
   System::Call 'ole32::CoCreateGuid(g .r3)'
   StrCpy $AmLockToken "$3"
   System::Call 'kernel32::SetEnvironmentVariable(t "AM_LOCK_TOKEN", t "$AmLockToken")'
-  !insertmacro AmRun acquire `-What "${WHAT}"`
+  System::Call 'kernel32::GetCurrentProcessId()i.r4'
+  !insertmacro AmRun acquire `-What "${WHAT}" -OwnerPid $4`
   Pop $0
   Pop $1
+  ${If} $0 == "9"
+    ; An installer or uninstaller that is no longer running left its lock, with what it was doing in it.
+    ${If} ${Cmd} `MessageBox MB_ICONQUESTION|MB_YESNO "$1$\r$\n$\r$\nContinue from where it stopped? (Choose No to leave this host exactly as it is.)" /SD IDNO IDYES`
+      !insertmacro AmRun acquire `-What "${WHAT}" -OwnerPid $4 -Resume`
+      Pop $0
+      Pop $1
+    ${EndIf}
+  ${EndIf}
   ${If} $0 != "0"
     StrCpy $AmLockToken ""
     System::Call 'kernel32::SetEnvironmentVariable(t "AM_LOCK_TOKEN", p 0)'
-    ${If} $0 == "2"
+    ${If} $0 == "9"
+      MessageBox MB_ICONSTOP|MB_OK "Nothing was changed." /SD IDOK
+    ${ElseIf} $0 == "2"
       MessageBox MB_ICONSTOP|MB_OK "$1$\r$\n$\r$\nNothing was changed. Wait for it to finish and try again. (If you are sure nothing is running, delete C:\ProgramData\AssetManagement\secrets\maintenance.lock first.)" /SD IDOK
     ${Else}
       MessageBox MB_ICONSTOP|MB_OK "This host could not be prepared, so nothing was changed.$\r$\n$\r$\n$1" /SD IDOK
@@ -84,12 +125,18 @@
   System::Call 'kernel32::SetEnvironmentVariable(t "AM_UPDATE_PHASE", p 0)'
 !macroend
 
-; Gives up the lock without starting anything.
+; Gives up the lock without starting anything. Leaves "0" in $5 if it has gone (or there was none to give up).
 !macro AmRelease
+  StrCpy $5 "0"
   ${If} $AmLockToken != ""
     !insertmacro AmRun release ""
-    Pop $2
+    Pop $5
     Pop $3
+    ${If} $5 != "0"
+      ; Said, not swallowed: a lock left behind would refuse every later backup and update.
+      MessageBox MB_ICONEXCLAMATION|MB_OK "The work is done, but this host's maintenance lock could not be removed, and backups and updates will be refused until it is.$\r$\n$\r$\n$3$\r$\n$\r$\nDelete C:\ProgramData\AssetManagement\secrets\maintenance.lock (lock token $AmLockToken)." /SD IDOK
+      SetErrorLevel 1
+    ${EndIf}
     StrCpy $AmLockToken ""
     System::Call 'kernel32::SetEnvironmentVariable(t "AM_LOCK_TOKEN", p 0)'
     System::Call 'kernel32::SetEnvironmentVariable(t "AM_UPDATE_PHASE", p 0)'
@@ -164,8 +211,28 @@
       ; know it is part of an update that holds the lock: it would refuse, or take the services away. Its
       ; host program is therefore replaced first with this version's, which is told (AM_UPDATE_PHASE) to
       ; check the lock and the stopped services and change nothing.
+      ; Its own host program is kept, and checked, first; if the older version then fails to remove itself,
+      ; that copy is put back before anything is started again (see customUnInstallCheck).
+      StrCpy $0 "0"
       ${If} ${FileExists} "$INSTDIR\resources\app\host\cli.mjs"
       ${AndIfNot} ${FileExists} "$INSTDIR\resources\app\host\owned-update-1"
+        !insertmacro AmRun keep-file `-File "$INSTDIR\resources\app\host\cli.mjs"`
+        Pop $0
+        Pop $1
+      ${EndIf}
+      ${If} $0 == "0"
+        ; From here on programs are being taken away and replaced: recorded before the first of them is touched.
+        !insertmacro AmRun phase "-Phase programs-changing"
+        Pop $0
+        Pop $1
+      ${EndIf}
+      ${If} $0 != "0"
+        !insertmacro AmRecover
+        MessageBox MB_ICONSTOP|MB_OK "The update could not be prepared.$\r$\n$\r$\n$1$\r$\n$\r$\n$2" /SD IDOK
+        SetErrorLevel 1
+        Quit
+      ${EndIf}
+      ${If} ${FileExists} "$INSTDIR\resources\app\host\cli.mjs.before-update"
         File "/oname=$INSTDIR\resources\app\host\cli.mjs" "${BUILD_RESOURCES_DIR}\..\..\dist\stage\app\host\cli.mjs"
       ${EndIf}
       System::Call 'kernel32::SetEnvironmentVariable(t "AM_UPDATE_PHASE", t "old-programs")'
@@ -178,9 +245,22 @@
   ${If} ${Errors}
     DetailPrint "The older version's uninstaller could not be started; its files are replaced in place."
   ${ElseIf} $R0 != 0
-    ; The older programs are still in place: put back what was running, give up the lock, and stop.
+    ; The older version did not remove itself, so its programs are still in place. Its own host program
+    ; is put back if it was replaced; only when that is confirmed is the work counted as not yet begun, and
+    ; what was running started again. Otherwise nothing is started and the next run of the installer finishes.
     StrCpy $2 ""
     ${If} $AmOwned == "update"
+      StrCpy $0 "0"
+      ${If} ${FileExists} "$INSTDIR\resources\app\host\cli.mjs.before-update"
+        !insertmacro AmRun restore-file `-File "$INSTDIR\resources\app\host\cli.mjs"`
+        Pop $0
+        Pop $1
+      ${EndIf}
+      ${If} $0 == "0"
+        !insertmacro AmRun phase "-Phase prepared"
+        Pop $0
+        Pop $1
+      ${EndIf}
       !insertmacro AmRecover
     ${EndIf}
     MessageBox MB_ICONSTOP|MB_OK "$(uninstallFailed): $R0$\r$\n$\r$\n$2" /SD IDOK
@@ -193,14 +273,29 @@
 !macro customInstall
   SetShellVarContext all
   ; Says that this version's uninstaller can take part in an update that holds the lock.
+  ClearErrors
   FileOpen $4 "$INSTDIR\resources\app\host\owned-update-1" w
   FileWrite $4 "1"
   FileClose $4
+  ${If} ${Errors}
+    ; Without it the next update treats this version as an older one, which is the more careful way round.
+    DetailPrint "Could not write $INSTDIR\resources\app\host\owned-update-1."
+    ClearErrors
+  ${EndIf}
   ${If} ${FileExists} "$APPDATA\AssetManagement\config\host.json"
     DetailPrint "This computer is a host: bringing it up to date."
+    ${If} $AmLockToken != ""
+      !insertmacro AmRun phase "-Phase programs-replaced"
+      Pop $0
+      Pop $1
+    ${EndIf}
     nsExec::ExecToLog '"$INSTDIR\resources\app\runtime\node\node.exe" "$INSTDIR\resources\app\host\cli.mjs" install --lock-token "$AmLockToken" --was-running "$AmWasRunning"'
     Pop $0
     !insertmacro AmRelease
+    ${If} $0 == "0"
+    ${AndIf} $5 != "0"
+      Abort
+    ${EndIf}
     ${If} $0 != "0"
       MessageBox MB_ICONSTOP|MB_OK "The programs were replaced, but this host could NOT be brought up to date. Its services may be stopped and its database may have been partly updated. Open Asset Management and choose 'Repair or update the host's services'. The details are in C:\ProgramData\AssetManagement\logs." /SD IDOK
       SetErrorLevel 1
@@ -213,6 +308,9 @@
   ; A removal takes the services and firewall rules away. The records, in ProgramData, are kept.
   ; As part of an update nothing of the host's is touched: only the programs are replaced.
   ${If} $AmOwned == "removal"
+    !insertmacro AmRun phase "-Phase removing"
+    Pop $0
+    Pop $1
     nsExec::ExecToLog '"$INSTDIR\resources\app\runtime\node\node.exe" "$INSTDIR\resources\app\host\cli.mjs" uninstall --lock-token "$AmLockToken"'
     Pop $0
     ${If} $0 != "0"
@@ -241,8 +339,19 @@
     ${EndIf}
   ${EndIf}
   SetOutPath $TEMP
+  ClearErrors
   RMDir /r $INSTDIR
   ${If} $AmOwned == "removal"
+    ${If} ${Errors}
+      ; The services have gone but some programs have not: said, and the removal is not counted as done.
+      !insertmacro AmRelease
+      MessageBox MB_ICONSTOP|MB_OK "This host's services were removed, but some program files in $INSTDIR could not be. Close anything using them and run the removal again." /SD IDOK
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
     !insertmacro AmRelease
+    ${If} $5 != "0"
+      Abort
+    ${EndIf}
   ${EndIf}
 !macroend

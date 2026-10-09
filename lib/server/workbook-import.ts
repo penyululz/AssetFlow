@@ -309,8 +309,14 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
   },
 });
 /** One workbook row as one group of a result, saying where it came from. */
-function groupOf(entry: EntryRow, file: string, sheet: string, preparedBy: string | null) {
-  const origin = `Imported from "${file}", tab ${sheet}, row ${entry.row}${entry.dateChecked ? `; checked ${entry.dateChecked}` : ""}${preparedBy ? ` by ${preparedBy}` : ""}.`;
+export function groupOf(entry: EntryRow, file: string, sheet: string, preparedBy: string | null) {
+  // Where it came from always keeps the tab, the row and the date; a long file name or name of the person gives way.
+  const short = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
+  const where = (name: string, by: string | null) => `Imported from "${name}", tab ${sheet}, row ${entry.row}${entry.dateChecked ? `; checked ${entry.dateChecked}` : ""}${by ? ` by ${by}` : ""}.`;
+  const room = 499 - entry.note.length;
+  let origin = where(file, preparedBy);
+  if (origin.length > room) origin = where(short(file, Math.max(12, file.length - (origin.length - room))), preparedBy ? short(preparedBy, 24) : null);
+  if (origin.length > room) origin = where(short(file, 12), preparedBy ? short(preparedBy, 24) : null);
   return { quantity: entry.quantity, presence: entry.presence, condition: entry.condition, // The row's own words are kept whole (the reader has already limited them); where it came from gives way if the two do not fit.
-    note: `${origin.slice(0, Math.max(0, 499 - entry.note.length))} ${entry.note}`.trim().slice(0, 500) };
+    note: `${origin} ${entry.note}`.trim().slice(0, 500) };
 }

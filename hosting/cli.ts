@@ -19,7 +19,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
 import path from "node:path";
 import { ADMIN_ONLY, restrictFolder, SID, type Grant, type Right } from "./acl";
 import { backup, maintenanceLock, restore } from "./backup";
@@ -27,8 +26,9 @@ import { computerName, DEFAULT_PORTS, paths, programs, readConfig, requireRealFo
 import { APP_ROLE, databaseUrl, ensureRoles, initCluster, prepareDatabase, startServer, stopServer } from "./database";
 import { runGateway, type Status } from "./discovery";
 import { addressesOf, lanAddresses, writeCaddyfile } from "./proxy";
+import { answering } from "./readiness";
 import { createSecrets, loadAdminSecrets, loadAppSecrets } from "./secrets";
-import { firewallCommands, firewallRemoveCommands, removeService, SERVICE_IDS, servicesToStart, serviceState, startService, stopService, writeServiceFiles } from "./services";
+import { firewallCommands, firewallRemoveCommands, clearRepairState, readRepairState, removeService, SERVICE_IDS, servicesToStart, serviceState, writeRepairState, startService, stopService, writeServiceFiles } from "./services";
 
 const flag = (name: string) => process.argv.includes(name);
 const option = (name: string) => {
@@ -221,53 +221,6 @@ const tryRun = (command: string[]) => {
   }
 };
 
-/** One attempt to open a connection to a port on this computer. */
-const listening = (port: number) =>
-  new Promise<boolean>((resolve) => {
-    const socket = connect({ host: "127.0.0.1", port });
-    const done = (answer: boolean) => {
-      socket.destroy();
-      resolve(answer);
-    };
-    socket.setTimeout(2000, () => done(false));
-    socket.once("connect", () => done(true));
-    socket.once("error", () => done(false));
-  });
-
-/** The last lines a service wrote, for an error message: the folder they are in is for administrators only. */
-function lastLines(id: string): string {
-  for (const kind of ["err", "out"]) {
-    try {
-      const lines = readFileSync(path.join(paths().logs, `${id}.${kind}.log`), "utf8").trim().split(/\r?\n/).slice(-12);
-      if (lines.join("").trim()) return lines.join("\n");
-    } catch {
-      // no such log
-    }
-  }
-  return "(it wrote nothing to its log)";
-}
-
-/**
- * Waits until each started service does its job: the database and the gateway accept a connection, and the
- * application answers a request. Throws, with the service's own last words, if one does not within the time.
- */
-export async function answering(config: HostConfig, started: string[], seconds = 120) {
-  const checks: [string, () => Promise<boolean>][] = [
-    ["AssetManagementDatabase", () => listening(config.ports.database)],
-    ["AssetManagementApp", () => fetch(`http://127.0.0.1:${config.ports.app}/`, { redirect: "manual", signal: AbortSignal.timeout(5000) }).then(() => true, () => false)],
-    ["AssetManagementGateway", () => listening(config.ports.https)],
-  ];
-  for (const [id, check] of checks) {
-    if (!started.includes(id)) continue;
-    const end = Date.now() + seconds * 1000;
-    for (;;) {
-      if (await check()) break;
-      if (Date.now() > end) throw new Error(`The service ${id} was started but does not answer, so set-up is not complete. Its last words:\n${lastLines(id)}\nThe full log is in ${paths().logs}.`);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-  }
-}
-
 /** Stops every service of the host that exists, last-started first, and confirms each has stopped. Nothing else is changed. */
 function stopServices() {
   for (const id of [...SERVICE_IDS].reverse()) stopService(id);
@@ -295,6 +248,9 @@ async function install() {
     // Whether this host's services were all in place before this began. If one was not (the host was removed,
     // or was never completely set up), "what was running" says nothing about what should run now.
     const registered = SERVICE_IDS.every((id) => serviceState(id) !== "absent");
+    // What an earlier failed update or recovery wrote down as meant to be running. Read before anything is
+    // stopped; if it cannot be understood, set-up stops here.
+    const repair = readRepairState();
     stopServices();
     const { config, created } = await initLocked({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") }, { mode: "enforce" });
     const files = writeServiceFiles(config);
@@ -313,13 +269,19 @@ async function install() {
     // A host that has never been completely set up (a new one, or one whose earlier set-up failed part-way) starts everything.
     const marker = path.join(paths().configDir, "set-up-complete");
     const before = wasRunning ?? (update && running.length > 0 ? [...running] : null);
-    const started = servicesToStart({ completedBefore: !created && update && registered && existsSync(marker), wasRunning: before });
-    for (const id of started) startService(id);
-    // Windows calls a service running as soon as its program has been started. Set-up is only complete once
-    // each one actually answers.
-    await answering(config, started);
+    const started = servicesToStart({ completedBefore: !created && update && registered && existsSync(marker), wasRunning: before, repair: repair?.wasRunning ?? null });
+    try {
+      for (const id of started) startService(id);
+      // Windows calls a service running as soon as its program has been started. Set-up is only complete once
+      // each one actually does its job.
+      await answering(config, started, loadAppSecrets().appPassword);
+    } catch (error) {
+      // What was meant to be running is written down, so the next repair does not take its lead from whatever is.
+      writeRepairState({ wasRunning: started, failed: [], phase: "starting", what: "set-up of the host", note: (error as Error).message.split("\n")[0] });
+      throw error;
+    }
     writeFileSync(marker, new Date().toISOString());
-    rmSync(path.join(paths().configDir, "repair-required.txt"), { force: true });
+    clearRepairState(); // only now: every service that was meant to run has been started and found working
     console.log(created ? "This computer is now an Asset Management host." : "This host has been updated.");
     printStatus(config);
   } finally {
@@ -347,6 +309,7 @@ function uninstall() {
     for (const command of firewallRemoveCommands()) powershell(command);
     // The host is no longer set up: the next set-up starts every service, whatever was running before.
     rmSync(path.join(paths().configDir, "set-up-complete"), { force: true });
+    clearRepairState(); // nothing is meant to be running any more
   } finally {
     release();
   }

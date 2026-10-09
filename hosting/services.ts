@@ -17,7 +17,7 @@
  * Installing a service changes Windows, so it is done by the installer, run as an administrator by a person.
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { paths, programs, type HostConfig } from "./config";
 import { serverOptions } from "./database";
@@ -173,10 +173,47 @@ const sc = (...args: string[]) => {
  * A host whose set-up has never completed gets all of them, however set-up was started: an earlier attempt
  * that failed part-way leaves services installed but never started, and "what was running before" is then
  * nothing. Only a host that has been completely set up before keeps a deliberately stopped service stopped.
+ *
+ * `repair` is what a failed update or recovery wrote down as meant to be running (see repair-state below).
+ * When it is there it decides, not what happens to be running now: after a failure those are not the same.
  */
-export function servicesToStart(host: { completedBefore: boolean; wasRunning: string[] | null }): string[] {
-  if (!host.completedBefore || host.wasRunning === null) return [...SERVICE_IDS];
-  return SERVICE_IDS.filter((id) => host.wasRunning!.includes(id));
+export function servicesToStart(host: { completedBefore: boolean; wasRunning: string[] | null; repair?: string[] | null }): string[] {
+  if (!host.completedBefore) return [...SERVICE_IDS];
+  const intended = host.repair ?? host.wasRunning;
+  if (intended === null) return [...SERVICE_IDS];
+  return SERVICE_IDS.filter((id) => intended.includes(id));
+}
+
+// ---- the repair record ---------------------------------------------------------------------------------
+// Written (by the installer's coordinator, or by set-up) when work on the host's services could not be
+// finished or undone: which services are meant to be running, which failed, and how far the work had got.
+// It lives in the host's `config` folder, which only administrators can write. It is removed only after
+// every service it names has been started and found to be doing its job.
+
+export type RepairState = { wasRunning: string[]; failed: string[]; phase: string; what?: string; since?: string; note?: string };
+const repairFile = (root?: string) => path.join(paths(root).configDir, "repair-state.json");
+
+/** The repair record, or null if there is none. One that cannot be understood is an error, never ignored. */
+export function readRepairState(root?: string): RepairState | null {
+  const file = repairFile(root);
+  if (!existsSync(file)) return null;
+  const refuse = (why: string) => new Error(`The repair record (${file}) ${why}. Nothing was changed. If you know which services should be running, delete it and run set-up again: every service is then started.`);
+  let found: unknown;
+  try {
+    found = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    throw refuse("cannot be read");
+  }
+  const record = found as Partial<RepairState> | null;
+  const ids = (list: unknown): list is string[] => Array.isArray(list) && list.every((id) => (SERVICE_IDS as readonly string[]).includes(id as string));
+  if (!record || typeof record !== "object" || !ids(record.wasRunning) || !ids(record.failed ?? []) || typeof record.phase !== "string") throw refuse("names something that is not one of this host's services, or is incomplete");
+  return { wasRunning: SERVICE_IDS.filter((id) => record.wasRunning!.includes(id)), failed: record.failed ?? [], phase: record.phase, what: record.what, since: record.since, note: record.note };
+}
+export function writeRepairState(state: RepairState, root?: string) {
+  writeFileSync(repairFile(root), JSON.stringify({ ...state, since: state.since ?? new Date().toISOString() }));
+}
+export function clearRepairState(root?: string) {
+  rmSync(repairFile(root), { force: true });
 }
 
 /** Stops a service and confirms it. One that does not exist or is already stopped is left alone. Throws if it will not stop. */

@@ -5,28 +5,52 @@
 # Programs it starts on the way (the older version's uninstaller, the host's set-up) are given the lock's
 # token in the environment variable AM_LOCK_TOKEN: they check it, and never remove the lock.
 #
-#   acquire         creates the lock, and fails if one is already there. Records in it, BEFORE anything is
-#                   stopped, which services were running. Prints their names, separated by commas.
+# The lock says what its owner needs to finish or undo the work, also after being interrupted:
+#   wasRunning  the services that should be running when the work is over;
+#   phase       "prepared" (no program has been touched), then "programs-changing", "programs-replaced"
+#               or "removing" (some have);
+#   owner       the installer's process, so that a later run can tell an interrupted one from a live one.
+#
+# When the work cannot be finished or undone, what should be running is written to config\repair-state.json
+# BEFORE the lock is given up. Set-up ("Repair") and the next installer read it, so the intention is never
+# guessed from whatever happens to be running after a failure.
+#
+#   acquire         creates the lock, and fails if one is there. THEN records which services are running
+#                   (or, after a failure, which should be). Prints their names, separated by commas.
+#                   With -Resume: takes over the lock of an installer that is no longer running.
 #   stop            stops the services, last-started first, confirming each.
-#   recover         starts again the services the lock says were running, confirming each, then gives up the lock.
+#   phase           records how far the work has got (-Phase).
+#   recover         "prepared": starts again what was running, confirming each. Any later phase: starts
+#                   nothing, because the programs may be a mixture. Either way gives up the lock, leaving a
+#                   repair record if the host is not as it was.
 #   release         removes the lock, if it is this owner's.
 #   verify          succeeds only if the lock is this owner's and no service is running. Changes nothing.
+#   keep-file       copies -File to "<file>.before-update" and checks the copy (never over an existing copy).
+#   restore-file    puts that copy back, checks it, and removes the copy.
 #   close-launcher  closes the launcher's window (the program given by -Launcher), and nothing else.
 #
-# Ends with 0 when done. Anything else: not done, and the first line printed says why.
+# Ends with 0 when done. Anything else: not done, and what is printed says why.
+#   2 a lock is held by something else   9 a lock was left by an installer that is no longer running
+#   6 could not start a service again    8 stopped part-way through the programs: run the installer again
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('acquire', 'stop', 'recover', 'release', 'verify', 'close-launcher')][string]$Do,
+  [Parameter(Mandatory = $true)][ValidateSet('acquire', 'stop', 'phase', 'recover', 'release', 'verify', 'keep-file', 'restore-file', 'close-launcher')][string]$Do,
   [string]$DataDir = (Join-Path $env:ProgramData 'AssetManagement'),
   [string]$Token = $env:AM_LOCK_TOKEN,
   [string]$What = 'an update by the installer',
+  [string]$Phase = '',
+  [string]$File = '',
+  [int]$OwnerPid = 0,
+  [switch]$Resume,
   [string]$Launcher = '',
   [string]$ScExe = (Join-Path $env:SystemRoot 'System32\sc.exe'),
   [int]$WaitSeconds = 90
 )
 $ErrorActionPreference = 'Stop'
 $lock = Join-Path $DataDir 'secrets\maintenance.lock'
+$repairFile = Join-Path $DataDir 'config\repair-state.json'
 $startOrder = 'AssetManagementDatabase', 'AssetManagementApp', 'AssetManagementGateway'
 $stopOrder = 'AssetManagementGateway', 'AssetManagementApp', 'AssetManagementDatabase'
+$phases = 'prepared', 'programs-changing', 'programs-replaced', 'removing'
 
 function Fail([int]$code, [string]$why) {
   [Console]::Out.Write($why)
@@ -54,45 +78,106 @@ function WaitFor([string]$name, [string]$wanted) {
   }
 }
 
-function ReadLock {
-  if (-not (Test-Path -LiteralPath $lock)) { return $null }
-  try { return (Get-Content -LiteralPath $lock -Raw | ConvertFrom-Json) } catch { return @{ token = $null } }
+# Only names of this host's services, in starting order. Anything else in a record makes it unusable.
+function Services($names, [string]$from) {
+  $list = @($names | Where-Object { $null -ne $_ })
+  foreach ($name in $list) { if ($startOrder -notcontains $name) { throw "$from names something that is not one of this host's services." } }
+  return @($startOrder | Where-Object { $list -contains $_ })
+}
+
+function ReadJson([string]$path) {
+  if (-not (Test-Path -LiteralPath $path)) { return $null }
+  try { return (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) } catch { return [pscustomobject]@{ unreadable = $true } }
 }
 
 function Owned {
   if (-not $Token) { return $false }
-  $held = ReadLock
+  $held = ReadJson $lock
   return ($null -ne $held -and $held.token -eq $Token)
 }
+
+# Whether the lock was left by an installer or uninstaller whose process has gone. A lock that does not name
+# its process (a backup's, a restore's, a set-up's) is never treated as left behind.
+function LeftBehind($held) {
+  if ($null -eq $held -or $null -eq $held.owner -or -not $held.owner.pid) { return $false }
+  $process = Get-Process -Id ([int]$held.owner.pid) -ErrorAction SilentlyContinue
+  if ($null -eq $process) { return $true }
+  try { return ($process.StartTime.ToFileTimeUtc() -ne [long]$held.owner.started) } catch { return $false }
+}
+
+function WriteLock($record) {
+  [IO.File]::WriteAllText($lock, ($record | ConvertTo-Json -Compress -Depth 4), (New-Object Text.UTF8Encoding($false)))
+}
+
+function WriteRepair($wasRunning, $failed, [string]$phase, [string]$what, [string]$note) {
+  $record = @{ wasRunning = @($wasRunning); failed = @($failed); phase = $phase; what = $what; since = (Get-Date).ToUniversalTime().ToString('o'); note = $note }
+  [IO.File]::WriteAllText($repairFile, ($record | ConvertTo-Json -Compress -Depth 4), (New-Object Text.UTF8Encoding($false)))
+}
+
+function Hash([string]$path) { return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
 
 try {
   switch ($Do) {
     'acquire' {
       if (-not $Token) { Fail 3 'No token was given for the lock.' }
-      # What was running, asked before anything is stopped. If Windows cannot say, nothing has been touched.
-      $before = @($startOrder | Where-Object { (State $_) -eq 'running' })
-      $text = @{ what = $What; token = $Token; since = (Get-Date).ToUniversalTime().ToString('o'); wasRunning = $before } | ConvertTo-Json -Compress
-      $bytes = [Text.Encoding]::UTF8.GetBytes($text)
+      $aside = $null
+      $inherited = $null
+      if ($Resume) {
+        $held = ReadJson $lock
+        if ($null -ne $held) {
+          if (-not (LeftBehind $held)) { Fail 2 'The lock on this host belongs to something that is still running, or to a task that cannot be continued here.' }
+          # Moved aside in one step: of two programs trying this, only one can succeed.
+          $aside = "$lock.interrupted-" + [guid]::NewGuid().ToString('N')
+          try { [IO.File]::Move($lock, $aside) } catch { Fail 2 'The interrupted update is being continued by something else.' }
+          $inherited = ReadJson $aside
+        }
+      }
       try {
         # Creates the file only if it is not there: two programs can never both succeed, and a lock that
-        # exists is never written over.
+        # exists is never written over. Everything else is asked and recorded while it is held.
         $stream = [IO.File]::Open($lock, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
       } catch [IO.IOException] {
+        if ($aside) { try { [IO.File]::Move($aside, $lock) } catch { } }
         if (Test-Path -LiteralPath $lock) {
-          $held = ReadLock
-          Fail 2 ("A backup, a restore, a set-up or another update is running on this host" + $(if ($held.what) { " ($($held.what))" } else { '' }) + '.')
+          $held = ReadJson $lock
+          $about = $(if ($held.what) { " ($($held.what))" } else { '' })
+          if (LeftBehind $held) { Fail 9 "An earlier task on this host$about did not finish." }
+          Fail 2 "A backup, a restore, a set-up or another update is running on this host$about."
         }
         throw
       }
       $written = $false
       try {
+        $repair = ReadJson $repairFile
+        if ($null -ne $inherited -and -not $inherited.unreadable) {
+          # Continuing an interrupted update: what should run, and how far it had got, are the interrupted one's.
+          $before = Services $inherited.wasRunning 'The interrupted update''s lock'
+          $phase = $(if ($phases -contains $inherited.phase) { $inherited.phase } else { 'programs-changing' })
+        } elseif ($null -ne $repair) {
+          # After a failure, what is running now is not what was meant to be running.
+          if ($repair.unreadable) { throw "The repair record ($repairFile) cannot be read." }
+          $before = Services $repair.wasRunning 'The repair record'
+          $phase = 'prepared'
+        } else {
+          $before = @($startOrder | Where-Object { (State $_) -eq 'running' })
+          $phase = 'prepared'
+        }
+        $owner = $null
+        if ($OwnerPid -gt 0) { $owner = @{ pid = $OwnerPid; started = (Get-Process -Id $OwnerPid).StartTime.ToFileTimeUtc() } }
+        $record = @{ what = $What; token = $Token; since = (Get-Date).ToUniversalTime().ToString('o'); wasRunning = @($before); phase = $phase; owner = $owner }
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Compress -Depth 4))
         $stream.Write($bytes, 0, $bytes.Length)
         $stream.Flush($true)
         $written = $true
       } finally {
         $stream.Dispose()
-        # A lock this call created but could not finish writing is taken away again: it is ours and says nothing.
-        if (-not $written) { [IO.File]::Delete($lock) }
+        if ($written) {
+          if ($aside) { [IO.File]::Delete($aside) }
+        } else {
+          # A lock this call created but could not complete is taken away again, and an interrupted one put back.
+          [IO.File]::Delete($lock)
+          if ($aside) { try { [IO.File]::Move($aside, $lock) } catch { } }
+        }
       }
       [Console]::Out.Write(($before -join ','))
       exit 0
@@ -107,12 +192,27 @@ try {
       }
       exit 0
     }
+    'phase' {
+      if (-not (Owned)) { Fail 4 'The maintenance lock is not this installer''s.' }
+      if ($phases -notcontains $Phase) { Fail 3 "Not a phase: $Phase" }
+      $held = ReadJson $lock
+      WriteLock @{ what = $held.what; token = $held.token; since = $held.since; wasRunning = @(Services $held.wasRunning 'The lock'); phase = $Phase; owner = $held.owner }
+      exit 0
+    }
     'recover' {
       if (-not (Owned)) { Fail 4 'The maintenance lock is not this installer''s, so nothing was started.' }
-      $wanted = @((ReadLock).wasRunning)
+      $held = ReadJson $lock
+      $wanted = Services $held.wasRunning 'The lock'
+      if ($held.phase -ne 'prepared') {
+        # Some programs have been taken away or replaced. Starting services on a mixture is not attempted:
+        # what should run is written down, and running the installer again finishes the work.
+        $note = 'The work on this host stopped part-way through its programs, so its services were not started. Run the Asset Management installer again to finish.'
+        WriteRepair $wanted @() $held.phase $held.what $note
+        [IO.File]::Delete($lock)
+        Fail 8 $note
+      }
       $failed = @()
-      foreach ($name in $startOrder) {
-        if ($wanted -notcontains $name) { continue }
+      foreach ($name in $wanted) {
         try {
           if ((State $name) -ne 'running') {
             & $ScExe start $name | Out-Null
@@ -121,9 +221,9 @@ try {
         } catch { $failed += $name }
       }
       if ($failed.Count -gt 0) {
-        # Said plainly, where the launcher's "Repair" and a person can find it; the lock is then given up so that repair can run.
-        $note = "The installer stopped this host's services and could not start these again: $($failed -join ', '). Open Asset Management and choose 'Repair or update the host's services'."
-        try { Set-Content -LiteralPath (Join-Path $DataDir 'config\repair-required.txt') -Value $note -Encoding UTF8 } catch { }
+        # Written down BEFORE the lock is given up, so that repair starts what was meant to run, not what happens to.
+        $note = "This host's services were stopped and these could not be started again: $($failed -join ', '). Open Asset Management and choose 'Repair or update the host's services'."
+        WriteRepair $wanted $failed 'prepared' $held.what $note
         [IO.File]::Delete($lock)
         Fail 6 $note
       }
@@ -134,6 +234,7 @@ try {
       if (-not (Test-Path -LiteralPath $lock)) { exit 0 }
       if (-not (Owned)) { Fail 4 'The maintenance lock belongs to something else and was left alone.' }
       [IO.File]::Delete($lock)
+      if (Test-Path -LiteralPath $lock) { Fail 1 "The maintenance lock ($lock) could not be removed." }
       exit 0
     }
     'verify' {
@@ -142,6 +243,27 @@ try {
         $state = State $name
         if ($state -ne 'absent' -and $state -ne 'stopped') { Fail 5 "The service $name is not stopped." }
       }
+      exit 0
+    }
+    'keep-file' {
+      if (-not (Owned)) { Fail 4 'The maintenance lock is not this installer''s.' }
+      $copy = "$File.before-update"
+      # A copy that is already there is the original, kept by an earlier attempt: it is not written over.
+      if (-not (Test-Path -LiteralPath $copy)) { Copy-Item -LiteralPath $File -Destination $copy }
+      elseif ((Hash $copy) -ne (Hash $File)) { exit 0 }
+      if ((Hash $copy) -ne (Hash $File)) {
+        [IO.File]::Delete($copy)
+        Fail 10 "A copy of $File could not be kept."
+      }
+      exit 0
+    }
+    'restore-file' {
+      if (-not (Owned)) { Fail 4 'The maintenance lock is not this installer''s.' }
+      $copy = "$File.before-update"
+      if (-not (Test-Path -LiteralPath $copy)) { Fail 10 "There is no kept copy of $File." }
+      Copy-Item -LiteralPath $copy -Destination $File -Force
+      if ((Hash $copy) -ne (Hash $File)) { Fail 10 "$File could not be put back." }
+      [IO.File]::Delete($copy)
       exit 0
     }
     'close-launcher' {
