@@ -493,6 +493,15 @@ test("L05: a maintenance lock that is already there is never taken over, whoever
   release();
   expect(existsSync(paths().lock)).toBe(false);
   expect(paths().lock.startsWith(paths().secretsDir)).toBe(true); // where no service account can write
+  // N04: a lock taken by the installer is adopted only by the step that was given its token
+  writeFileSync(paths().lock, JSON.stringify({ what: "an update by the installer", token: "installer-12345" }));
+  expect(() => maintenanceLock(undefined, "set-up", "installer-99999")).toThrow(/not the one this update was given/);
+  expect(() => maintenanceLock(undefined, "a backup")).toThrow(/Another maintenance task/);
+  const adopted = maintenanceLock(undefined, "an update of the host", "installer-12345");
+  expect(existsSync(paths().lock)).toBe(true);
+  adopted();
+  expect(existsSync(paths().lock)).toBe(false);
+  expect(() => maintenanceLock(undefined, "set-up", "installer-12345")).toThrow(/not the one this update was given/); // no file: nothing to adopt
 });
 
 test("L04: a backup or restore removes only what it created itself", async () => {
@@ -567,6 +576,8 @@ test("L02: a brand-new host set up to receive a backup has the roles the restore
 
 test("L06: what Windows says about a service is read as one of four states, and anything unclear is not 'stopped'", () => {
   expect(parseServiceState("[SC] EnumQueryServicesStatus:OpenService FAILED 1060:\n\nThe specified service does not exist as an installed service.", 1060)).toBe("absent");
+  // an EXISTING stopped service whose last exit code happens to be 1060 is stopped, not absent
+  expect(parseServiceState("        STATE              : 1  STOPPED\n        WIN32_EXIT_CODE    : 1066  (0x42a)\n        SERVICE_EXIT_CODE  : 1060  (0x424)", 0)).toBe("stopped");
   expect(parseServiceState("SERVICE_NAME: X\n        TYPE               : 10  WIN32_OWN_PROCESS\n        STATE              : 4  RUNNING", 0)).toBe("running");
   expect(parseServiceState("        STATE              : 1  STOPPED", 0)).toBe("stopped");
   expect(parseServiceState("        STATE              : 3  STOP_PENDING", 0)).toBe("changing");

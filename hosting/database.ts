@@ -3,7 +3,7 @@
  * It never connects to, reads from or reuses any other PostgreSQL installation on the machine.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -27,11 +27,20 @@ export function initCluster(secrets: AdminSecrets, root?: string): boolean {
   const where = paths(root);
   if (existsSync(path.join(where.pgdata, "PG_VERSION"))) return false;
   mkdirSync(where.pgdata, { recursive: true });
+  // Something is in the database folder that is not a database (an earlier set-up was interrupted). It is not
+  // deleted for you: a folder that might hold records is never removed by guesswork.
+  if (readdirSync(where.pgdata).length > 0) throw new Error(`The database folder ${where.pgdata} holds files but is not a complete database, probably from a set-up that was interrupted. If this host has never held records, delete that folder (as an administrator) and run set-up again.`);
   const pwFile = path.join(where.bootstrapDir, "pw.tmp");
   mkdirSync(path.dirname(pwFile), { recursive: true });
   writeFileSync(pwFile, secrets.superPassword);
   try {
-    execFileSync(bin("initdb"), ["-D", where.pgdata, "-U", "postgres", "-A", "scram-sha-256", "--pwfile", pwFile, "-E", "UTF8", "--locale=C"], { stdio: "ignore", windowsHide: true });
+    try {
+      execFileSync(bin("initdb"), ["-D", where.pgdata, "-U", "postgres", "-A", "scram-sha-256", "--pwfile", pwFile, "-E", "UTF8", "--locale=C"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", windowsHide: true });
+    } catch (error) {
+      // What PostgreSQL itself said is what a person needs to see; the command line is not.
+      const said = `${(error as { stderr?: string }).stderr ?? ""}`.trim().split(/\r?\n/).slice(-3).join(" ");
+      throw new Error(`The database could not be created. PostgreSQL said: ${said || (error as Error).message.split("\n")[0]}`);
+    }
   } finally {
     rmSync(pwFile, { force: true });
   }

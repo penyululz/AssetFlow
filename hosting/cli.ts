@@ -76,13 +76,18 @@ export type InitOptions = {
 };
 
 /** First-time set-up of the data folder. Everything it creates is new: its own database cluster, passwords and certificate authority. */
-export async function init(options: InitOptions = {}) {
+/** Takes the host's maintenance lock, or adopts the one the installer took and handed on by its token. */
+function lockHost(what: string, handedOver?: string) {
   const where = paths();
-  const permissions = options.permissions ?? { mode: "enforce" };
   requireRealFolder(where.root);
-  // Set-up never runs at the same time as a backup, a restore or another set-up. Taken first, before anything is changed.
   mkdirSync(where.secretsDir, { recursive: true }); // where the lock lives
-  const release = maintenanceLock(undefined, "set-up");
+  return maintenanceLock(undefined, what, handedOver);
+}
+
+export async function init(options: InitOptions = {}) {
+  const permissions = options.permissions ?? { mode: "enforce" };
+  // Set-up never runs at the same time as a backup, a restore or another set-up. Taken first, before anything is changed.
+  const release = lockHost("set-up");
   try {
     return await initLocked(options, permissions);
   } finally {
@@ -125,6 +130,7 @@ async function initLocked(options: InitOptions, permissions: NonNullable<InitOpt
   const during: [string, Right][] = person ? [[where.root, "ReadAndExecute"], [where.pgdata, "FullControl"], [where.logs, "Modify"]] : [];
   mkdirSync(where.bootstrapDir, { recursive: true });
   let created = false;
+  let failure: unknown = null;
   try {
     if (permissions.mode === "enforce") restrictFolder(where.bootstrapDir, [...ADMIN_ONLY, ...(person && !ADMIN_ONLY.some((grant) => grant.sid === person) ? [{ sid: person, right: "ReadAndExecute" as Right }] : [])]);
     else if (permissions.mode === "test") restrictFolder(where.bootstrapDir, [...ADMIN_ONLY, ...permissions.extra], null);
@@ -138,10 +144,27 @@ async function initLocked(options: InitOptions, permissions: NonNullable<InitOpt
     } finally {
       if (startedHere) stopServer(); // a database that was already running (the service) is left running
     }
-  } finally {
-    rmSync(where.bootstrapDir, { recursive: true, force: true });
-    for (const [folder] of during) apply(folder);
+  } catch (error) {
+    failure = error;
   }
+  // Taking the temporary access away again. Every step is tried whatever happened to the others: the most
+  // sensitive first (the database folder), the data folder last. If any of them cannot be done and verified,
+  // set-up fails and says exactly which, even if everything else succeeded.
+  const undone: string[] = [];
+  const attempt = (what: string, work: () => void) => {
+    try {
+      work();
+    } catch (error) {
+      undone.push(`${what}: ${(error as Error).message}`);
+    }
+  };
+  for (const [folder] of [...during].reverse()) attempt(`restoring the permissions of ${folder}`, () => apply(folder));
+  if (permissions.mode === "enforce") attempt(`closing ${where.bootstrapDir}`, () => restrictFolder(where.bootstrapDir, ADMIN_ONLY));
+  attempt(`removing ${where.bootstrapDir}`, () => rmSync(where.bootstrapDir, { recursive: true, force: true }));
+  if (undone.length) {
+    throw new Error(`Set-up could not take back the temporary access it gave while creating the database, so this host must NOT be used until that is repaired. ${undone.join(" | ")}${failure ? ` (Set-up had also failed: ${(failure as Error).message})` : ""} Run set-up again as an administrator.`);
+  }
+  if (failure) throw failure;
   writeCaddyfile(config);
   return { config, created };
 }
@@ -194,36 +217,60 @@ function stopServices() {
   for (const id of [...SERVICE_IDS].reverse()) stopService(id);
 }
 
-/** Sets this computer up as a host, with services and firewall rules. Run by a person, as an administrator. */
+/**
+ * Sets this computer up as a host, or brings a host up to date. Run by a person, as an administrator.
+ *
+ * One maintenance lock is held from before the first service is stopped until after the last one is started,
+ * so a backup, a restore, another update or an uninstall can never overlap with any part of it.
+ * `--lock-token` adopts the lock the installer took before it stopped the services. `--was-running` names
+ * the services that were running before the installer stopped them: on an update only those are started
+ * again, so a service that had been stopped on purpose stays stopped.
+ */
 async function install() {
   if (!elevated()) throw new Error("Setting up a host changes Windows services and the firewall, so it needs an administrator window. Right-click and choose \"Run as administrator\".");
-  // An update: the running services are stopped, and confirmed stopped, BEFORE anything of theirs is touched.
-  // If one will not stop, nothing has been changed and the update goes no further.
-  stopServices();
-  const { config, created } = await init({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") });
-  const files = writeServiceFiles(config);
-  for (const wrapper of files.wrappers) {
-    if (serviceState(wrapper.id) === "absent") execFileSync(wrapper.exe, ["install"], { stdio: "ignore", windowsHide: true });
-    if (serviceState(wrapper.id) === "absent") throw new Error(`The service ${wrapper.id} could not be installed. Nothing was started.`);
+  const update = readConfig() !== null;
+  const token = option("--lock-token") || undefined;
+  const wasRunning = process.argv.includes("--was-running") ? (option("--was-running") ?? "").split(",").filter(Boolean) : null;
+  const release = lockHost(update ? "an update of the host" : "set-up of the host", token);
+  try {
+    // The running services are stopped, and confirmed stopped, BEFORE anything of theirs is touched. If one
+    // will not stop, nothing has been changed and the update goes no further.
+    const running = SERVICE_IDS.filter((id) => serviceState(id) === "running");
+    stopServices();
+    const { config, created } = await initLocked({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") }, { mode: "enforce" });
+    const files = writeServiceFiles(config);
+    for (const wrapper of files.wrappers) {
+      if (serviceState(wrapper.id) === "absent") execFileSync(wrapper.exe, ["install"], { stdio: "ignore", windowsHide: true });
+      if (serviceState(wrapper.id) === "absent") throw new Error(`The service ${wrapper.id} could not be installed. Nothing was started.`);
+    }
+    for (const command of firewallRemoveCommands()) powershell(command);
+    for (const command of firewallCommands(config)) powershell(command);
+    if (flag("--for-restore")) {
+      startService(SERVICE_IDS[0]); // the database only: the application waits until a backup has been restored
+      console.log("This host is ready to receive a backup. Run: restore <folder>, then: install");
+      return;
+    }
+    // A new host starts everything. An update starts what was running before it began.
+    const before = wasRunning ?? (update && running.length > 0 ? [...running] : null);
+    for (const id of SERVICE_IDS) if (created || !update || !before || before.includes(id)) startService(id);
+    console.log(created ? "This computer is now an Asset Management host." : "This host has been updated.");
+    printStatus(config);
+  } finally {
+    release();
   }
-  for (const command of firewallRemoveCommands()) powershell(command);
-  for (const command of firewallCommands(config)) powershell(command);
-  if (flag("--for-restore")) {
-    startService(SERVICE_IDS[0]); // the database only: the application waits until a backup has been restored
-    console.log("This host is ready to receive a backup. Run: restore <folder>, then: install");
-    return;
-  }
-  for (const id of SERVICE_IDS) startService(id);
-  console.log(created ? "This computer is now an Asset Management host." : "This host has been updated.");
-  printStatus(config);
 }
 
 /** Removes the services and firewall rules. Needs nothing but Windows itself, so it also works on a damaged installation. */
 function uninstall() {
   if (!elevated()) throw new Error("Removing the services needs an administrator window.");
-  stopServices();
-  for (const id of [...SERVICE_IDS].reverse()) removeService(id, path.join(paths().services, `${id}.exe`));
-  for (const command of firewallRemoveCommands()) powershell(command);
+  const release = lockHost("removal of the host's services");
+  try {
+    stopServices();
+    for (const id of [...SERVICE_IDS].reverse()) removeService(id, path.join(paths().services, `${id}.exe`));
+    for (const command of firewallRemoveCommands()) powershell(command);
+  } finally {
+    release();
+  }
   console.log(`The services and firewall rules have been removed. This host's data is kept in ${paths().root}.`);
 }
 async function main(command: string | undefined) {
@@ -231,7 +278,12 @@ async function main(command: string | undefined) {
   else if (command === "uninstall") uninstall();
   else if (command === "stop-services") {
     if (!elevated()) throw new Error("Stopping the services needs an administrator window.");
-    stopServices();
+    const release = lockHost("stopping the host's services");
+    try {
+      stopServices();
+    } finally {
+      release();
+    }
     console.log("The host's services are stopped.");
   }
   else if (command === "init") {
@@ -249,7 +301,9 @@ async function main(command: string | undefined) {
     process.on("SIGTERM", stop);
   } else if (command === "run-all") {
     const config = need();
-    // pg_ctl drops administrator rights before starting PostgreSQL, so this works from any window.
+    // For trying a host out from a development folder. A real host is run by its Windows services, whose accounts
+    // are the only ones allowed into its database folder once set-up has finished.
+    if (SERVICE_IDS.some((id) => serviceState(id) !== "absent")) throw new Error("This computer has the Asset Management services installed. Start and stop the host with them (Services, or the launcher), not with run-all.");
     const startedHere = startServer(config);
     const app = runApp(config);
     const gateway = await runGateway();

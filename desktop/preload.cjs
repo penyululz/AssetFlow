@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("launcher", {
   state: () => ipcRenderer.invoke("state"),
   openLocal: () => ipcRenderer.invoke("open-local"),
+  trustLocal: () => ipcRenderer.invoke("trust-local"),
   saveCertificate: () => ipcRenderer.invoke("save-certificate"),
   admin: (command) => ipcRenderer.invoke("admin", command),
   discover: () => ipcRenderer.invoke("discover"),

@@ -58,6 +58,7 @@ async function render() {
 $("open-local").addEventListener("click", async (event) => {
   const result = await during(event.currentTarget, "Opening…", () => window.launcher.openLocal());
   say(result.ok ? "" : result.reason, "problem");
+  $("trust-local").hidden = !result.needsTrust;
 });
 $("save-certificate").addEventListener("click", async () => {
   const result = await window.launcher.saveCertificate();
@@ -145,3 +146,9 @@ $("trust").addEventListener("click", async (event) => {
 });
 
 void render();
+
+$("trust-local").addEventListener("click", async (event) => {
+  const result = await during(event.currentTarget, "Waiting for Windows…", () => window.launcher.trustLocal());
+  say(result.ok ? "This computer now trusts the host's certificate. Press Open Asset Management." : result.reason, result.ok ? "" : "problem");
+  if (result.ok) $("trust-local").hidden = true;
+});

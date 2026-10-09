@@ -44,6 +44,8 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
   let proxy: ChildProcess | null = null;
   /** Settles when the present proxy child has gone, however that came about (it exited, or it never started). */
   let proxyClosed: Promise<void> = Promise.resolve();
+  /** Proxy children this gateway has itself asked to stop. */
+  const retiring = new WeakSet<ChildProcess>();
   let proxyState: Status["proxy"] = "stopped";
   let stopping = false;
   let note: string | null = config.discovery ? null : "Advertising on the network is turned off for this host.";
@@ -60,12 +62,23 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
   /** Stops the proxy child, if any, and waits for it to be gone. */
   const stopProxy = async () => {
     const child = proxy;
-    const closed = proxyClosed;
-    proxy = null;
     if (!child) return;
+    retiring.add(child); // its going is asked for, not a fault
     if (child.pid !== undefined && child.exitCode === null) child.kill(); // only a child that really started and is still there
-    // Waited for, but not for ever: a child that will not go must not hang the gateway's own shutdown.
-    await Promise.race([closed, new Promise<void>((resolve) => setTimeout(resolve, 10_000))]);
+    // Waited for, with a limit. If it has not gone by then it still holds the ports, so it is NOT treated as
+    // stopped and no replacement is started: the gateway ends, and the Windows service starts a clean one.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gone = await Promise.race([proxyClosed.then(() => true), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), 15_000)))]);
+    clearTimeout(timer);
+    if (!gone) {
+      proxyState = "failed";
+      note = "The HTTPS service did not stop when asked, so it could not be restarted with the new settings. The gateway is restarting.";
+      record();
+      process.exitCode = 1;
+      setTimeout(() => process.exit(1), 200).unref();
+      throw new Error("The proxy did not stop.");
+    }
+    proxy = null;
   };
   /** Rewrites the configuration for the present name and addresses and starts a proxy on it. The outcome is kept, never assumed. */
   const applyNetwork = async () => {
@@ -76,9 +89,12 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
     const child = spawn(programs().caddy, ["run", "--config", where.caddyfile, "--adapter", "caddyfile"], { stdio: "ignore", windowsHide: true, env: { ...process.env, XDG_DATA_HOME: where.caddy, XDG_CONFIG_HOME: where.caddy } });
     proxy = child;
     // "close" follows both a normal exit and a failure to start; "exit" alone does not follow a failed start.
+    // "close" is the one event that says the child is gone. A child that never started is gone too.
     proxyClosed = new Promise<void>((resolve) => {
       child.once("close", () => resolve());
-      child.once("error", () => resolve());
+      child.once("error", () => {
+        if (child.pid === undefined) resolve();
+      });
     });
     proxyState = "failed";
     // Known to have started, or known not to have, before anything is recorded about it.
@@ -92,7 +108,7 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
     child.once("error", (error) => {
       // The proxy could not be started at all. A gateway without its proxy serves nobody, so this process ends
       // and the Windows service starts it again, rather than sitting there looking healthy.
-      if (proxy !== child || stopping) return;
+      if (proxy !== child || stopping || retiring.has(child)) return;
       proxyState = "failed";
       note = `The HTTPS service could not be started (${error.message}). It is being tried again.`;
       try {
@@ -104,7 +120,7 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
     });
     child.once("exit", (code) => {
       // It stopped by itself: this process ends too, so that the Windows service is restarted and tries again.
-      if (proxy !== child || stopping) return;
+      if (proxy !== child || stopping || retiring.has(child)) return;
       proxyState = "failed";
       note = `The HTTPS service stopped unexpectedly (code ${code}). It is being restarted.`;
       record();

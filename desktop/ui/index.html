@@ -20,6 +20,7 @@
         <p>Everyone's records are kept on this computer. Keep it switched on and awake while people are working.</p>
         <div class="actions">
           <button type="button" class="primary" id="open-local">Open Asset Management</button>
+          <button type="button" id="trust-local" hidden>Trust this host's certificate on this computer…</button>
         </div>
         <h3>For other devices on the same network</h3>
         <p>Give them one of these addresses and the certificate file. They need both.</p>
@@ -82,9 +83,9 @@
               <button type="button" class="primary" id="open-remote">Check and open</button>
               <button type="button" id="open-browser">Open in my usual browser instead</button>
             </div>
-            <p class="muted">Opening here needs nothing installed. To use your usual browser, the certificate has to be trusted on this computer first:</p>
+            <p class="muted">Either way, the certificate has to be trusted on this computer first. Windows asks you to confirm, and it is added for your Windows account only:</p>
             <div class="actions">
-              <button type="button" class="quiet" id="trust">Trust this certificate on this computer…</button>
+              <button type="button" id="trust">Trust this certificate on this computer…</button>
             </div>
             <p id="trusted" class="muted"></p>
           </li>

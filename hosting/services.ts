@@ -132,7 +132,10 @@ export type ServiceState = "absent" | "stopped" | "running" | "changing";
 
 /** What `sc.exe query <name>` said, as one of four states. Anything not understood is "changing", never "stopped". */
 export function parseServiceState(output: string, exitCode: number): ServiceState {
-  if (exitCode === 1060 || /\b1060\b/.test(output)) return "absent"; // ERROR_SERVICE_DOES_NOT_EXIST
+  // Only the query's own result says a service does not exist (ERROR_SERVICE_DOES_NOT_EXIST). The number can
+  // also appear inside a successful answer, as an existing service's last exit code, and means nothing there.
+  if (exitCode === 1060) return "absent";
+  if (exitCode !== 0) return "changing"; // could not be asked: not known to be stopped, not known to be absent
   const state = /STATE\s*:\s*(\d+)/.exec(output)?.[1];
   return state === "1" ? "stopped" : state === "4" ? "running" : "changing";
 }

@@ -48,9 +48,14 @@ function openHost(url, trusted) {
       chain.push(certificate.data);
       if (!certificate.issuerCert || certificate.issuerCert.fingerprint === certificate.fingerprint) break;
     }
-    // If the chain as presented ends with the authority itself, that last link is the authority and is not counted twice.
+    // Two conditions, both on this very connection:
+    //  1. Chromium's own full validation has passed (which it only does once the person has chosen to trust the
+    //     host's authority on this computer), and
+    //  2. the certificate comes from the ONE authority chosen for this window, not merely from any trusted one.
+    // The launcher's own checks are a pin on top of the browser's validation, never a replacement for it.
     const decided = validateChain(chain, trusted, request.hostname);
-    callback(decided.ok ? 0 : -2);
+    if (!decided.ok || request.errorCode !== 0) return callback(-2);
+    callback(-3); // keep Chromium's verdict
   });  hostSession.setPermissionRequestHandler((_contents, permission, allow) => allow(permission === "media" || permission === "clipboard-sanitized-write"));
   const window = new BrowserWindow({ width: 1280, height: 860, minWidth: 360, minHeight: 480, title: "Asset Management", autoHideMenuBar: true, webPreferences: { session: hostSession, contextIsolation: true, nodeIntegration: false, sandbox: true } });
   // The window stays on the host. A link to anywhere else opens in the person's own browser.
@@ -91,10 +96,16 @@ ipcMain.handle("state", async () => {
   }
   return { host, hostCertificate: local ? describe(local) : null, authority: authority ? { ...describe(authority), file: authorityFile, installed: await trustInstalled(authority) } : null, development, version: app.getVersion() };
 });
-ipcMain.handle("open-local", () => {
+ipcMain.handle("trust-local", async () => {
+  const host = localHost();
+  return host?.certificate ? installTrust(host.certificate) : { ok: false, reason: "The certificate is not available until the host has started once." };
+});
+ipcMain.handle("open-local", async () => {
   const host = localHost();
   if (!host?.certificate) return { ok: false, reason: "This computer's host is not running yet. If it has just been set up, wait a minute and try again." };
-  openHost(host.local, readAuthority(host.certificate));
+  const local = readAuthority(host.certificate);
+  if (!(await trustInstalled(local))) return { ok: false, needsTrust: true, reason: "Before it can be opened here, this computer has to trust the host's certificate. Press \"Trust this host's certificate\" below; Windows will ask you to confirm. This is done once." };
+  openHost(host.local, local);
   return { ok: true };
 });
 ipcMain.handle("save-certificate", async () => {
@@ -126,6 +137,7 @@ ipcMain.handle("choose-certificate", async () => {
 ipcMain.handle("check", async (_event, url) => (authority ? checkHost(String(url), authority) : { ok: false, reason: "Choose the host's certificate first." }));
 ipcMain.handle("open-remote", async (_event, url) => {
   if (!authority) return { ok: false, reason: "Choose the host's certificate first." };
+  if (!(await trustInstalled(authority))) return { ok: false, reason: "Before the host can be opened, this computer has to trust its certificate. Press \"Trust this certificate on this computer\"; Windows will ask you to confirm." };
   const checked = await checkHost(String(url), authority);
   if (checked.ok) openHost(String(url), authority);
   return checked;

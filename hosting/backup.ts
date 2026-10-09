@@ -67,9 +67,24 @@ function insideFiles(folder: string, relative: string): string {
  * owner has gone and removing it cannot be done safely by two programs at once. If a task was killed and left
  * its lock behind, a person removes the file, having checked that nothing is running.
  */
-export function maintenanceLock(root: string | undefined, what: string): () => void {
+/**
+ * `handedOver` is the token of a lock that the installer took before it stopped the host's services and is
+ * now passing on to set-up. The lock is adopted only if the file names exactly that token; it is then this
+ * process's to release. No token, a wrong token or no file: not adopted.
+ */
+export function maintenanceLock(root: string | undefined, what: string, handedOver?: string): () => void {
   const file = paths(root).lock;
   mkdirSync(path.dirname(file), { recursive: true });
+  if (handedOver) {
+    let token: unknown;
+    try {
+      token = (JSON.parse(readFileSync(file, "utf8")) as { token?: unknown }).token;
+    } catch {
+      token = undefined;
+    }
+    if (token !== handedOver) throw new Error("The maintenance lock is not the one this update was given. Nothing was changed.");
+    return () => rmSync(file, { force: true });
+  }
   let handle: number;
   try {
     handle = openSync(file, "wx");
@@ -134,8 +149,11 @@ export async function backup(config: HostConfig, secrets: AdminSecrets, root?: s
     partial = null;
     return { folder, manifest };
   } finally {
-    if (partial) rmSync(partial, { recursive: true, force: true });
-    release();
+    try {
+      if (partial) rmSync(partial, { recursive: true, force: true });
+    } finally {
+      release(); // whatever happened to the tidying up
+    }
   }
 }
 
@@ -165,9 +183,9 @@ export async function restore(folder: string, config: HostConfig, secrets: Admin
   const where = paths(root);
   const release = maintenanceLock(root, "a restore");
   // Names nobody else has: this restore removes what it made under them, and nothing it merely found.
-  const unique = randomBytes(4).toString("hex");
-  const staging = `${config.database}_restoring_${unique}`;
-  if (!/^[a-z][a-z0-9_]{0,62}$/.test(staging)) throw new Error("Unsafe database name.");
+  // The database's staging name does not depend on the real name's length, so it is always a valid identifier.
+  const unique = randomBytes(8).toString("hex");
+  const staging = `am_restore_${unique}`;
   const stagedFiles = `${where.files}.restoring-${unique}`;
   let createdDatabase = false;
   let createdFiles = false;
