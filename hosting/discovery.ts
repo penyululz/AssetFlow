@@ -160,7 +160,14 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
       note = actual === config!.name ? null : `Another device on this network is already called ${config!.name}.local, so this host is ${actual}.local here.`;
       if (config!.advertisedName !== actual) {
         config = { ...config!, advertisedName: actual };
-        writeConfig(config, root);
+        // Kept for this run. Saving it is tried, but as a service the gateway may only read the host's settings
+        // (found on a real host: the save was refused and advertising was wrongly reported as failed). Nothing
+        // depends on it being saved: the network is asked again at every start.
+        try {
+          writeConfig(config, root);
+        } catch {
+          // not saved; still in use
+        }
         await applyNetwork(); // a certificate for the name actually in use
       }
     } catch (error) {

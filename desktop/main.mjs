@@ -9,6 +9,7 @@
  */
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import { copyFileSync, existsSync } from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { discover } from "./lib/discover.mjs";
 import { appDir, localHost, runElevated } from "./lib/host.mjs";
@@ -82,6 +83,19 @@ function openHost(url, trusted) {
   });
 }
 
+/** Whether anything accepts a connection on a port of this computer. */
+const listening = (port) =>
+  new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port: Number(port) });
+    const done = (answer) => {
+      socket.destroy();
+      resolve(answer);
+    };
+    socket.setTimeout(2500, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+
 const describe = (found) => ({ subject: found.subject, fingerprint: found.fingerprint, validTo: found.validTo });
 
 ipcMain.handle("state", async () => {
@@ -104,6 +118,8 @@ ipcMain.handle("open-local", async () => {
   const host = localHost();
   if (!host?.certificate) return { ok: false, reason: "This computer's host is not running yet. If it has just been set up, wait a minute and try again." };
   const local = readAuthority(host.certificate);
+  // Nothing listening: the services are stopped or were removed. Said as that, with what to do, not as a certificate problem.
+  if (!(await listening(new URL(host.local).port))) return { ok: false, reason: "This computer's host is not running. Open \"Looking after this host\" below and choose \"Repair or update the host's services\". If you chose \"Stop being a host\", that is also how to make it a host again: its records are still here." };
   if (!(await trustInstalled(local))) return { ok: false, needsTrust: true, reason: "Before it can be opened here, this computer has to trust the host's certificate. Press \"Trust this host's certificate\" below; Windows will ask you to confirm. This is done once." };
   openHost(host.local, local);
   return { ok: true };

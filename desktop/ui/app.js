@@ -73,8 +73,16 @@ for (const button of document.querySelectorAll("[data-guide]")) {
 for (const button of document.querySelectorAll("[data-admin]")) {
   button.addEventListener("click", async () => {
     const command = button.dataset.admin;
-    if (command === "uninstall" && !window.confirm("Stop this computer being the host? Its services are removed. The records stay on this computer and nothing is deleted.")) return;
-    const result = await during(button, "Waiting for Windows…", () => window.launcher.admin(command));
+    if (command === "uninstall" && !window.confirm("Stop this computer being the host?\n\nNobody, on this computer or any other, will be able to open Asset Management until it is set up as the host again. The records stay on this computer and nothing is deleted.\n\nIf Asset Management is not opening, choose Cancel and use \"Repair or update the host's services\" instead.")) return;
+    // One piece of administrator work at a time: while it runs, none of the others can be started.
+    const others = [...document.querySelectorAll("[data-admin], #open-local, #go-install")].filter((other) => other !== button);
+    for (const other of others) other.disabled = true;
+    let result;
+    try {
+      result = await during(button, "Working. This can take a few minutes…", () => window.launcher.admin(command));
+    } finally {
+      for (const other of others) other.disabled = false;
+    }
     say(result.output || (result.ok ? "Done." : "It was not done."), result.ok ? "" : "problem");
     await render();
   });

@@ -323,6 +323,10 @@ function uninstall() {
     // The host is no longer set up: the next set-up starts every service, whatever was running before.
     rmSync(path.join(paths().configDir, "set-up-complete"), { force: true });
     clearRepairState(); // nothing is meant to be running any more
+    // What the launcher reads to know this computer is a host. Without it the launcher offers set-up again,
+    // not a button that opens a host that is no longer there. The certificate stays: it is this host's own.
+    rmSync(paths().publicInfo, { force: true });
+    rmSync(paths().status, { force: true });
   } finally {
     release();
   }
