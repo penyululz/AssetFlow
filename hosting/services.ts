@@ -110,7 +110,10 @@ export function writeServiceFiles(config: HostConfig, root?: string): ServiceFil
 }
 
 /**
- * The firewall rules a host needs, for private and domain networks only:
+ * The firewall rules a host needs. They apply whatever Windows calls the network (private, domain or public):
+ * a lab's Wi-Fi is very often marked public, and a host that only answers on "private" networks then cannot
+ * be reached by anyone, for a reason nobody can see. What protects the host is not the network's label: only
+ * HTTPS is offered, every request needs a signed-in account, and the two rules are as narrow as they can be:
  *  - HTTPS in, to the gateway's port;
  *  - mDNS in (UDP 5353), limited to the bundled Node program, so the host can answer "who is <name>.local?".
  * The application and database ports are never opened.
@@ -119,8 +122,8 @@ export const FIREWALL_RULES = ["Asset Management HTTPS", "Asset Management Disco
 export function firewallCommands(config: HostConfig): string[] {
   const node = programs().node.replace(/'/g, "''");
   return [
-    `$ErrorActionPreference = 'Stop'; New-NetFirewallRule -DisplayName '${FIREWALL_RULES[0]}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${config.ports.https} -Profile Private,Domain | Out-Null; exit 0`,
-    `$ErrorActionPreference = 'Stop'; New-NetFirewallRule -DisplayName '${FIREWALL_RULES[1]}' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5353 -Program '${node}' -Profile Private,Domain | Out-Null; exit 0`,
+    `$ErrorActionPreference = 'Stop'; New-NetFirewallRule -DisplayName '${FIREWALL_RULES[0]}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${config.ports.https} -Profile Any | Out-Null; exit 0`,
+    `$ErrorActionPreference = 'Stop'; New-NetFirewallRule -DisplayName '${FIREWALL_RULES[1]}' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5353 -Program '${node}' -Profile Any | Out-Null; exit 0`,
   ];
 }
 // A rule that is not there is not an error. (Removing a rule that does not exist makes PowerShell end with a

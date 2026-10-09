@@ -29,7 +29,7 @@ What set-up does, once:
 | A PostgreSQL database of its own, listening on this computer only | `pgdata` |
 | A private certificate authority | `caddy` |
 | Three Windows services (see below) | Services |
-| Two firewall rules: HTTPS in, and mDNS in for discovery, on private and domain networks | Windows Firewall |
+| Two firewall rules: HTTPS in, and mDNS in for discovery, on every network profile | Windows Firewall |
 
 The services:
 
@@ -45,7 +45,7 @@ All three start with Windows, restart themselves if they stop, and keep rolling 
 
 ### Network profile
 
-The firewall rules apply to **private** and **domain** networks. If Windows has marked your network as **public**, other devices cannot connect. Change it in Settings, Network and Internet, your connection, Network profile.
+The firewall rules apply whatever Windows calls the network (private, domain or public), so nothing has to be changed in Windows for other devices to connect. This also means the host answers on any network its computer joins: only over HTTPS and only to signed-in accounts, but if the host is a laptop that travels, stop its services (or do not make a travelling laptop the host) when it is on a network you do not trust.
 
 ## 4. Connect the other devices
 
@@ -113,7 +113,7 @@ Run the newer installer on the host. It stops the services, replaces the program
 | What you see | What to check |
 |---|---|
 | Launcher says the host is not running yet | Wait a minute after set-up. Then Services: are the three Asset Management services running? Logs are in `C:\ProgramData\AssetManagement\logs`. |
-| Works on the host, not from other devices | Network profile is Public; or the devices are on a guest network; or security software blocks port 8443. |
+| Works on the host, not from other devices | The devices are on a guest network, or the network keeps devices apart ("client isolation"); or security software blocks port 8443. |
 | The `.local` name does not work | The network blocks multicast DNS. Use the address in numbers. |
 | "Your connection is not private" | That device does not trust the certificate yet, or was given an old certificate. |
 | The name became `assets-(2).local` | Another device on the network already uses the name. The launcher shows the name actually in use. |

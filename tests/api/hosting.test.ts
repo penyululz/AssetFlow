@@ -347,10 +347,11 @@ test("J04 and J05: services run as non-administrator accounts, only what has bee
     process.env.AM_INSTALL_DIR = project;
   }
   const rules = firewallCommands(config);
-  expect(rules[0]).toContain(`-Protocol TCP -LocalPort ${PORTS.https} -Profile Private,Domain`);
+  expect(rules[0]).toContain(`-Protocol TCP -LocalPort ${PORTS.https} -Profile Any`); // whatever Windows calls the network
   expect(rules[1]).toContain("-Protocol UDP -LocalPort 5353");
   expect(rules.join(" ")).not.toContain(String(PORTS.database));
-  expect(rules.join(" ")).not.toContain("Public");
+  expect(rules).toHaveLength(2); // HTTPS and discovery, nothing else
+  expect(rules.join(" ")).not.toContain(String(PORTS.app));
   // Found on a real first installation: taking away a rule that is not there yet must not count as a failure,
   // or set-up stops before the rules are made and before the services are started.
   for (const remove of firewallRemoveCommands()) {
