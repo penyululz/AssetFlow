@@ -18,7 +18,7 @@
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ADMIN_ONLY, restrictFolder, SID, type Grant, type Right } from "./acl";
 import { backup, maintenanceLock, restore } from "./backup";
@@ -27,7 +27,7 @@ import { APP_ROLE, databaseUrl, ensureRoles, initCluster, prepareDatabase, start
 import { runGateway, type Status } from "./discovery";
 import { addressesOf, lanAddresses, writeCaddyfile } from "./proxy";
 import { createSecrets, loadAdminSecrets, loadAppSecrets } from "./secrets";
-import { firewallCommands, firewallRemoveCommands, removeService, SERVICE_IDS, serviceState, startService, stopService, writeServiceFiles } from "./services";
+import { firewallCommands, firewallRemoveCommands, removeService, SERVICE_IDS, servicesToStart, serviceState, startService, stopService, writeServiceFiles } from "./services";
 
 const flag = (name: string) => process.argv.includes(name);
 const option = (name: string) => {
@@ -258,8 +258,11 @@ async function install() {
       return;
     }
     // A new host starts everything. An update starts what was running before it began.
+    // A host that has never been completely set up (a new one, or one whose earlier set-up failed part-way) starts everything.
+    const marker = path.join(paths().configDir, "set-up-complete");
     const before = wasRunning ?? (update && running.length > 0 ? [...running] : null);
-    for (const id of SERVICE_IDS) if (created || !update || !before || before.includes(id)) startService(id);
+    for (const id of servicesToStart({ completedBefore: !created && update && existsSync(marker), wasRunning: before })) startService(id);
+    writeFileSync(marker, new Date().toISOString());
     console.log(created ? "This computer is now an Asset Management host." : "This host has been updated.");
     printStatus(config);
   } finally {

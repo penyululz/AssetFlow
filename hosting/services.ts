@@ -168,6 +168,17 @@ const sc = (...args: string[]) => {
   }
 };
 
+/**
+ * Which services set-up starts when it has finished.
+ * A host whose set-up has never completed gets all of them, however set-up was started: an earlier attempt
+ * that failed part-way leaves services installed but never started, and "what was running before" is then
+ * nothing. Only a host that has been completely set up before keeps a deliberately stopped service stopped.
+ */
+export function servicesToStart(host: { completedBefore: boolean; wasRunning: string[] | null }): string[] {
+  if (!host.completedBefore || host.wasRunning === null) return [...SERVICE_IDS];
+  return SERVICE_IDS.filter((id) => host.wasRunning!.includes(id));
+}
+
 /** Stops a service and confirms it. One that does not exist or is already stopped is left alone. Throws if it will not stop. */
 export function stopService(id: string) {
   const state = serviceState(id);

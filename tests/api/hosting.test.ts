@@ -26,7 +26,7 @@ import { APP_ROLE, databaseUrl, isRunning, OWNER_ROLE, startServer, stopServer }
 import { runGateway, SERVICE_TYPE } from "../../hosting/discovery";
 import { addressesOf, caddyfile, lanAddresses } from "../../hosting/proxy";
 import { loadAdminSecrets, loadAppSecrets, loadSecrets } from "../../hosting/secrets";
-import { firewallCommands, firewallRemoveCommands, parseServiceState, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
+import { firewallCommands, firewallRemoveCommands, parseServiceState, servicesToStart, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
 
 const PORTS = { database: 54411, app: 3211, https: 8643, local: 8644 };
 const project = path.resolve(import.meta.dirname, "../..");
@@ -349,6 +349,12 @@ test("J04 and J05: services run as non-administrator accounts, only what has bee
     expect(absent).not.toBe(remove);
     expect(() => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", absent], { stdio: "pipe", windowsHide: true })).not.toThrow();
   }
+  // A set-up that failed part-way leaves services that were never started. Running the installer again reports
+  // "nothing was running": everything is started all the same, because set-up has never completed.
+  expect(servicesToStart({ completedBefore: false, wasRunning: [] })).toEqual(["AssetManagementDatabase", "AssetManagementApp", "AssetManagementGateway"]);
+  expect(servicesToStart({ completedBefore: true, wasRunning: null })).toHaveLength(3);
+  expect(servicesToStart({ completedBefore: true, wasRunning: ["AssetManagementDatabase"] })).toEqual(["AssetManagementDatabase"]); // stopped on purpose stays stopped
+  expect(servicesToStart({ completedBefore: true, wasRunning: [] })).toEqual([]);
   if (!existsSync(programs().hostCli)) return void console.warn("NOT VERIFIED here: service files were not written because the host bundle is not built in this folder (npm run build:host).");
   const written = writeServiceFiles(config);
   const secrets = loadSecrets();
