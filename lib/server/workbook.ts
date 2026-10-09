@@ -12,7 +12,16 @@ import type { Condition, Presence } from "./inspections";
 import { cellKey, loadGrids, type CellValue, type Grid } from "./workbook-load";
 
 export type Problem = { sheet: string; row: number | null; message: string };
-export type RegisterRow = { row: number; room: string; type: string | null; item: string; baseline: number | null; model: string | null; since: string | null; active: boolean };
+export type RegisterRow = {
+  row: number; room: string; type: string | null; item: string; baseline: number | null; model: string | null; since: string | null; active: boolean;
+  /** The asset ID the row gives, when it is one ID (see assetIdOf). Such a row is its own record. */
+  assetId: string | null;
+  /** What the asset-ID cell says when it is not one ID (several, or a description). Kept as words. */
+  unitText: string | null;
+  kind: "equipment" | "tool" | null;
+  serial: string | null; location: string | null; teachingUse: string | null; notes: string | null; ipAddress: string | null;
+  specs: Record<string, string>;
+};
 export type EntryRow = {
   row: number;
   room: string;
@@ -23,7 +32,28 @@ export type EntryRow = {
   /** Everything else the row says, kept as words for the note on the result. */
   note: string;
   dateChecked: string | null;
+  /** The asset ID the row gives, when it is one ID. Whether it identifies a record is decided by the import. */
+  assetId: string | null;
+  /** The problem and the work the row asks for, as the workbook words them. Null where the row says none. */
+  fault: string | null;
+  action: string | null;
+  owner: string | null;
+  targetDate: string | null;
+  status: string | null;
+  priority: string | null;
+  remarks: string | null;
 };
+
+/**
+ * An asset ID is one label with no spaces that has a digit in it (TTCMTNG0013, NET-EQ-0004, PC/12). A cell
+ * holding several of them, or a description such as "Office desktop No. 60", is not one ID and is kept as words.
+ */
+export function assetIdOf(text: string | null): string | null {
+  return text && /^[A-Za-z0-9][A-Za-z0-9._/-]{2,39}$/.test(text) && /\d/.test(text) ? text : null;
+}
+
+/** "None", "No action", "Not required" and the like: the workbook's way of saying there is nothing. */
+const nothing = (text: string | null, quiet: string[]) => (text && !quiet.includes(key(text)) ? text : null);
 export type WeekSheet = {
   sheet: string;
   /** The date in the tab's name, if it has one. */
@@ -73,12 +103,26 @@ const CONDITION: Record<string, Condition> = { working: "working", "needs repair
 
 type Columns = Record<string, number>;
 type Row = Map<number, CellValue>;
+/**
+ * Headings of the workbook Asset Management makes itself, as the names the labs' older workbooks use for the
+ * same columns. Either wording is read.
+ */
+const SHARED_HEADINGS: Record<string, string> = { lab: "room", item: "equipment item", "item name": "equipment item", "asset id": "asset unit id s", "asset tag": "asset unit id s" };
+const REGISTER_HEADINGS: Record<string, string> = {
+  ...SHARED_HEADINGS, quantity: "baseline quantity", "product type": "equipment type", "serial number": "serial number s", location: "station storage",
+  "in lab since": "date added", notes: "register notes", "operating system": "os", "ip address": "ip",
+};
+const WEEK_HEADINGS: Record<string, string> = {
+  ...SHARED_HEADINGS, "issue type": "fault category", "action needed": "required action", owner: "action owner", "due date": "target date", status: "resolution status",
+};
+
 /** Finds the heading row: the first row among the top 60 that has every wanted heading. */
-function headings(sheet: Grid, wanted: string[]): { row: number; columns: Columns } | null {
+function headings(sheet: Grid, wanted: string[], same: Record<string, string> = {}): { row: number; columns: Columns } | null {
   for (let number = 1; number <= Math.min(60, sheet.lastRow); number++) {
     const columns: Columns = {};
     sheet.rows.get(number)?.forEach((value, column) => {
-      const name = key(words(value));
+      const said = key(words(value));
+      const name = same[said] ?? said;
       if (name && columns[name] === undefined) columns[name] = column;
     });
     if (wanted.every((name) => columns[name] !== undefined)) return { row: number, columns };
@@ -87,7 +131,7 @@ function headings(sheet: Grid, wanted: string[]): { row: number; columns: Column
 }
 
 function readRegister(sheet: Grid, problems: Problem[]): RegisterRow[] {
-  const head = headings(sheet, ["room", "equipment item", "baseline quantity"]);
+  const head = headings(sheet, ["room", "equipment item", "baseline quantity"], REGISTER_HEADINGS);
   if (!head) return [];
   // Rows that hold something beyond the supported number are never dropped quietly: the workbook is refused.
   if (sheet.lastRow > head.row + MAX_ROWS) {
@@ -105,17 +149,25 @@ function readRegister(sheet: Grid, problems: Problem[]): RegisterRow[] {
     }
     const baseline = plain(at(row, "baseline quantity"));
     if (baseline !== null && !(typeof baseline === "number" && Number.isInteger(baseline) && baseline >= 0)) problems.push({ sheet: sheet.name, row: number, message: `${item}: the baseline quantity "${words(at(row, "baseline quantity"))}" is not a whole number, so it is not used.` });
+    const units = words(at(row, "asset unit id s"));
+    const kindSaid = key(words(at(row, "kind")));
+    if (kindSaid && kindSaid !== "equipment" && kindSaid !== "tool") problems.push({ sheet: sheet.name, row: number, message: `${item}: kind "${words(at(row, "kind"))}" is not Equipment or Tool, so it is recorded as equipment. Supplies are kept in stock, not imported here.` });
+    const specs = Object.fromEntries((["cpu", "ram", "storage", "os"] as const).map((name) => [name, words(at(row, name))] as const).filter((entry): entry is [typeof entry[0], string] => Boolean(entry[1])).map(([name, value]) => [name, value.slice(0, 200)]));
     found.push({
       row: number, room, item, type: words(at(row, "equipment type")), model: words(at(row, "brand model")), since: dateOf(at(row, "date added")),
       baseline: typeof baseline === "number" && Number.isInteger(baseline) && baseline >= 0 ? baseline : null,
       active: key(words(at(row, "active"))) !== "no",
+      assetId: assetIdOf(units), unitText: assetIdOf(units) ? null : units,
+      kind: kindSaid === "tool" ? "tool" : kindSaid === "equipment" ? "equipment" : null,
+      serial: words(at(row, "serial number s")), location: words(at(row, "station storage")), teachingUse: words(at(row, "teaching use")), notes: words(at(row, "register notes")), ipAddress: words(at(row, "ip")),
+      specs,
     });
   }
   return found;
 }
 
 function readWeek(sheet: Grid, problems: Problem[]): WeekSheet | null {
-  const head = headings(sheet, ["room", "equipment item", "quantity", "condition"]);
+  const head = headings(sheet, ["room", "equipment item", "quantity", "condition"], WEEK_HEADINGS);
   if (!head) return null;
   // Rows that hold something beyond the supported number are never dropped quietly: the workbook is refused.
   if (sheet.lastRow > head.row + MAX_ROWS) {
@@ -191,7 +243,18 @@ function readWeek(sheet: Grid, problems: Problem[]): WeekSheet | null {
     ].filter(Boolean).join(" ");
     if (full.length > NOTE_LIMIT) say(number, `${item}: the unit, fault, action and remarks columns hold ${full.length} characters. They are kept as a note of at most ${NOTE_LIMIT}, so the end will be cut off: shorten them, or keep the rest elsewhere.`);
     const note = full.length > NOTE_LIMIT ? `${full.slice(0, NOTE_LIMIT - 1)}…` : full;
-    rows.push({ row: number, room, item, quantity, presence, condition, note, dateChecked });
+    const said = (name: string) => words(at(row, name));
+    rows.push({
+      row: number, room, item, quantity, presence, condition, note, dateChecked,
+      assetId: assetIdOf(said("asset unit id s")),
+      fault: nothing(said("fault category"), ["none", "no issue", "no fault", "n a"]),
+      action: nothing(said("required action"), ["no action", "no action needed", "none", "n a"]),
+      owner: said("action owner"),
+      targetDate: dateOf(at(row, "target date")),
+      status: nothing(said("resolution status"), ["not required", "n a"]),
+      priority: said("priority"),
+      remarks: said("remarks"),
+    });
   }
   if (rows.length === 0 && skipped === 0) return null; // a template tab with headings and nothing entered
 

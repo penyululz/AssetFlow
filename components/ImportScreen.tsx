@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { ApiError, upload } from "@/lib/client/api";
 import { formatDate } from "@/lib/client/format";
+import { fridayOnOrAfter, isDate, isFriday, todayIn } from "@/lib/domain/weeks";
 import { useKept } from "@/lib/client/save";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
@@ -15,13 +16,15 @@ type Preview = {
   fileName: string;
   rooms: { room: string; items: number; suggestedLabId: string | null }[];
   weeks: { sheet: string; weekEnding: string | null; dateNote: string | null; preparedBy: string | null; rows: number; skipped: number }[];
-  items: { room: string; item: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null }[];
+  items: { room: string; item: string; tag?: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null }[];
+  work?: { sheet: string; row: number; room: string; item: string; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; owner: string | null; ownerKnown: boolean; resolved: boolean }[];
+  workCount?: number;
   problems: { sheet: string; row: number | null; message: string }[];
   problemCount: number;
 };
-type Result = { created: number; existing: number; recorded: number; skipped: { sheet: string | null; room: string; item: string; reason: string }[]; weeks: { sheet: string; weekEnding: string }[]; note: string };
+type Result = { issuesRaised?: number; workRaised?: number; alreadyOpen?: number; created: number; existing: number; recorded: number; skipped: { sheet: string | null; room: string; item: string; reason: string }[]; weeks: { sheet: string; weekEnding: string }[]; note: string };
 type Stage = { readJob?: string; importJob?: string; rooms?: Record<string, string> };
-type Choices = { rooms: Record<string, string>; weeks: Record<string, { use: boolean; date: string }> };
+type Choices = { rooms: Record<string, string>; weeks: Record<string, { use: boolean; date: string }>; raise?: boolean };
 
 /** Bringing in the weekly-report workbooks the labs kept before: read first, look, then import. */
 export function ImportScreen({ job }: { job?: string }) {
@@ -49,7 +52,7 @@ export function ImportScreen({ job }: { job?: string }) {
       <header className="page-head">
         <div>
           <h1>Import a workbook</h1>
-          <p className="muted">For the weekly-report workbooks kept before Asset Management. The workbook is read first and nothing is saved until you have looked at what was found and chosen to import it.</p>
+          <p className="muted">For assets and weekly checks recorded in an Excel workbook: the one Asset Management makes for the purpose, or the weekly-report workbooks kept before it. The workbook is read first and nothing is saved until you have looked at what was found and chosen to import it.</p>
         </div>
         {(stage.value.readJob || stage.value.importJob) && !(importing.job && jobOpen(importing.job)) && (
           <button type="button" className="button quiet" onClick={() => stage.clear()}>
@@ -58,6 +61,7 @@ export function ImportScreen({ job }: { job?: string }) {
         )}
       </header>
 
+      {!stage.value.readJob && <TemplateCard />}
       {!stage.value.readJob && <UploadForm onStarted={(readJob) => stage.set({ readJob })} />}
 
       {stage.value.readJob && !preview && (
@@ -86,6 +90,57 @@ export function ImportScreen({ job }: { job?: string }) {
         </section>
       )}
     </div>
+  );
+}
+
+/** The workbook to fill in: its columns and lists are this system's own, and for a lab it comes with what the lab has. */
+function TemplateCard() {
+  const shell = useShell();
+  const [labId, setLabId] = useState("");
+  const [week, setWeek] = useState(() => fridayOnOrAfter(todayIn()));
+  const valid = isDate(week) && isFriday(week);
+  return (
+    <section className="card stack" aria-labelledby="import-template" data-testid="import-template">
+      <h2 id="import-template">Get a workbook to fill in</h2>
+      <p className="muted">Its columns are Asset Management&apos;s own fields and its lists are your lists as they are now. Choose a lab to have its assets listed, each with its asset ID, ready for the week&apos;s check.</p>
+      <div className="form-grid">
+        <div className="field">
+          <label className="label" htmlFor="template-lab">
+            Lab
+          </label>
+          <select id="template-lab" value={labId} onChange={(event) => setLabId(event.target.value)}>
+            <option value="">A blank workbook</option>
+            {shell.summary.labs.map((lab) => (
+              <option key={lab.id} value={lab.id}>
+                {lab.code} – {lab.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="template-week">
+            Week ending (a Friday)
+          </label>
+          <input id="template-week" type="date" value={week} onChange={(event) => setWeek(event.target.value)} aria-invalid={!valid || undefined} aria-describedby={valid ? undefined : "template-week-issue"} />
+          {!valid && (
+            <span className="error-text" id="template-week-issue" role="alert">
+              Reporting weeks end on a Friday.
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="actions">
+        {valid ? (
+          <a className="button" href={`/api/workbook-template?week=${week}${labId ? `&lab=${labId}` : ""}`} download>
+            Download the workbook
+          </a>
+        ) : (
+          <button type="button" className="button" disabled>
+            Download the workbook
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -123,7 +178,7 @@ function UploadForm({ onStarted }: { onStarted: (jobId: string) => void }) {
         void submit();
       }}
     >
-      <h2>1. Choose the workbook</h2>
+      <h2>1. Choose the filled-in workbook</h2>
       <div className="field">
         <label className="label" htmlFor="import-file">
           Excel workbook (.xlsx)
@@ -134,7 +189,7 @@ function UploadForm({ onStarted }: { onStarted: (jobId: string) => void }) {
           <input id="import-file" ref={input} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => setPicked(event.target.files?.[0] ?? null)} aria-describedby="import-file-hint" aria-invalid={Boolean(issue) || undefined} />
         )}
         <span className="hint" id="import-file-hint">
-          A workbook with weekly tabs that have the columns Room, Equipment / item, Quantity and Condition, and optionally an ITEM REGISTER tab. Up to 20 MB. Your copy is not changed.
+          The workbook from above, filled in, or an older one with weekly tabs that have the columns Room, Equipment / item, Quantity and Condition. Up to 20 MB. Your copy is not changed.
         </span>
         {issue && <span className="error-text" role="alert">{issue}</span>}
       </div>
@@ -155,6 +210,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
     rooms: Object.fromEntries(preview.rooms.map((room) => [room.room, room.suggestedLabId ?? ""])),
     // A tab is ticked only when the workbook is clear about its week. The others wait for a date from you.
     weeks: Object.fromEntries(preview.weeks.map((week) => [week.sheet, { use: Boolean(week.weekEnding), date: week.weekEnding ?? "" }])),
+    raise: true,
   });
   const [issue, setIssue] = useState<string | null>(null);
   const value = form.value;
@@ -162,6 +218,8 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
   const weeks = Object.fromEntries(Object.entries(value.weeks).filter(([, week]) => week.use).map(([sheet, week]) => [sheet, week.date]));
   const undated = Object.entries(value.weeks).filter(([, week]) => week.use && !week.date).map(([sheet]) => sheet);
   const toMake = preview.items.filter((item) => rooms[item.room]);
+  const raise = value.raise !== false;
+  const reported = (preview.work ?? []).filter((entry) => rooms[entry.room] && weeks[entry.sheet] !== undefined);
 
   return (
     <form
@@ -173,7 +231,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
         setIssue(null);
         if (Object.keys(rooms).length === 0) return setIssue("Say which lab at least one room is.");
         if (undated.length) return setIssue(`Enter the week-ending Friday for ${undated.join(", ")}, or untick ${undated.length === 1 ? "it" : "them"}.`);
-        void form.save<{ job: { id: string } }>("job.start", { kind: "workbook.import", payload: { fileId: preview.fileId, rooms, weeks } }, (started) => onStarted(started.job.id, rooms), () => undefined, (failure) => setIssue(failure.issues[0]?.message ?? failure.message));
+        void form.save<{ job: { id: string } }>("job.start", { kind: "workbook.import", payload: { fileId: preview.fileId, rooms, weeks, raise } }, (started) => onStarted(started.job.id, rooms), () => undefined, (failure) => setIssue(failure.issues[0]?.message ?? failure.message));
       }}
     >
       <section className="card stack" aria-labelledby="import-found">
@@ -261,7 +319,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
 
       <section className="card stack" aria-labelledby="import-items">
         <h2 id="import-items">5. Items</h2>
-        <p className="muted">An item the lab already has a record of (same name) is used as it is. A record is made for each of the others, with the quantity shown, marked as something the lab already had.</p>
+        <p className="muted">An item the lab already has a record of (the same asset ID, or the same name where the workbook gives no ID) is used as it is. A record is made for each of the others, with the quantity shown, marked as something the lab already had. Where the workbook gives no asset ID, the lab&apos;s next one is given; it can be changed on the record afterwards.</p>
         {toMake.length === 0 ? (
           <p className="muted">Choose a lab for a room to see its items.</p>
         ) : (
@@ -270,6 +328,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
               <tr>
                 <th scope="col">Room</th>
                 <th scope="col">Item</th>
+                <th scope="col">Asset ID</th>
                 <th scope="col">Register baseline</th>
                 <th scope="col">Most logged in a week</th>
                 <th scope="col">Quantity if a record is made</th>
@@ -278,9 +337,10 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
             </thead>
             <tbody>
               {toMake.map((item) => (
-                <tr key={`${item.room}|${item.item}`}>
+                <tr key={`${item.room}|${item.item}|${item.tag ?? ""}`}>
                   <td data-label="Room">{item.room}</td>
                   <td data-label="Item">{item.item}</td>
+                  <td data-label="Asset ID">{item.tag || "Given automatically"}</td>
                   <td data-label="Register baseline">{item.baseline ?? "Not in the register"}</td>
                   <td data-label="Most logged in a week">{item.largestWeek || "None"}</td>
                   <td data-label="Quantity if a record is made">
@@ -293,6 +353,47 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
             </tbody>
           </table>
         )}
+      </section>
+
+      <section className="card stack" aria-labelledby="import-work" data-testid="import-work">
+        <h2 id="import-work">6. Problems and work the workbook reports</h2>
+        <label className="check">
+          <input type="checkbox" checked={raise} onChange={(event) => form.set({ ...value, raise: event.target.checked })} /> Raise these as issues and work orders
+        </label>
+        <p className="muted">A problem the asset already has open, of the same type, is not raised again, and neither is unfinished work with the same title. Nothing is resolved or closed by an import. Rows the workbook marks as resolved raise nothing.</p>
+        {reported.length === 0 ? (
+          <p className="muted">{(preview.workCount ?? 0) === 0 ? "No row in this workbook reports a problem or asks for work." : "Choose a lab and a week to see what their rows report."}</p>
+        ) : (
+          <table className="plain-table">
+            <thead>
+              <tr>
+                <th scope="col">Tab and row</th>
+                <th scope="col">Item</th>
+                <th scope="col">Units</th>
+                <th scope="col">Issue</th>
+                <th scope="col">Work order</th>
+                <th scope="col">Owner</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reported.map((entry) => (
+                <tr key={`${entry.sheet}|${entry.row}`}>
+                  <td data-label="Tab and row">
+                    {entry.sheet}, row {entry.row}
+                  </td>
+                  <td data-label="Item">{entry.item}</td>
+                  <td data-label="Units">{entry.quantity}</td>
+                  <td data-label="Issue">
+                    {entry.resolved ? "Marked resolved in the workbook: nothing is raised" : entry.issueType ? `${entry.issueType}${entry.unknownFault ? ` (“${entry.fault}” matches no issue type; its words are kept in the summary)` : entry.fault && entry.fault.toLowerCase() !== entry.issueType.toLowerCase() ? ` (from “${entry.fault}”)` : ""}` : "None: the row asks for work only"}
+                  </td>
+                  <td data-label="Work order">{entry.resolved ? "" : entry.action ? `${entry.action}${entry.actionChoice ? ` (${entry.actionChoice})` : " (no action chosen: the words match none on the list)"}` : "None"}</td>
+                  <td data-label="Owner">{entry.resolved || !entry.action ? "" : entry.owner ? (entry.ownerKnown ? entry.owner : `${entry.owner} is not a person in Asset Management: kept in the description, no owner set`) : "None"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {(preview.workCount ?? 0) > (preview.work?.length ?? 0) && <p className="muted">The first {preview.work?.length} of {preview.workCount} are shown.</p>}
       </section>
 
       {issue && (
@@ -326,6 +427,18 @@ function ResultView({ result, rooms }: { result: Result; rooms: Record<string, s
         <div>
           <dt>Weekly results recorded</dt>
           <dd>{result.recorded}</dd>
+        </div>
+        <div>
+          <dt>Issues raised</dt>
+          <dd>{result.issuesRaised ?? 0}</dd>
+        </div>
+        <div>
+          <dt>Work orders raised</dt>
+          <dd>{result.workRaised ?? 0}</dd>
+        </div>
+        <div>
+          <dt>Already open, not raised again</dt>
+          <dd>{result.alreadyOpen ?? 0}</dd>
         </div>
         <div>
           <dt>Left out</dt>

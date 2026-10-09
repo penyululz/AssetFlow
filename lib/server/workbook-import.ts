@@ -3,16 +3,22 @@
  *
  *  workbook.read    Reads the file and says what is in it and what cannot be used. Changes nothing.
  *  workbook.import  After an administrator has said which room is which lab and which Friday each tab is
- *                   for: makes a record for each item the lab does not have yet, and records each tab's
- *                   results in that week's inspection.
+ *                   for: makes a record for each item the lab does not have yet, records each tab's
+ *                   results in that week's inspection, and raises the problems and the work its rows report.
  *
  * What the import will not do:
  *  - change or overwrite anything that exists: an item already recorded is used as it is, a result already
- *    recorded for a week is left alone, and a week that has been submitted is not touched;
- *  - submit anything: imported weeks are drafts for a person to review and submit;
+ *    recorded for a week is left alone, a week that has been submitted is not touched, and a problem or a
+ *    piece of work that is already open is not raised again;
+ *  - submit, resolve or close anything: imported weeks are drafts for a person to review and submit;
  *  - guess: a row that cannot be used is skipped and listed with the reason.
  * Every write goes through the ordinary save path under an identity derived from the job and the step, so
  * a job that is interrupted and resumed never does a step twice.
+ *
+ * Asset IDs. A register row that gives one asset ID is one particular record, found by that ID or made with
+ * it. A row that gives none gets the lab's next ID automatically, as any new record does; either can be
+ * changed afterwards on the record itself. An ID on a weekly row identifies a record only when the register
+ * (or, for something the register does not list, the row itself) says which record it is.
  */
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -26,13 +32,18 @@ import { fileBytes, requireFileRead } from "./files";
 import { getWeek, type WeekView } from "./inspections";
 import { registerJob } from "./jobs";
 import type { EnsureItemResult } from "./actions/import-item";
+import type { EnsureWorkResult } from "./actions/import-work";
 import { executeMutation, lookupMutation } from "./mutations";
-import { readWorkbook, type EntryRow, type Workbook } from "./workbook";
+import { readWorkbook, type EntryRow, type RegisterRow, type Workbook } from "./workbook";
+import { loadLists, mapRow, productTypeOf, type Lists, type Mapped } from "./workbook-map";
 
 const isUuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const lower = (text: string) => text.toLowerCase();
-/** A room and an item as one key. Encoded as a list, so "Lab|A" + "B" and "Lab" + "A|B" can never be the same key. */
-const pairKey = (room: string, item: string) => JSON.stringify([lower(room), lower(item)]);
+/**
+ * A room and an item, and its asset ID if it has its own, as one key. Encoded as a list, so "Lab|A" + "B" and
+ * "Lab" + "A|B" can never be the same key. Without an asset ID the key is the one it has always been.
+ */
+const pairKey = (room: string, item: string, tag = "") => JSON.stringify(tag ? [lower(room), lower(item), lower(tag)] : [lower(room), lower(item)]);
 const addDays = (date: string, days: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + days * 86_400_000).toISOString().slice(0, 10);
 
 /** A request identity that is the same every time the same step of the same job is run. */
@@ -52,29 +63,75 @@ async function workbookOf(db: Db, actor: Actor, fileId: string): Promise<{ book:
   }
 }
 
-/** How many of each item a room has, as far as the workbook says: the register's baseline, or the most any one week logged if that is more. */
-function itemsOf(book: Workbook, sheets?: Set<string>) {
-  const found = new Map<string, { room: string; item: string; type: string | null; model: string | null; baseline: number | null; largestWeek: number; since: string | null; inRegister: boolean }>();
-  const at = (room: string, item: string) => {
-    const id = pairKey(room, item);
-    if (!found.has(id)) found.set(id, { room, item, type: null, model: null, baseline: null, largestWeek: 0, since: null, inRegister: false });
+type Spec = {
+  room: string; item: string; tag: string; type: string | null; model: string | null; baseline: number | null; largestWeek: number; since: string | null; inRegister: boolean; quantity: number;
+  detail: Pick<RegisterRow, "kind" | "serial" | "location" | "teachingUse" | "notes" | "ipAddress" | "specs" | "unitText"> | null;
+};
+
+/**
+ * What the workbook says each lab has, and which record each weekly row is about.
+ * How many of each: the register's baseline, or the most any one week logged if that is more.
+ */
+function planOf(book: Workbook, sheets?: Set<string>) {
+  const found = new Map<string, Omit<Spec, "quantity">>();
+  const at = (room: string, item: string, tag = "") => {
+    const id = pairKey(room, item, tag);
+    if (!found.has(id)) found.set(id, { room, item, tag, type: null, model: null, baseline: null, largestWeek: 0, since: null, inRegister: false, detail: null });
     return found.get(id)!;
   };
+  // Names the register lists unit by unit (every row with its own asset ID) and names it lists as a quantity.
+  const tagged = new Map<string, Set<string>>();
+  const untagged = new Set<string>();
   for (const row of book.register) {
     if (!row.active) continue;
-    const entry = at(row.room, row.item);
-    Object.assign(entry, { type: row.type, model: row.model, baseline: (entry.baseline ?? 0) + (row.baseline ?? 0) || row.baseline, since: row.since, inRegister: true });
+    const name = pairKey(row.room, row.item);
+    if (row.assetId) tagged.set(name, (tagged.get(name) ?? new Set()).add(lower(row.assetId)));
+    else untagged.add(name);
+    const entry = at(row.room, row.item, row.assetId ?? "");
+    const baseline = row.assetId ? (row.baseline ?? 1) : row.baseline;
+    Object.assign(entry, { type: row.type, model: row.model, baseline: (entry.baseline ?? 0) + (baseline ?? 0) || baseline, since: row.since, inRegister: true, detail: row });
   }
-  for (const week of book.weeks) {
-    if (sheets && !sheets.has(week.sheet)) continue;
+  const weeks = book.weeks.filter((week) => !sheets || sheets.has(week.sheet));
+  // Something the register does not list at all, that the weekly tabs always give the same single asset ID and never more than one of: that ID is its own.
+  const loose = new Map<string, { ids: Set<string>; most: number; id: string }>();
+  for (const week of weeks) {
     const totals = new Map<string, number>();
-    for (const row of week.rows) totals.set(pairKey(row.room, row.item), (totals.get(pairKey(row.room, row.item)) ?? 0) + row.quantity);
     for (const row of week.rows) {
-      const entry = at(row.room, row.item);
-      entry.largestWeek = Math.max(entry.largestWeek, totals.get(pairKey(row.room, row.item))!);
+      const name = pairKey(row.room, row.item);
+      if (tagged.has(name) || untagged.has(name)) continue;
+      totals.set(name, (totals.get(name) ?? 0) + row.quantity);
+      const entry = loose.get(name) ?? { ids: new Set<string>(), most: 0, id: "" };
+      entry.ids.add(lower(row.assetId ?? ""));
+      if (row.assetId) entry.id = row.assetId;
+      loose.set(name, entry);
+    }
+    for (const [name, total] of totals) loose.get(name)!.most = Math.max(loose.get(name)!.most, total);
+  }
+  /** The asset ID that says which record a weekly row is about, "" for the record held as a quantity, or null when the row cannot be placed. */
+  const tagOf = (row: EntryRow): string | null => {
+    const name = pairKey(row.room, row.item);
+    if (row.assetId && tagged.get(name)?.has(lower(row.assetId))) return row.assetId;
+    if (untagged.has(name)) return "";
+    if (tagged.has(name)) return null; // listed unit by unit, and this row does not say which unit
+    const own = loose.get(name);
+    return own && own.ids.size === 1 && own.most === 1 && own.id ? own.id : "";
+  };
+  for (const week of weeks) {
+    const totals = new Map<string, number>();
+    const placed = week.rows.map((row) => ({ row, tag: tagOf(row) })).filter((entry): entry is { row: EntryRow; tag: string } => entry.tag !== null);
+    for (const { row, tag } of placed) totals.set(pairKey(row.room, row.item, tag), (totals.get(pairKey(row.room, row.item, tag)) ?? 0) + row.quantity);
+    for (const { row, tag } of placed) {
+      const entry = at(row.room, row.item, tag);
+      entry.largestWeek = Math.max(entry.largestWeek, totals.get(pairKey(row.room, row.item, tag))!);
     }
   }
-  return [...found.values()].map((entry) => ({ ...entry, quantity: Math.max(entry.baseline ?? 0, entry.largestWeek) })).sort((a, b) => a.room.localeCompare(b.room) || a.item.localeCompare(b.item));
+  const items: Spec[] = [...found.values()].map((entry) => ({ ...entry, quantity: Math.max(entry.baseline ?? 0, entry.largestWeek) })).sort((a, b) => a.room.localeCompare(b.room) || a.item.localeCompare(b.item) || a.tag.localeCompare(b.tag));
+  return { items, tagOf };
+}
+
+/** The rows of one tab that report a problem or ask for work, with what each will be recorded as. Rows the workbook marks as dealt with are listed too, and raise nothing. */
+function workOf(week: { rows: EntryRow[] }, lists: Lists) {
+  return week.rows.map((row) => ({ row, mapped: mapRow(row, lists) })).filter(({ mapped }) => mapped.issueType || mapped.workTitle);
 }
 
 // ---- workbook.read ------------------------------------------------------------
@@ -84,8 +141,11 @@ export type WorkbookPreview = {
   fileName: string;
   rooms: { room: string; items: number; suggestedLabId: string | null }[];
   weeks: { sheet: string; weekEnding: string | null; dateNote: string | null; nameDate: string | null; statedDate: string | null; checkedDates: string[]; preparedBy: string | null; rows: number; skipped: number }[];
-  /** `since` is the date the register gives for the item, if it gives one. Without it, a new record starts with the first imported week that lists the item, as an assumption. */
-  items: { room: string; item: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null }[];
+  /** `since` is the date the register gives for the item, if it gives one. Without it, a new record starts with the first imported week that lists the item, as an assumption. `tag` is its asset ID if the workbook gives one; "" means the lab's next ID is given automatically. */
+  items: { room: string; item: string; tag: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null }[];
+  /** What the fault and action columns will be recorded as. Nothing is raised for a row the workbook marks as resolved. */
+  work: { sheet: string; row: number; room: string; item: string; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; owner: string | null; ownerKnown: boolean; resolved: boolean }[];
+  workCount: number;
   problems: { sheet: string; row: number | null; message: string }[];
   problemCount: number;
 };
@@ -105,16 +165,30 @@ registerJob<{ fileId: string }, never>("workbook.read", {
     await progress({ done: 0, total: 1, message: "Reading the workbook." });
     const { book, name } = await workbookOf(db, actor, payload.fileId);
     const labs = rows<{ id: string; code: string; name: string }>(await db.execute(sql`select id, code, name from labs where archived_at is null`));
-    const items = itemsOf(book);
+    const lists = await loadLists(db);
+    const { items, tagOf } = planOf(book);
     // A tab that lists an item for a week before the date the register says it was added: both cannot be right.
     const problems = [...book.problems];
+    const work: WorkbookPreview["work"] = [];
     for (const week of book.weeks) {
+      for (const row of week.rows) {
+        if (tagOf(row) === null) problems.push({ sheet: week.sheet, row: row.row, message: `${row.item}: the register lists these one by one, each with its asset ID, but this row does not give one of those IDs. It is left out: give each unit its own row with its asset ID.` });
+      }
+      for (const { row, mapped } of workOf(week, lists)) {
+        work.push({
+          sheet: week.sheet, row: row.row, room: row.room, item: row.item, quantity: row.quantity, fault: row.fault, issueType: mapped.issueType?.label ?? null, unknownFault: mapped.unknownFault,
+          action: mapped.workTitle, actionChoice: mapped.action?.label ?? null, owner: row.owner, ownerKnown: Boolean(mapped.owner), resolved: mapped.resolved,
+        });
+      }
       if (!week.weekEnding) continue;
       const seen = new Set<string>();
       for (const row of week.rows) {
-        const spec = items.find((item) => pairKey(item.room, item.item) === pairKey(row.room, row.item));
-        if (!spec?.since || seen.has(pairKey(row.room, row.item)) || spec.since <= week.weekEnding) continue;
-        seen.add(pairKey(row.room, row.item));
+        const tag = tagOf(row);
+        if (tag === null) continue;
+        const id = pairKey(row.room, row.item, tag);
+        const spec = items.find((item) => pairKey(item.room, item.item, item.tag) === id);
+        if (!spec?.since || seen.has(id) || spec.since <= week.weekEnding) continue;
+        seen.add(id);
         problems.push({ sheet: week.sheet, row: row.row, message: `${row.item}: the register says it was added on ${spec.since}, after this week. A new record would start on the register's date, so this week's result for it would not be imported. Correct the register or the tab if that is wrong.` });
       }
     }
@@ -124,7 +198,9 @@ registerJob<{ fileId: string }, never>("workbook.read", {
       // A lab is suggested only when its code or its name is exactly the room's name. The administrator still confirms it.
       rooms: book.rooms.map((room) => ({ room, items: items.filter((item) => item.room === room).length, suggestedLabId: labs.find((lab) => lower(lab.code) === lower(room) || lower(lab.name) === lower(room))?.id ?? null })),
       weeks: book.weeks.map(({ rows: entries, ...week }) => ({ ...week, rows: entries.length })),
-      items: items.map(({ model: _model, ...item }) => item),
+      items: items.map(({ model: _model, detail: _detail, ...item }) => item),
+      work: work.slice(0, 300),
+      workCount: work.length,
       problems: problems.slice(0, 300),
       problemCount: problems.length,
     };
@@ -134,19 +210,26 @@ registerJob<{ fileId: string }, never>("workbook.read", {
 
 // ---- workbook.import ----------------------------------------------------------
 
-type ImportPayload = { fileId: string; rooms: Record<string, string>; weeks: Record<string, string> };
+/** `raise`: whether the problems and work the rows report are raised as issues and work orders. Absent on jobs begun before that existed, which did not. */
+type ImportPayload = { fileId: string; rooms: Record<string, string>; weeks: Record<string, string>; raise?: boolean };
 type Skipped = { sheet: string | null; room: string; item: string; reason: string };
 /** `v` is the format of the step identities. A job begun under an older format keeps it when it is resumed, so its finished steps are still recognised. */
 /**
  * `planVersion` says which reading of the workbook the step list, and so the number in `next`, belongs to. It
  * goes up whenever the reader or the order of steps changes what the list contains (version 1: merged cells
- * are read for every row they cover).
+ * are read for every row they cover; version 2: asset IDs identify records, and problems and work are steps).
  */
-const PLAN_VERSION = 1;
-type ImportState = { planVersion?: number; v?: number; next: number; created: number; existing: number; recorded: number; skipped: Skipped[]; items?: Record<string, string> };
+const PLAN_VERSION = 2;
+type ImportState = {
+  planVersion?: number; v?: number; next: number; created: number; existing: number; recorded: number; skipped: Skipped[]; items?: Record<string, string>;
+  issuesRaised?: number; workRaised?: number; alreadyOpen?: number;
+};
 export type ImportResult = Omit<ImportState, "next" | "v" | "items" | "planVersion"> & { weeks: { sheet: string; weekEnding: string }[]; note: string };
 
-type Step = { kind: "item"; room: string; item: string } | { kind: "result"; sheet: string; room: string; item: string };
+type Step =
+  | { kind: "item"; room: string; item: string; tag: string }
+  | { kind: "result"; sheet: string; room: string; item: string; tag: string }
+  | { kind: "work"; sheet: string; room: string; item: string; tag: string; group: string };
 
 registerJob<ImportPayload, ImportState>("workbook.import", {
   title: (payload) => `Importing a workbook: ${Object.keys(payload.weeks).length} ${Object.keys(payload.weeks).length === 1 ? "week" : "weeks"}`,
@@ -170,7 +253,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
       if (addDays(date, -6) > today) throw validation([{ path: "weeks", message: `${sheet}: that week has not started yet.` }]);
     }
     if (new Set(Object.values(weeks)).size !== Object.keys(weeks).length) throw validation([{ path: "weeks", message: "Two tabs cannot be imported as the same week. Give each its own Friday, or leave one out." }]);
-    return { payload: { fileId: source.fileId, rooms, weeks } };
+    return { payload: { fileId: source.fileId, rooms, weeks, raise: source.raise !== false } };
   },
 
   async run({ db, id, actor, payload, state, progress, guard }) {
@@ -178,17 +261,46 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     const sheets = new Set(Object.keys(payload.weeks));
     const unknown = [...sheets].filter((sheet) => !book.weeks.some((week) => week.sheet === sheet));
     if (unknown.length) throw new AppError(409, "WORKBOOK_CHANGED", `The workbook has no tab called ${unknown.join(", ")}. Read the workbook again.`);
-    const wanted = itemsOf(book, sheets).filter((item) => payload.rooms[item.room]);
+    const plan = planOf(book, sheets);
+    const wanted = plan.items.filter((item) => payload.rooms[item.room]);
     const chosen = book.weeks.filter((week) => sheets.has(week.sheet)).sort((a, b) => payload.weeks[a.sheet]!.localeCompare(payload.weeks[b.sheet]!));
+    const lists = await loadLists(db);
+    const today = rows<{ today: string }>(await db.execute(sql`select to_char((now() at time zone 'Asia/Kuala_Lumpur')::date, 'YYYY-MM-DD') as today`))[0]!.today;
 
-    // The whole job as a fixed list of steps: first the items, then each week's results, in date order.
-    const steps: Step[] = wanted.map((item): Step => ({ kind: "item", room: item.room, item: item.item }));
+    // The rows of a tab that are about one record, and what each of them reports.
+    const rowsOf = (sheet: string, key: string) => chosen.find((week) => week.sheet === sheet)!.rows.filter((row) => payload.rooms[row.room] && plan.tagOf(row) !== null && pairKey(row.room, row.item, plan.tagOf(row)!) === key);
+    // Rows that report the same problem and ask for the same work are one step: the problem is raised once, for all the units they cover.
+    const groupOfWork = (mapped: Mapped) => JSON.stringify([mapped.issueType?.id ?? "", lower(mapped.workTitle ?? "")]);
+
+    // The whole job as a fixed list of steps: first the items, then each week's results, then what each week reports, in date order.
+    const steps: Step[] = wanted.map((item): Step => ({ kind: "item", room: item.room, item: item.item, tag: item.tag }));
+    const unplaced: Skipped[] = [];
     for (const week of chosen) {
       const seen = new Set<string>();
       for (const row of week.rows) {
-        if (!payload.rooms[row.room] || seen.has(pairKey(row.room, row.item))) continue;
-        seen.add(pairKey(row.room, row.item));
-        steps.push({ kind: "result", sheet: week.sheet, room: row.room, item: row.item });
+        if (!payload.rooms[row.room]) continue;
+        const tag = plan.tagOf(row);
+        if (tag === null) {
+          unplaced.push({ sheet: week.sheet, room: row.room, item: row.item, reason: `Row ${row.row}: the register lists these one by one, each with its asset ID, and this row does not give one of them.` });
+          continue;
+        }
+        if (seen.has(pairKey(row.room, row.item, tag))) continue;
+        seen.add(pairKey(row.room, row.item, tag));
+        steps.push({ kind: "result", sheet: week.sheet, room: row.room, item: row.item, tag });
+      }
+    }
+    if (payload.raise) {
+      for (const week of chosen) {
+        const seen = new Set<string>();
+        for (const { row, mapped } of workOf(week, lists)) {
+          const tag = payload.rooms[row.room] ? plan.tagOf(row) : null;
+          if (tag === null || mapped.resolved) continue;
+          const group = groupOfWork(mapped);
+          const step = JSON.stringify([pairKey(row.room, row.item, tag), group]);
+          if (seen.has(step)) continue;
+          seen.add(step);
+          steps.push({ kind: "work", sheet: week.sheet, room: row.room, item: row.item, tag, group });
+        }
       }
     }
     // Progress saved against an earlier reading of the workbook counts steps of a different list. Carrying on from
@@ -197,15 +309,19 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     if (state && state.next > 0 && state.planVersion !== PLAN_VERSION) {
       throw new AppError(409, "IMPORT_REVIEW_REQUIRED", "This import was interrupted under an earlier version, which read the workbook differently, so its saved place no longer points at the right step. It has been stopped and nothing more was written. Start a new import of the same workbook: what is already recorded is kept and is not repeated.");
     }
-    const now: ImportState = state ?? { v: 2, next: 0, created: 0, existing: 0, recorded: 0, skipped: [], items: {} };
+    const now: ImportState = state ?? { v: 2, next: 0, created: 0, existing: 0, recorded: 0, skipped: [...unplaced], items: {}, issuesRaised: 0, workRaised: 0, alreadyOpen: 0 };
     now.planVersion = PLAN_VERSION;
     now.items ??= {};
+    now.issuesRaised ??= 0;
+    now.workRaised ??= 0;
+    now.alreadyOpen ??= 0;
     // Step identities. Format 2 encodes each part separately; format 1 (jobs begun before it) joined them with ":".
+    // A record with its own asset ID has the ID in its identity; one without has the identity it always had.
     const v2 = (now.v ?? 1) >= 2;
-    const itemKey = (room: string, item: string) => (v2 ? JSON.stringify(["item", lower(room), lower(item)]) : `item:${lower(room)}:${lower(item)}`);
-    const resultKey = (sheet: string, room: string, item: string) => (v2 ? JSON.stringify(["result", sheet, lower(room), lower(item)]) : `result:${sheet}:${lower(room)}:${lower(item)}`);
+    const itemKey = (room: string, item: string, tag = "") => (v2 ? JSON.stringify(["item", lower(room), lower(item), ...(tag ? [lower(tag)] : [])]) : `item:${lower(room)}:${lower(item)}`);
+    const resultKey = (sheet: string, room: string, item: string, tag = "") => (v2 ? JSON.stringify(["result", sheet, lower(room), lower(item), ...(tag ? [lower(tag)] : [])]) : `result:${sheet}:${lower(room)}:${lower(item)}`);
     if (!v2) {
-      const keys = steps.map((step) => (step.kind === "item" ? itemKey(step.room, step.item) : resultKey(step.sheet, step.room, step.item)));
+      const keys = steps.map((step) => (step.kind === "item" ? itemKey(step.room, step.item) : step.kind === "result" ? resultKey(step.sheet, step.room, step.item) : JSON.stringify(step)));
       if (new Set(keys).size !== keys.length) throw new AppError(409, "IMPORT_REVIEW_REQUIRED", "This import was begun by an earlier version and two of its steps cannot be told apart. It has been stopped. Start a new import of the workbook: what is already recorded is kept and not repeated.");
     }
     // Every write is one transaction that first holds the job (this worker still owns it, and it has not been asked
@@ -230,22 +346,31 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
 
     for (let index = now.next; index < steps.length; index++) {
       const step = steps[index]!;
-      const skip = (reason: string) => now.skipped.push({ sheet: step.kind === "result" ? step.sheet : null, room: step.room, item: step.item, reason });
+      const skip = (reason: string) => now.skipped.push({ sheet: step.kind === "item" ? null : step.sheet, room: step.room, item: step.tag ? `${step.item} (${step.tag})` : step.item, reason });
       const labId = payload.rooms[step.room]!;
-      const pair = pairKey(step.room, step.item);
+      const pair = pairKey(step.room, step.item, step.tag);
+      // The record found or made by this item's own step. A job begun before that was remembered looks it up again.
+      const recordOf = async (key: string) => now.items![pair] ?? ((await save("import.ensureItem", { labId, name: step.item, create: null, tag: step.tag || undefined }, `find:${key}`)) as EnsureItemResult).itemId;
 
       if (step.kind === "item") {
-        const spec = wanted.find((item) => pairKey(item.room, item.item) === pair)!;
+        const spec = wanted.find((item) => pairKey(item.room, item.item, item.tag) === pair)!;
         // When the record starts: the register's date if it gives one. Otherwise the first imported week that lists
         // THIS item, as an assumption. Never a week that only lists other things.
-        const firstSeen = chosen.filter((week) => week.rows.some((row) => pairKey(row.room, row.item) === pair)).map((week) => addDays(payload.weeks[week.sheet]!, -6)).sort()[0];
+        const firstSeen = chosen.filter((week) => week.rows.some((row) => plan.tagOf(row) !== null && pairKey(row.room, row.item, plan.tagOf(row)!) === pair)).map((week) => addDays(payload.weeks[week.sheet]!, -6)).sort()[0];
         const since = spec.since ?? firstSeen;
+        const detail = spec.detail;
+        const productType = productTypeOf(spec.type, lists);
         const create =
           spec.quantity < 1
             ? null
             : {
-                kind: "equipment", tracking: spec.quantity > 1 ? "group" : "individual", quantity: spec.quantity > 1 ? spec.quantity : undefined, model: spec.model ?? undefined, inLabSince: since,
-                notes: `Record made by importing "${name}".${spec.type ? ` Equipment type in the workbook: ${spec.type}.` : ""}${spec.baseline !== null && spec.largestWeek > spec.baseline ? ` The register's baseline was ${spec.baseline}; one week logged ${spec.largestWeek}.` : ""}${spec.since ? "" : " The date it has been in the lab since is assumed from the first imported week that lists it."}`,
+                kind: detail?.kind ?? "equipment", tracking: spec.quantity > 1 ? "group" : "individual", quantity: spec.quantity > 1 ? spec.quantity : undefined, model: spec.model ?? undefined, inLabSince: since,
+                // Its asset ID, when the workbook gives one. Without one the lab's next ID is given, as for any new record.
+                tag: spec.tag || undefined,
+                productTypeId: productType?.id,
+                serial: detail?.serial ?? undefined, location: detail?.location ?? undefined, teachingUse: detail?.teachingUse ?? undefined, ipAddress: detail?.ipAddress ?? undefined,
+                specs: detail && Object.keys(detail.specs).length ? detail.specs : undefined,
+                notes: `Record made by importing "${name}".${spec.type ? ` Equipment type in the workbook: ${spec.type}.` : ""}${spec.baseline !== null && spec.largestWeek > spec.baseline ? ` The register's baseline was ${spec.baseline}; one week logged ${spec.largestWeek}.` : ""}${spec.since ? "" : " The date it has been in the lab since is assumed from the first imported week that lists it."}${detail?.unitText ? ` Unit IDs in the workbook: ${detail.unitText}.` : ""}${detail?.notes ? ` ${detail.notes}` : ""}`.slice(0, 2000),
               };
         // Looking and making are one step, in one transaction, behind a guard on this lab and name.
         let ensured: EnsureItemResult | null = null;
@@ -260,7 +385,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
               throw new AppError(409, "IMPORT_REVIEW_REQUIRED", `This import was begun by an earlier version, and its saved step for ${step.item} in ${step.room} does not match the workbook as it is read now. It has been stopped so nothing is recorded against the wrong item. Start a new import of the workbook: what is already recorded is kept and not repeated.`);
             }
             ensured = { itemId: made.id, created: true, matches: 0 };
-          } else ensured = (await save("import.ensureItem", { labId, name: step.item, create }, itemKey(step.room, step.item))) as EnsureItemResult;
+          } else ensured = (await save("import.ensureItem", { labId, name: step.item, create, tag: step.tag || undefined }, itemKey(step.room, step.item, step.tag))) as EnsureItemResult;
         } catch (error) {
           // A name or a value the ordinary add-item rules refuse: this item is left out and the rest carries on.
           if (!(error instanceof AppError) || error.code !== "VALIDATION") throw error;
@@ -270,14 +395,14 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
         if (!ensured) continueStep();
         else if (ensured.created) now.created++;
         else if (ensured.itemId) now.existing++;
+        else if (ensured.conflict) skip(`${ensured.conflict} No record was made.`);
         else if (ensured.matches > 1) skip(noRecord(ensured.matches));
         else skip("The workbook gives no quantity for it, so no record was made.");
-      } else {
-        const key = resultKey(step.sheet, step.room, step.item);
+      } else if (step.kind === "result") {
+        const key = resultKey(step.sheet, step.room, step.item, step.tag);
         const sheet = chosen.find((week) => week.sheet === step.sheet)!;
-        const entries = sheet.rows.filter((row) => pairKey(row.room, row.item) === pair);
-        // The record found or made by this item's own step. A job begun before that was remembered looks it up again.
-        const recordId = now.items[pair] ?? ((await save("import.ensureItem", { labId, name: step.item, create: null }, `find:${key}`)) as EnsureItemResult).itemId;
+        const entries = rowsOf(step.sheet, pair);
+        const recordId = await recordOf(key);
         if (await already(key)) now.recorded++;
         else if (!recordId) skip("There is no single record of it in that lab.");
         else {
@@ -295,9 +420,46 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
             now.recorded++;
           }
         }
+      } else {
+        // What the rows of this tab report about this record: a problem, work to be done, or both.
+        const key = JSON.stringify(["work", step.sheet, lower(step.room), lower(step.item), lower(step.tag), step.group]);
+        const sheet = chosen.find((week) => week.sheet === step.sheet)!;
+        const reported = rowsOf(step.sheet, pair).map((row) => ({ row, mapped: mapRow(row, lists) })).filter(({ mapped }) => !mapped.resolved && (mapped.issueType || mapped.workTitle));
+        const mine = reported.filter(({ mapped }) => groupOfWork(mapped) === step.group);
+        const first = mine[0];
+        const recordId = first ? await recordOf(key) : null;
+        if (!first) continueStep();
+        else if (!recordId) skip("It reports a problem, but there is no single record of it in that lab to raise it against.");
+        else {
+          const { row, mapped } = first;
+          const origin = `From "${name}", tab ${sheet.sheet}, row ${mine.map((entry) => entry.row.row).join(", ")}.`;
+          // The problem covers every unit the tab reports with this issue type, whatever work each row asks for.
+          const affected = reported.filter((entry) => entry.mapped.issueType?.id === mapped.issueType?.id).reduce((sum, entry) => sum + entry.row.quantity, 0);
+          const noticed = [row.dateChecked, payload.weeks[step.sheet]!, today].find((date): date is string => Boolean(date) && date! <= today)!;
+          const summary = `${row.fault ?? ""}${row.remarks ? `${row.fault ? ": " : ""}${row.remarks}` : ""}`.trim() || mapped.issueType?.label || "";
+          const said = [row.remarks, row.owner && !mapped.owner ? `Owner in the workbook: ${row.owner}.` : null, row.status ? `Status in the workbook: ${row.status}.` : null, origin].filter(Boolean).join(" ");
+          const body = {
+            itemId: recordId,
+            issue: mapped.issueType ? { summary: `${summary.slice(0, 220)} (${origin})`.slice(0, 300), issueTypeIds: [mapped.issueType.id], affectedQuantity: affected, firstIdentified: noticed } : null,
+            work: mapped.workTitle && mapped.priority ? { title: mapped.workTitle, description: said.slice(0, 2000), actionIds: mapped.action ? [mapped.action.id] : [], priorityId: mapped.priority.id, ownerId: mapped.owner?.id ?? null, dueDate: row.targetDate, requiresTest: false } : null,
+          };
+          try {
+            if (!body.issue && !body.work) continueStep();
+            else {
+              const raised = (await save("import.ensureWork", body, key)) as EnsureWorkResult;
+              if (raised.issueCreated) now.issuesRaised++;
+              if (raised.workCreated) now.workRaised++;
+              if ((raised.issueId && !raised.issueCreated) || (raised.workOrderId && !raised.workCreated)) now.alreadyOpen++;
+            }
+          } catch (error) {
+            // More units than the record holds, or a date the ordinary rules refuse: this one is left out and said.
+            if (!(error instanceof AppError) || error.code !== "VALIDATION") throw error;
+            skip(`What it reports could not be raised: ${error.issues[0]?.message ?? error.message}`);
+          }
+        }
       }
       now.next = index + 1;
-      await progress({ done: now.next, total: steps.length, message: step.kind === "item" ? "Making records for items the labs do not have yet." : `Recording the week ending ${payload.weeks[step.sheet]}.`, state: now });
+      await progress({ done: now.next, total: steps.length, message: step.kind === "item" ? "Making records for items the labs do not have yet." : step.kind === "result" ? `Recording the week ending ${payload.weeks[step.sheet]}.` : "Raising the problems and work the workbook reports.", state: now });
     }
     const { next: _next, v: _v, items: _items, planVersion: _plan, ...totals } = now;
     const result: ImportResult = {
@@ -309,7 +471,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
   },
 });
 /** One workbook row as one group of a result, saying where it came from. */
-export function groupOf(entry: EntryRow, file: string, sheet: string, preparedBy: string | null) {
+export function groupOf(entry: Pick<EntryRow, "row" | "quantity" | "presence" | "condition" | "note" | "dateChecked">, file: string, sheet: string, preparedBy: string | null) {
   // Where it came from always keeps the tab, the row and the date; a long file name or name of the person gives way.
   const short = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
   const where = (name: string, by: string | null) => `Imported from "${name}", tab ${sheet}, row ${entry.row}${entry.dateChecked ? `; checked ${entry.dateChecked}` : ""}${by ? ` by ${by}` : ""}.`;
@@ -317,6 +479,6 @@ export function groupOf(entry: EntryRow, file: string, sheet: string, preparedBy
   let origin = where(file, preparedBy);
   if (origin.length > room) origin = where(short(file, Math.max(12, file.length - (origin.length - room))), preparedBy ? short(preparedBy, 24) : null);
   if (origin.length > room) origin = where(short(file, 12), preparedBy ? short(preparedBy, 24) : null);
-  return { quantity: entry.quantity, presence: entry.presence, condition: entry.condition, // The row's own words are kept whole (the reader has already limited them); where it came from gives way if the two do not fit.
-    note: `${origin} ${entry.note}`.trim().slice(0, 500) };
+  // The row's own words are kept whole (the reader has already limited them).
+  return { quantity: entry.quantity, presence: entry.presence, condition: entry.condition, note: `${origin} ${entry.note}`.trim().slice(0, 500) };
 }

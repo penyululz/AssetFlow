@@ -10,6 +10,7 @@ import { parseNotificationRead, runNotificationRead } from "./attention";
 import { parseCustomFieldCreate, parseCustomFieldRef, parseCustomFieldUpdate, runCustomFieldArchive, runCustomFieldCreate, runCustomFieldUpdate } from "./custom-fields";
 import "./job-kinds";
 import { parseEnsureItem, runEnsureItem } from "./actions/import-item";
+import { parseEnsureWork, runEnsureWork } from "./actions/import-work";
 import { parseJobRef, parseJobStart, runJobCancel, runJobStart } from "./jobs";
 import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceCreate, runPlaceUpdate } from "./places";
 import { parseSettings, runSettingsUpdate } from "./settings";
@@ -103,6 +104,7 @@ const handlers: Record<string, Handler<unknown>> = {
   "place.archive": define({ parse: parsePlaceRef, run: runPlaceArchive }),
   "item.place": define({ parse: parseItemPlace, run: runItemPlace }),
   "import.ensureItem": define({ parse: parseEnsureItem, run: runEnsureItem }),
+  "import.ensureWork": define({ parse: parseEnsureWork, run: runEnsureWork }),
   "job.start": define({ parse: parseJobStart, run: runJobStart }),
   "job.cancel": define({ parse: parseJobRef, run: runJobCancel }),
   "customField.create": define({ parse: parseCustomFieldCreate, run: runCustomFieldCreate }),

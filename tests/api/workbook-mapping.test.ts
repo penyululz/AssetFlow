@@ -1,0 +1,308 @@
+/**
+ * Importing a workbook made to match Asset Management: asset IDs that identify records (given, or issued
+ * automatically, and changeable afterwards), and the fault and action columns raised as issues and work
+ * orders, once.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import ExcelJS from "exceljs";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import type { Actor } from "@/lib/server/auth";
+import { storeFile } from "@/lib/server/files";
+import { getWeek } from "@/lib/server/inspections";
+import "@/lib/server/job-kinds";
+import { getJob, kick, type Job } from "@/lib/server/jobs";
+import { assetIdOf, readWorkbook } from "@/lib/server/workbook";
+import type { ImportResult, WorkbookPreview } from "@/lib/server/workbook-import";
+import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+
+let t: TestDb;
+let lab: string;
+let other: string;
+let faris: Actor;
+let dir: string;
+
+const day = (date: string) => new Date(`${date}T00:00:00Z`);
+const REGISTER = ["Lab", "Item", "Asset ID", "Kind", "Product type", "Brand / model", "Serial number", "Quantity", "Location", "In lab since", "Active", "CPU", "RAM", "IP address", "Notes"];
+const WEEK = ["Lab", "Item", "Asset ID", "Quantity", "Availability", "Condition", "Date checked", "Issue type", "Action needed", "Priority", "Owner", "Due date", "Status", "Remarks"];
+type Check = [item: string, assetId: string | null, quantity: number, condition: string, issue?: string | null, action?: string | null, priority?: string | null, owner?: string | null, due?: string | null, status?: string | null, remarks?: string | null];
+
+async function workbook(register: (string | number | Date | null)[][], weeks: { ending: string; rows: Check[] }[]) {
+  const book = new ExcelJS.Workbook();
+  book.addWorksheet("How to use").addRow(["Asset Management workbook"]);
+  const assets = book.addWorksheet("Asset_Register");
+  assets.getRow(1).values = REGISTER;
+  register.forEach((row, index) => (assets.getRow(2 + index).values = row as never));
+  for (const week of weeks) {
+    const sheet = book.addWorksheet(`WEEK ${week.ending}`);
+    sheet.getRow(1).values = ["Week ending", day(week.ending)];
+    sheet.getRow(2).values = ["Prepared by", "Faris"];
+    sheet.getRow(4).values = WEEK;
+    week.rows.forEach(([item, assetId, quantity, condition, issue, action, priority, owner, due, status, remarks], index) => {
+      sheet.getRow(5 + index).values = ["C7-3-C", item, assetId, quantity, "Available", condition, day(week.ending), issue ?? null, action ?? null, priority ?? null, owner ?? null, due ? day(due) : null, status ?? null, remarks ?? null] as never;
+    });
+  }
+  const lists = book.addWorksheet("Lists"); // the choices behind the drop-downs: not a weekly tab
+  lists.getRow(1).values = ["Condition", "Issue type"];
+  lists.getRow(2).values = ["Working", "Power Issue"];
+  book.addWorksheet("Template").getRow(4).values = WEEK;
+  return Buffer.from(await book.xlsx.writeBuffer());
+}
+
+const since = day("2026-09-01");
+const ASSETS = [
+  ["C7-3-C", "Old laptop", "TTCMTNG0011", "Equipment", "Laptop", "Acer Aspire", "SN-11", 1, "Cabinet 2", since, "Yes", "Core i3", "4 GB", "192.168.1.50", "Teaching unit"],
+  ["C7-3-C", "Old laptop", "TTCMTNG0012", "Equipment", "Laptop", "Acer Aspire", "SN-12", 1, "Cabinet 2", since, "Yes", null, null, null, null],
+  ["C7-3-C", "Multimeter", null, "Tool", "Multimeter", null, null, 5, null, since, "Yes", null, null, null, null],
+  ["C7-3-C", "VGA-only monitor", null, "Equipment", "Monitor", null, null, 10, null, since, "Yes", null, null, null, null],
+  ["C7-3-C", "Mystery device", null, "Equipment", "Not a real type", null, null, 1, null, since, "Yes", null, null, null, null],
+  ["C7-3-C", "Borrowed switch", "TAKEN-01", "Equipment", "Network switch", null, null, 1, null, since, "Yes", null, null, null, null],
+];
+const FIRST: Check[] = [
+  ["Old laptop", "TTCMTNG0011", 1, "Working"],
+  ["Old laptop", "TTCMTNG0012", 1, "Incomplete", "Battery Issue", "Missing Parts", "High", "Faris", "2026-10-30", "Waiting purchase", "Battery will not hold charge"],
+  ["Old laptop", null, 1, "Working"], // listed one by one in the register: this row does not say which
+  ["Multimeter", null, 3, "Working"],
+  ["Multimeter", null, 2, "Incomplete", "Battery depleted / missing", "Purchase required", null, "Procurement", null, "Waiting purchase", "date requested 28/8/2026"],
+  ["VGA-only monitor", null, 6, "Not working", "No power", "Technical inspection"],
+  ["VGA-only monitor", null, 2, "Not working", "No power", "Technical inspection", null, null, null, null, "second bench"],
+  ["VGA-only monitor", null, 1, "Not tested", "Requires functional test", "Test with a working cable"],
+  ["VGA-only monitor", null, 1, "Needs repair", "Strange smell", null],
+  ["Mystery device", null, 1, "Working", "Screen damage", "Repair", null, null, null, "Resolved"],
+  ["Laptop Acer", "TTCMTNG0013", 1, "Working"], // not in the register at all
+  ["Borrowed switch", "TAKEN-01", 1, "Working"],
+];
+const SECOND: Check[] = [
+  ["Old laptop", "TTCMTNG0012", 1, "Incomplete", "Battery Issue", "Missing Parts", "High", "Faris"],
+  ["VGA-only monitor", null, 8, "Not working", "No power", "Technical inspection"],
+  ["VGA-only monitor", null, 2, "Working"],
+];
+
+const startJob = (kind: string, payload: unknown) => mutate<{ job: Job }>(t.db, t.admin, "job.start", { kind, payload });
+async function runJob<R>(kind: string, payload: unknown): Promise<R> {
+  const { job } = await startJob(kind, payload);
+  await kick(t.db);
+  const done = await getJob(t.db, t.admin, job.id);
+  expect(done.error ?? null).toBeNull();
+  return done.result as R;
+}
+const send = async (name: string, bytes: Buffer) => (await storeFile(t.db, t.admin, { name, bytes, purpose: "import" })).id;
+const one = async <T>(text: string, values: unknown[] = []) => (await t.owner.query(text, values)).rows as T[];
+const itemsNamed = (name: string) =>
+  one<{ id: string; tag: string; tracking: string; quantity: number; kind: string; serial: string | null; location: string | null; ip_address: string | null; specs: Record<string, string> | null; type: string | null; notes: string; version: number }>(
+    `select i.id, i.tag, i.tracking, i.quantity, i.kind, i.serial, i.location, i.ip_address, i.specs, p.label as type, i.notes, i.version
+     from items i join item_names n on n.id = i.name_id left join ref_options p on p.id = i.product_type_id where n.name = $1 and i.lab_id = $2 order by i.tag`,
+    [name, lab],
+  );
+const issuesOf = (itemId: string) =>
+  one<{ id: string; summary: string; affected: number; first: string; status: string; types: string }>(
+    `select s.id, s.summary, s.affected_quantity as affected, to_char(s.first_identified, 'YYYY-MM-DD') as first, s.status,
+       (select string_agg(o.label, ', ' order by o.label) from issue_type_links l join ref_options o on o.id = l.option_id where l.issue_id = s.id) as types
+     from issues s where s.item_id = $1 order by s.number`,
+    [itemId],
+  );
+const workOf = (itemId: string) =>
+  one<{ title: string; description: string | null; priority: string; status: string; owner: string | null; due: string | null; issue_id: string | null; actions: string | null }>(
+    `select w.title, w.description, p.label as priority, s.label as status, u.name as owner, to_char(w.due_date, 'YYYY-MM-DD') as due, w.issue_id,
+       (select string_agg(o.label, ', ' order by o.label) from work_order_actions a join ref_options o on o.id = a.option_id where a.work_order_id = w.id) as actions
+     from work_orders w join ref_options p on p.id = w.priority_id join ref_options s on s.id = w.status_id left join users u on u.id = w.owner_id where w.item_id = $1 order by w.number`,
+    [itemId],
+  );
+
+let fileId: string;
+let result: ImportResult;
+
+beforeAll(async () => {
+  dir = mkdtempSync(path.join(os.tmpdir(), "lr3-files-"));
+  process.env.LR3_FILES_DIR = dir;
+  t = await openTestDb("lr3_mapping");
+  lab = (await addLab(t, "Networking Lab")).lab.id;
+  await t.owner.query("update labs set code = 'C7-3-C' where id = $1", [lab]);
+  other = (await addLab(t, "Other Lab")).lab.id;
+  faris = await addUser(t, "technician", "Faris", [lab]);
+  // An asset ID that already belongs to something else, in another lab.
+  await mutate(t.db, t.admin, "item.create", { labId: other, kind: "equipment", name: "Someone else's switch", tracking: "individual", tag: "TAKEN-01" });
+  fileId = await send("C7-3-C.xlsx", await workbook(ASSETS, [{ ending: "2026-09-25", rows: FIRST }, { ending: "2026-10-02", rows: SECOND }]));
+});
+afterAll(async () => {
+  await t.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an asset ID is one label with a digit in it; several, or a description, are words", () => {
+  expect(["TTCMTNG0013", "NET-EQ-0004", "PC/12", "a1b"].map(assetIdOf)).toEqual(["TTCMTNG0013", "NET-EQ-0004", "PC/12", "a1b"]);
+  expect(["Office desktop No. 60", "TTC001, TTC002", "spare", "A1", "", null].map(assetIdOf)).toEqual([null, null, null, null, null, null]);
+});
+
+test("the workbook Asset Management makes is read by its own headings, and its Lists and Template tabs are not weeks", async () => {
+  const book = await readWorkbook(await workbook(ASSETS, [{ ending: "2026-09-25", rows: FIRST }]));
+  expect(book.problems).toEqual([]);
+  expect(book.weeks.map((week) => [week.sheet, week.weekEnding, week.preparedBy, week.rows.length])).toEqual([["WEEK 2026-09-25", "2026-09-25", "Faris", FIRST.length]]);
+  expect(book.register[0]).toMatchObject({ room: "C7-3-C", item: "Old laptop", assetId: "TTCMTNG0011", kind: "equipment", type: "Laptop", model: "Acer Aspire", serial: "SN-11", baseline: 1, location: "Cabinet 2", since: "2026-09-01", ipAddress: "192.168.1.50", specs: { cpu: "Core i3", ram: "4 GB" }, notes: "Teaching unit" });
+  expect(book.register[2]).toMatchObject({ item: "Multimeter", assetId: null, kind: "tool", baseline: 5 });
+  expect(book.weeks[0]!.rows[1]).toMatchObject({ assetId: "TTCMTNG0012", fault: "Battery Issue", action: "Missing Parts", priority: "High", owner: "Faris", targetDate: "2026-10-30", status: "Waiting purchase", remarks: "Battery will not hold charge" });
+  expect(book.weeks[0]!.rows[0]).toMatchObject({ fault: null, action: null, status: null });
+});
+
+test("before anything is saved, the preview says what each fault and action will be recorded as", async () => {
+  const preview = await runJob<WorkbookPreview>("workbook.read", { fileId });
+  expect(preview.items.filter((item) => item.item === "Old laptop").map((item) => [item.tag, item.quantity])).toEqual([["TTCMTNG0011", 1], ["TTCMTNG0012", 1]]);
+  expect(preview.items.find((item) => item.item === "Laptop Acer")).toMatchObject({ tag: "TTCMTNG0013", quantity: 1, inRegister: false });
+  expect(preview.items.find((item) => item.item === "Multimeter")).toMatchObject({ tag: "", quantity: 5 });
+  const first = preview.work.filter((entry) => entry.sheet === "WEEK 2026-09-25");
+  expect(first.map((entry) => [entry.item, entry.quantity, entry.issueType, entry.actionChoice, entry.ownerKnown, entry.resolved])).toEqual([
+    ["Old laptop", 1, "Battery Issue", "Missing Parts", true, false],
+    ["Multimeter", 2, "Battery Issue", "Missing Parts", false, false],
+    ["VGA-only monitor", 6, "Power Issue", "Needs Inspection", false, false],
+    ["VGA-only monitor", 2, "Power Issue", "Needs Inspection", false, false],
+    ["VGA-only monitor", 1, null, "Needs Testing", false, false], // asks for a test: not a problem with the item
+    ["VGA-only monitor", 1, "Unknown Issue", null, false, false], // words that match nothing are not guessed at
+    ["Mystery device", 1, "Physical Damage", "Needs Repair", false, true], // the workbook says it is dealt with
+  ]);
+  expect(first[5]).toMatchObject({ fault: "Strange smell", unknownFault: true });
+  expect(preview.problems.map((problem) => problem.message)).toContainEqual(expect.stringContaining("Old laptop: the register lists these one by one"));
+});
+
+test("records are found or made by asset ID, and given the next ID when the workbook has none", async () => {
+  result = await runJob<ImportResult>("workbook.import", { fileId, rooms: { "C7-3-C": lab }, weeks: { "WEEK 2026-09-25": "2026-09-25", "WEEK 2026-10-02": "2026-10-02" } });
+  const laptops = await itemsNamed("Old laptop");
+  expect(laptops.map((item) => [item.tag, item.tracking, item.quantity, item.type, item.serial, item.location])).toEqual([
+    ["TTCMTNG0011", "individual", 1, "Laptop", "SN-11", "Cabinet 2"],
+    ["TTCMTNG0012", "individual", 1, "Laptop", "SN-12", "Cabinet 2"],
+  ]);
+  expect(laptops[0]).toMatchObject({ ip_address: "192.168.1.50", specs: { cpu: "Core i3", ram: "4 GB" } });
+  expect(laptops[0]!.notes).toContain("Teaching unit");
+  // no asset ID in the workbook: the lab's next one, in the lab's own pattern
+  const [meters] = await itemsNamed("Multimeter");
+  expect(meters).toMatchObject({ tracking: "group", quantity: 5, kind: "tool", type: "Multimeter" });
+  expect(meters!.tag).toMatch(/^C7-3-C-/);
+  // a product type that is not on the list is not invented: it is kept in the notes
+  const [mystery] = await itemsNamed("Mystery device");
+  expect(mystery!.type).toBeNull();
+  expect(mystery!.notes).toContain("Equipment type in the workbook: Not a real type.");
+  // something only the weekly tab lists, always with the same single ID: that ID is its own
+  expect((await itemsNamed("Laptop Acer")).map((item) => [item.tag, item.tracking])).toEqual([["TTCMTNG0013", "individual"]]);
+  // an ID that belongs to something else is never reused or worked around
+  expect(await itemsNamed("Borrowed switch")).toEqual([]);
+  expect(result.skipped.find((entry) => entry.item === "Borrowed switch (TAKEN-01)" && entry.sheet === null)?.reason).toBe("Asset ID TAKEN-01 already belongs to Someone else's switch in Other Lab. No record was made.");
+  expect(result.created).toBe(6);
+});
+
+test("each weekly row is recorded against the record its asset ID names", async () => {
+  const week = await getWeek(t.db, t.admin, lab, "2026-09-25");
+  const row = (tag: string) => week.rows.find((entry) => entry.item.tag === tag)!;
+  expect(row("TTCMTNG0011").current!.groups.map((group) => group.condition)).toEqual(["working"]);
+  expect(row("TTCMTNG0012").current!.groups.map((group) => group.condition)).toEqual(["incomplete"]);
+  expect(row("TTCMTNG0013").current!.groups.map((group) => group.condition)).toEqual(["working"]);
+  // the row that did not say which laptop it meant went nowhere, and is said
+  expect(result.skipped.map((entry) => `${entry.item}: ${entry.reason}`)).toContainEqual("Old laptop: Row 7: the register lists these one by one, each with its asset ID, and this row does not give one of them.");
+});
+
+test("faults become issues and actions become work orders, with their type, owner, priority and date", async () => {
+  const [, second] = await itemsNamed("Old laptop");
+  const laptopIssues = await issuesOf(second!.id);
+  expect(laptopIssues).toHaveLength(1); // both weeks mention it: one problem, with its first date
+  expect(laptopIssues[0]).toMatchObject({ types: "Battery Issue", affected: 1, first: "2026-09-25", status: "open" });
+  expect(laptopIssues[0]!.summary).toContain("Battery Issue: Battery will not hold charge");
+  expect(laptopIssues[0]!.summary).toContain('From "C7-3-C.xlsx", tab WEEK 2026-09-25, row 6.');
+  const laptopWork = await workOf(second!.id);
+  expect(laptopWork).toHaveLength(1);
+  expect(laptopWork[0]).toMatchObject({ title: "Missing Parts", actions: "Missing Parts", priority: "High", status: "Pending", owner: "Faris", due: "2026-10-30", issue_id: laptopIssues[0]!.id });
+  expect(laptopWork[0]!.description).toContain("Status in the workbook: Waiting purchase.");
+
+  // the older workbooks' own phrases, and an owner who is not a person in the system
+  const [meters] = await itemsNamed("Multimeter");
+  expect(await issuesOf(meters!.id)).toMatchObject([{ types: "Battery Issue", affected: 2 }]);
+  const meterWork = await workOf(meters!.id);
+  expect(meterWork).toMatchObject([{ title: "Purchase required", actions: "Missing Parts", priority: "Medium", owner: null }]);
+  expect(meterWork[0]!.description).toContain("Owner in the workbook: Procurement.");
+
+  // two rows with the same fault and the same action are one problem covering both; the later week adds nothing
+  const [monitors] = await itemsNamed("VGA-only monitor");
+  const monitorIssues = await issuesOf(monitors!.id);
+  expect(monitorIssues.map((issue) => [issue.types, issue.affected, issue.first])).toEqual([["Power Issue", 8, "2026-09-25"], ["Unknown Issue", 1, "2026-09-25"]]);
+  expect(monitorIssues[1]!.summary).toContain("Strange smell"); // the workbook's words are kept where no type matched
+  const monitorWork = await workOf(monitors!.id);
+  expect(monitorWork.map((order) => [order.title, order.actions, order.issue_id === monitorIssues[0]!.id])).toEqual([
+    ["Technical inspection", "Needs Inspection", true],
+    ["Test with a working cable", "Needs Testing", false], // a test to be done, with no problem recorded against the item
+  ]);
+  // what the workbook marks as resolved raises nothing
+  const [mystery] = await itemsNamed("Mystery device");
+  expect(await issuesOf(mystery!.id)).toEqual([]);
+  expect(await workOf(mystery!.id)).toEqual([]);
+  expect(result).toMatchObject({ issuesRaised: 4, workRaised: 4 });
+});
+
+test("importing the same workbook again raises nothing twice and makes nothing twice", async () => {
+  const count = async () => (await one<{ items: number; issues: number; work: number }>("select (select count(*) from items)::int as items, (select count(*) from issues)::int as issues, (select count(*) from work_orders)::int as work"))[0];
+  const before = await count();
+  const again = await runJob<ImportResult>("workbook.import", { fileId, rooms: { "C7-3-C": lab }, weeks: { "WEEK 2026-09-25": "2026-09-25", "WEEK 2026-10-02": "2026-10-02" } });
+  expect(await count()).toEqual(before);
+  expect(again).toMatchObject({ created: 0, issuesRaised: 0, workRaised: 0 });
+  expect(again.alreadyOpen).toBeGreaterThan(0);
+});
+
+test("problems and work are raised only when asked for", async () => {
+  const quiet = (await addLab(t, "Quiet Lab")).lab.id;
+  const file = await send("quiet.xlsx", await workbook([["C7-3-C", "Quiet monitor", null, "Equipment", "Monitor", null, null, 2, null, since, "Yes", null, null, null, null]], [{ ending: "2026-09-25", rows: [["Quiet monitor", null, 2, "Not working", "No power", "Technical inspection"]] }]));
+  const done = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": quiet }, weeks: { "WEEK 2026-09-25": "2026-09-25" }, raise: false });
+  expect(done).toMatchObject({ created: 1, recorded: 1, issuesRaised: 0, workRaised: 0 });
+  const [made] = await one<{ id: string }>("select i.id from items i join item_names n on n.id = i.name_id where n.name = 'Quiet monitor'");
+  expect(await issuesOf(made!.id)).toEqual([]);
+  expect(await workOf(made!.id)).toEqual([]);
+});
+
+test("an asset ID, given or automatic, can be changed afterwards, and the old one is never handed to another record", async () => {
+  const [meters] = await itemsNamed("Multimeter");
+  const automatic = meters!.tag;
+  await mutate(t.db, t.admin, "item.update", { id: meters!.id, expectedVersion: meters!.version, name: "Multimeter", tag: "TTCMTNG0020" });
+  expect((await itemsNamed("Multimeter"))[0]!.tag).toBe("TTCMTNG0020");
+  await expect(mutate(t.db, t.admin, "item.create", { labId: lab, kind: "tool", name: "Another meter", tracking: "individual", tag: automatic })).rejects.toMatchObject({ code: "DUPLICATE_TAG" });
+  // a later workbook that gives the new ID finds the same record
+  const file = await send("later.xlsx", await workbook([["C7-3-C", "Multimeter", "TTCMTNG0020", "Tool", "Multimeter", null, null, 5, null, since, "Yes", null, null, null, null]], []));
+  const later = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": lab }, weeks: {} });
+  expect(later).toMatchObject({ created: 0, existing: 1 });
+  expect(faris.id).toBeTruthy();
+});
+
+test("the workbook the system makes for a lab lists what the lab has, and comes back as results on those same records", async () => {
+  const { templateFor } = await import("@/lib/server/workbook-template");
+  const { bytes, name } = await templateFor(t.db, t.admin, { labId: lab, week: "2026-10-09" });
+  expect(name).toBe("C7-3-C-week-2026-10-09.xlsx");
+  const blank = await readWorkbook(bytes);
+  const held = await one<{ name: string; tag: string; quantity: number }>("select n.name, i.tag, i.quantity from items i join item_names n on n.id = i.name_id where i.lab_id = $1 and i.archived_at is null order by n.name, i.tag", [lab]);
+  expect(blank.register.map((row) => [row.item, row.assetId, row.baseline])).toEqual(held.map((item) => [item.name, item.tag, item.quantity]));
+  expect(blank.rooms).toEqual(["C7-3-C"]);
+  // every asset is listed for the week with no condition yet: none of them is taken to be working
+  expect(blank.weeks).toHaveLength(1);
+  expect(blank.weeks[0]).toMatchObject({ sheet: "WEEK 2026-10-09", weekEnding: "2026-10-09", skipped: held.length });
+  expect(blank.weeks[0]!.rows).toEqual([]);
+  // its lists are the system's own
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(bytes as never);
+  const lists = book.getWorksheet("Lists")!;
+  const column = (title: string) => {
+    const index = (lists.getRow(1).values as string[]).indexOf(title);
+    return lists.getColumn(index).values.slice(2).filter(Boolean);
+  };
+  expect(column("Issue type")).toEqual((await one<{ label: string }>("select label from ref_options where field = 'issue_types' and archived_at is null order by sort_order, label")).map((row) => row.label));
+  expect(column("Owner")).toContain("Faris");
+  expect(column("Lab")).toEqual(["C7-3-C"]);
+  // filled in and imported: nothing new is made, and each result lands on the record with that asset ID
+  const week = book.getWorksheet("WEEK 2026-10-09")!;
+  for (let row = 5; row < 5 + held.length; row++) {
+    week.getCell(row, 6).value = "Working";
+    week.getCell(row, 7).value = day("2026-10-08");
+  }
+  const file = await send("filled.xlsx", Buffer.from(await book.xlsx.writeBuffer()));
+  const before = (await one<{ n: number }>("select count(*)::int as n from items"))[0]!.n;
+  const done = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": lab }, weeks: { "WEEK 2026-10-09": "2026-10-09" } });
+  expect((await one<{ n: number }>("select count(*)::int as n from items"))[0]!.n).toBe(before);
+  expect(done).toMatchObject({ created: 0, existing: held.length, recorded: held.length, skipped: [], issuesRaised: 0 });
+  // a blank one offers every lab the person may see, and lists nothing
+  const empty = await readWorkbook((await templateFor(t.db, t.admin, { labId: null, week: "2026-10-09" })).bytes);
+  expect(empty.register).toEqual([]);
+  await expect(templateFor(t.db, t.admin, { labId: null, week: "2026-10-08" })).rejects.toMatchObject({ code: "VALIDATION" });
+});

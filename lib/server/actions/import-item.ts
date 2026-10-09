@@ -13,8 +13,9 @@ import { rows, type Tx } from "../db";
 import { validation } from "../errors";
 import { parseItemCreate, runItemCreate, type ItemCreateInput } from "./item-create";
 
-export type EnsureItemInput = { labId: string; name: string; create: ItemCreateInput | null };
-export type EnsureItemResult = { itemId: string | null; created: boolean; matches: number };
+/** `tag`: the asset ID to look the record up by when nothing is to be made (`create` carries its own). */
+export type EnsureItemInput = { labId: string; name: string; create: ItemCreateInput | null; tag?: string };
+export type EnsureItemResult = { itemId: string | null; created: boolean; matches: number; conflict?: string };
 
 export function parseEnsureItem(payload: unknown): EnsureItemInput {
   const source = (payload ?? {}) as Record<string, unknown>;
@@ -23,7 +24,8 @@ export function parseEnsureItem(payload: unknown): EnsureItemInput {
   }
   // What to make if nothing is found. Null means: only look.
   const create = source.create ? parseItemCreate({ ...(source.create as Record<string, unknown>), labId: source.labId, name: source.name }) : null;
-  return { labId: source.labId, name: source.name.trim(), create };
+  const tag = typeof source.tag === "string" && source.tag.trim() ? source.tag.trim().slice(0, 40) : undefined;
+  return { labId: source.labId, name: source.name.trim(), create, tag };
 }
 
 export async function runEnsureItem(tx: Tx, actor: Actor, input: EnsureItemInput): Promise<EnsureItemResult> {
@@ -37,6 +39,24 @@ export async function runEnsureItem(tx: Tx, actor: Actor, input: EnsureItemInput
       select i.id from items i join item_names n on n.id = i.name_id
       where i.lab_id = ${input.labId} and n.normalized = ${name} and i.archived_at is null and i.kind <> 'supply'`),
   );
+  // A row that gives an asset ID means one particular record. The ID is looked for first, wherever it is: an ID
+  // belongs to one record for good, so one that is in use for something else is said, never reused or guessed past.
+  const tag = input.create?.tag ?? input.tag;
+  if (tag) {
+    const owner = rows<{ id: string; lab_id: string; normalized: string; name: string; lab: string; archived: boolean }>(
+      await tx.execute(sql`
+        select i.id, i.lab_id, n.normalized, n.name, l.name as lab, i.archived_at is not null as archived
+        from item_tags r join items i on i.id = r.item_id join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
+        where r.tag_lower = lower(${tag})`),
+    )[0];
+    if (owner) {
+      if (owner.lab_id === input.labId && owner.normalized === name && !owner.archived) return { itemId: owner.id, created: false, matches: 1 };
+      return { itemId: null, created: false, matches: 0, conflict: `Asset ID ${tag} already belongs to ${owner.name} in ${owner.lab}${owner.archived ? " (archived)" : ""}.` };
+    }
+    if (!input.create) return { itemId: null, created: false, matches: 0 };
+    const made = await runItemCreate(tx, actor, input.create);
+    return { itemId: made.item.id, created: true, matches: 0 };
+  }
   if (found.length === 1) return { itemId: found[0]!.id, created: false, matches: 1 };
   if (found.length > 1 || !input.create) return { itemId: null, created: false, matches: found.length };
   const made = await runItemCreate(tx, actor, input.create);

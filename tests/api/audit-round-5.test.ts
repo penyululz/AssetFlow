@@ -236,5 +236,5 @@ test("I02: progress saved against an earlier reading of the workbook is stopped 
   await kick(t.db);
   expect((await getJob(t.db, t.admin, fresh.id)).result as ImportResult).toMatchObject({ created: 3, existing: 0, recorded: 3, skipped: [] });
   // and its own checkpoints carry the plan version, so it can be resumed
-  expect((await t.owner.query("select state ->> 'planVersion' as plan from jobs where id = $1", [fresh.id])).rows[0].plan).toBe("1");
+  expect((await t.owner.query("select state ->> 'planVersion' as plan from jobs where id = $1", [fresh.id])).rows[0].plan).toBe("2");
 });

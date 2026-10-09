@@ -44,3 +44,17 @@ Reports, for a week or any period, can be read on screen, printed, or downloaded
 - **Two people editing the same thing.** The second to save is told the record changed and shown both versions; nothing is overwritten silently.
 - **A save that might not have gone through** (the network dropped) is not reported as failed. Your entries are kept and the same save is tried again, so it cannot be applied twice.
 - **Unknown is not healthy.** Availability figures count only what was checked and found working.
+
+## Recording in Excel and importing it
+
+When you cannot use Asset Management itself (no network in the room, or a first count of a new lab), record in the workbook the system makes and import it afterwards.
+
+1. **Get the workbook.** An administrator opens Import a workbook, chooses a lab and the week's Friday under "Get a workbook to fill in", and downloads it. Its columns are the system's own fields and its drop-downs are your lists as they are now. For a lab it already lists everything the lab has, each with its asset ID.
+2. **Asset_Register tab.** One row per record. Add a row for anything new. Leave Asset ID empty for something new: the lab's next ID is given on import and can be changed on the record afterwards. An ID is never reused for a different asset.
+3. **WEEK tab.** For each row choose the Condition and enter the Date checked. If some of a quantity differ, use one row for each (8 Working, 2 Not working), with the same Item and Asset ID. A row with no Condition is left out and said; it is never taken to be working.
+4. **When something is wrong.** Issue type raises an issue against the asset for the row's quantity. Action needed, Priority, Owner and Due date raise a work order. A problem already open from an earlier week is not raised again.
+5. **Import.** Import a workbook shows, before anything is saved: the records that will be made, the asset ID each gets, what every fault and action will be recorded as, and every row that cannot be used and why. Imported weeks are drafts: open each one, check it, and submit it yourself.
+
+What an import never does: change or overwrite an existing record or result, submit a week, resolve an issue, or close a work order.
+
+Older weekly-report workbooks (Room, Equipment / item, Fault category, Required action) are read too. Their fixed phrases are matched to your lists ("No power" to Power Issue, "Technical inspection" to Needs Inspection); words that match nothing are recorded as Unknown Issue with the workbook's wording kept, and the preview says so.
