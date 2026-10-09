@@ -17,7 +17,7 @@ type Preview = {
   rooms: { room: string; items: number; suggestedLabId: string | null }[];
   weeks: { sheet: string; weekEnding: string | null; dateNote: string | null; preparedBy: string | null; rows: number; skipped: number }[];
   items: { room: string; item: string; tag?: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null }[];
-  work?: { sheet: string; row: number; room: string; item: string; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; owner: string | null; ownerKnown: boolean; resolved: boolean }[];
+  work?: { sheet: string; row: number; room: string; item: string; tag?: string | null; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; priority?: string | null; due?: string | null; owner: string | null; ownerKnown: boolean; ownerAmbiguous?: boolean; resolved: boolean }[];
   workCount?: number;
   problems: { sheet: string; row: number | null; message: string }[];
   problemCount: number;
@@ -218,7 +218,10 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
   const weeks = Object.fromEntries(Object.entries(value.weeks).filter(([, week]) => week.use).map(([sheet, week]) => [sheet, week.date]));
   const undated = Object.entries(value.weeks).filter(([, week]) => week.use && !week.date).map(([sheet]) => sheet);
   const toMake = preview.items.filter((item) => rooms[item.room]);
-  const raise = value.raise !== false;
+  // A workbook read before this screen showed problems and work does not say what its rows would raise: nothing
+  // is raised from it until it has been read again.
+  const stale = preview.work === undefined;
+  const raise = value.raise !== false && !stale;
   const reported = (preview.work ?? []).filter((entry) => rooms[entry.room] && weeks[entry.sheet] !== undefined);
 
   return (
@@ -357,8 +360,13 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
 
       <section className="card stack" aria-labelledby="import-work" data-testid="import-work">
         <h2 id="import-work">6. Problems and work the workbook reports</h2>
+        {stale && (
+          <p className="notice" role="status">
+            <Icon name="info" /> This workbook was read before problems and work could be shown here, so none will be raised from it. Choose &ldquo;Start with another workbook&rdquo; and read it again to see and raise them.
+          </p>
+        )}
         <label className="check">
-          <input type="checkbox" checked={raise} onChange={(event) => form.set({ ...value, raise: event.target.checked })} /> Raise these as issues and work orders
+          <input type="checkbox" checked={raise} disabled={stale} onChange={(event) => form.set({ ...value, raise: event.target.checked })} /> Raise these as issues and work orders
         </label>
         <p className="muted">A problem the asset already has open, of the same type, is not raised again, and neither is unfinished work with the same title. Nothing is resolved or closed by an import. Rows the workbook marks as resolved raise nothing.</p>
         {reported.length === 0 ? (
@@ -381,13 +389,16 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                   <td data-label="Tab and row">
                     {entry.sheet}, row {entry.row}
                   </td>
-                  <td data-label="Item">{entry.item}</td>
+                  <td data-label="Item">
+                    {entry.item}
+                    {entry.tag ? ` (${entry.tag})` : ""}
+                  </td>
                   <td data-label="Units">{entry.quantity}</td>
                   <td data-label="Issue">
                     {entry.resolved ? "Marked resolved in the workbook: nothing is raised" : entry.issueType ? `${entry.issueType}${entry.unknownFault ? ` (“${entry.fault}” matches no issue type; its words are kept in the summary)` : entry.fault && entry.fault.toLowerCase() !== entry.issueType.toLowerCase() ? ` (from “${entry.fault}”)` : ""}` : "None: the row asks for work only"}
                   </td>
-                  <td data-label="Work order">{entry.resolved ? "" : entry.action ? `${entry.action}${entry.actionChoice ? ` (${entry.actionChoice})` : " (no action chosen: the words match none on the list)"}` : "None"}</td>
-                  <td data-label="Owner">{entry.resolved || !entry.action ? "" : entry.owner ? (entry.ownerKnown ? entry.owner : `${entry.owner} is not a person in Asset Management: kept in the description, no owner set`) : "None"}</td>
+                  <td data-label="Work order">{entry.resolved ? "" : entry.action ? `${entry.action}${entry.actionChoice ? ` (${entry.actionChoice})` : " (no action chosen: the words match none on the list)"}${entry.priority ? `; ${entry.priority} priority` : ""}${entry.due ? `; due ${formatDate(entry.due)}` : ""}` : "None"}</td>
+                  <td data-label="Owner">{entry.resolved || !entry.action ? "" : entry.owner ? (entry.ownerKnown ? entry.owner : entry.ownerAmbiguous ? `More than one person is called ${entry.owner}: kept in the description, no owner set` : `${entry.owner} is not a person in Asset Management: kept in the description, no owner set`) : "None"}</td>
                 </tr>
               ))}
             </tbody>

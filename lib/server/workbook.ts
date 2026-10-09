@@ -14,8 +14,10 @@ import { cellKey, loadGrids, type CellValue, type Grid } from "./workbook-load";
 export type Problem = { sheet: string; row: number | null; message: string };
 export type RegisterRow = {
   row: number; room: string; type: string | null; item: string; baseline: number | null; model: string | null; since: string | null; active: boolean;
-  /** The asset ID the row gives, when it is one ID (see assetIdOf). Such a row is its own record. */
+  /** The asset ID the row gives: what its Asset ID column says, or, in an older workbook, its unit-ID cell when that is one ID (see assetIdOf). Such a row is its own record. */
   assetId: string | null;
+  /** True when it came from an Asset ID column, where it is the record's ID exactly as written. */
+  explicitId: boolean;
   /** What the asset-ID cell says when it is not one ID (several, or a description). Kept as words. */
   unitText: string | null;
   kind: "equipment" | "tool" | null;
@@ -32,8 +34,9 @@ export type EntryRow = {
   /** Everything else the row says, kept as words for the note on the result. */
   note: string;
   dateChecked: string | null;
-  /** The asset ID the row gives, when it is one ID. Whether it identifies a record is decided by the import. */
+  /** The asset ID the row gives. From an Asset ID column it names one record and is never set aside; from an older workbook's unit-ID cell it is a description that may be one. */
   assetId: string | null;
+  explicitId: boolean;
   /** The problem and the work the row asks for, as the workbook words them. Null where the row says none. */
   fault: string | null;
   action: string | null;
@@ -50,6 +53,16 @@ export type EntryRow = {
  */
 export function assetIdOf(text: string | null): string | null {
   return text && /^[A-Za-z0-9][A-Za-z0-9._/-]{2,39}$/.test(text) && /\d/.test(text) ? text : null;
+}
+
+/**
+ * What an Asset ID column says, as the application itself stores an asset ID: trimmed, inner spaces collapsed,
+ * 40 characters at most, anything else allowed (A1, SPARE, Office PC). Longer is a mistake to be said, not an
+ * ID to be dropped. Returns `undefined` for one that is too long.
+ */
+export function explicitAssetIdOf(text: string | null): string | null | undefined {
+  const tag = text?.trim().replace(/\s+/g, " ") || null;
+  return tag && tag.length > 40 ? undefined : tag;
 }
 
 /** "None", "No action", "Not required" and the like: the workbook's way of saying there is nothing. */
@@ -107,7 +120,7 @@ type Row = Map<number, CellValue>;
  * Headings of the workbook Asset Management makes itself, as the names the labs' older workbooks use for the
  * same columns. Either wording is read.
  */
-const SHARED_HEADINGS: Record<string, string> = { lab: "room", item: "equipment item", "item name": "equipment item", "asset id": "asset unit id s", "asset tag": "asset unit id s" };
+const SHARED_HEADINGS: Record<string, string> = { lab: "room", item: "equipment item", "item name": "equipment item", "asset tag": "asset id" };
 const REGISTER_HEADINGS: Record<string, string> = {
   ...SHARED_HEADINGS, quantity: "baseline quantity", "product type": "equipment type", "serial number": "serial number s", location: "station storage",
   "in lab since": "date added", notes: "register notes", "operating system": "os", "ip address": "ip",
@@ -150,6 +163,11 @@ function readRegister(sheet: Grid, problems: Problem[]): RegisterRow[] {
     const baseline = plain(at(row, "baseline quantity"));
     if (baseline !== null && !(typeof baseline === "number" && Number.isInteger(baseline) && baseline >= 0)) problems.push({ sheet: sheet.name, row: number, message: `${item}: the baseline quantity "${words(at(row, "baseline quantity"))}" is not a whole number, so it is not used.` });
     const units = words(at(row, "asset unit id s"));
+    const stated = explicitAssetIdOf(words(at(row, "asset id")));
+    if (stated === undefined) {
+      problems.push({ sheet: sheet.name, row: number, message: `${item}: the asset ID is longer than 40 characters, so the row is left out. Shorten it.` });
+      continue;
+    }
     const kindSaid = key(words(at(row, "kind")));
     if (kindSaid && kindSaid !== "equipment" && kindSaid !== "tool") problems.push({ sheet: sheet.name, row: number, message: `${item}: kind "${words(at(row, "kind"))}" is not Equipment or Tool, so it is recorded as equipment. Supplies are kept in stock, not imported here.` });
     const specs = Object.fromEntries((["cpu", "ram", "storage", "os"] as const).map((name) => [name, words(at(row, name))] as const).filter((entry): entry is [typeof entry[0], string] => Boolean(entry[1])).map(([name, value]) => [name, value.slice(0, 200)]));
@@ -157,7 +175,7 @@ function readRegister(sheet: Grid, problems: Problem[]): RegisterRow[] {
       row: number, room, item, type: words(at(row, "equipment type")), model: words(at(row, "brand model")), since: dateOf(at(row, "date added")),
       baseline: typeof baseline === "number" && Number.isInteger(baseline) && baseline >= 0 ? baseline : null,
       active: key(words(at(row, "active"))) !== "no",
-      assetId: assetIdOf(units), unitText: assetIdOf(units) ? null : units,
+      assetId: stated ?? assetIdOf(units), explicitId: Boolean(stated), unitText: assetIdOf(units) ? null : units,
       kind: kindSaid === "tool" ? "tool" : kindSaid === "equipment" ? "equipment" : null,
       serial: words(at(row, "serial number s")), location: words(at(row, "station storage")), teachingUse: words(at(row, "teaching use")), notes: words(at(row, "register notes")), ipAddress: words(at(row, "ip")),
       specs,
@@ -244,9 +262,14 @@ function readWeek(sheet: Grid, problems: Problem[]): WeekSheet | null {
     if (full.length > NOTE_LIMIT) say(number, `${item}: the unit, fault, action and remarks columns hold ${full.length} characters. They are kept as a note of at most ${NOTE_LIMIT}, so the end will be cut off: shorten them, or keep the rest elsewhere.`);
     const note = full.length > NOTE_LIMIT ? `${full.slice(0, NOTE_LIMIT - 1)}…` : full;
     const said = (name: string) => words(at(row, name));
+    const stated = explicitAssetIdOf(said("asset id"));
+    if (stated === undefined) {
+      problem(`${item}: the asset ID is longer than 40 characters. Shorten it`);
+      continue;
+    }
     rows.push({
       row: number, room, item, quantity, presence, condition, note, dateChecked,
-      assetId: assetIdOf(said("asset unit id s")),
+      assetId: stated ?? assetIdOf(said("asset unit id s")), explicitId: Boolean(stated),
       fault: nothing(said("fault category"), ["none", "no issue", "no fault", "n a"]),
       action: nothing(said("required action"), ["no action", "no action needed", "none", "n a"]),
       owner: said("action owner"),

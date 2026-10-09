@@ -162,13 +162,23 @@ test("R02: after the first program has been touched, an unfinished update starts
   expect(states()).toEqual(["stopped", "stopped", "stopped"]); // a mixture of programs is not started
   expect(readRepairState(dir)).toMatchObject({ wasRunning: ["AssetManagementDatabase", "AssetManagementApp"], failed: [], phase: "programs-changing" });
   expect(existsSync(lock)).toBe(false);
-  // put back to "not begun" (the older programs were confirmed in place): then, and only then, a restart
+  // 876-B02: asking again does not make the programs whole. The next run keeps the phase, and if it too fails
+  // before finishing, it still starts nothing.
   expect(run("acquire", "{again}").said).toBe("AssetManagementDatabase,AssetManagementApp");
-  expect(run("recover", "{again}").code).toBe(0);
-  expect(states()).toEqual(["running", "running", "stopped"]);
+  expect(JSON.parse(readFileSync(lock, "utf8")).phase).toBe("programs-changing");
+  expect(run("recover", "{again}").code).toBe(8);
+  expect(states()).toEqual(["stopped", "stopped", "stopped"]);
+  expect(readRepairState(dir)).toMatchObject({ wasRunning: ["AssetManagementDatabase", "AssetManagementApp"], phase: "programs-changing" });
+  // only the work being done moves it on: once the programs are replaced, set-up may finish it
+  expect(run("acquire", "{third}").code).toBe(0);
+  expect(run("phase", "{third}", ["-Phase", "programs-replaced"]).code).toBe(0);
+  const unfinished = run("recover", "{third}");
+  expect(unfinished.code).toBe(8);
+  expect(unfinished.said).toMatch(/Repair or update the host.s services/);
+  expect(readRepairState(dir)).toMatchObject({ phase: "programs-replaced" });
 });
 
-test("R02: an installer that was killed leaves a lock the next run can continue from, and only then", async () => {
+test("876-B01: an installer that was killed leaves its lock; it is recognised, said, and never taken over by a program", async () => {
   writeFileSync(service("AssetManagementGateway"), "stopped");
   const installer = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" });
   try {
@@ -187,11 +197,12 @@ test("R02: an installer that was killed leaves a lock the next run can continue 
   expect(found.code).toBe(9); // said, and nothing done, until a person chooses to continue
   expect(found.said).toMatch(/An earlier task on this host \(an update by the installer\) did not finish/);
   expect(JSON.parse(readFileSync(lock, "utf8")).token).toBe("{first}");
+  const left = readFileSync(lock, "utf8");
   const resumed = run("acquire", "{second}", ["-OwnerPid", String(process.pid), "-Resume"]);
-  // the intention and the phase are the interrupted run's: everything is stopped now, but two services are meant to run
-  expect(resumed).toEqual({ code: 0, said: "AssetManagementDatabase,AssetManagementApp" });
-  expect(JSON.parse(readFileSync(lock, "utf8"))).toMatchObject({ token: "{second}", phase: "programs-changing", wasRunning: ["AssetManagementDatabase", "AssetManagementApp"] });
-  expect(existsSync(path.join(dir, "secrets")) && readFileSync(lock, "utf8").length > 0).toBe(true);
+  expect(resumed.code).toBe(2);
+  expect(resumed.said).toMatch(/Automatic takeover is unavailable/);
+  expect(readFileSync(lock, "utf8")).toBe(left); // what it was doing, and what should run, are still there for a person
+  expect(JSON.parse(left)).toMatchObject({ token: "{first}", phase: "programs-changing", wasRunning: ["AssetManagementDatabase", "AssetManagementApp"] });
   // a backup's lock names no installer process: it is never taken over, whatever is asked
   writeFileSync(lock, JSON.stringify({ pid: 999999, what: "a backup", since: "2026-10-09T00:00:00.000Z" }));
   expect(run("acquire", "{third}", ["-OwnerPid", String(process.pid)]).code).toBe(2);
@@ -212,6 +223,48 @@ test("R02: the older version's host program is kept before it is replaced, and p
   expect(run("restore-file", "{t}", ["-File", program]).code).toBe(0);
   expect(readFileSync(program, "utf8")).toBe("the older program");
   expect(existsSync(`${program}.before-update`)).toBe(false);
+  expect(existsSync(`${program}.before-update.sha256`)).toBe(false);
+});
+
+test("876-B04: a kept copy is trusted only against the hash recorded when it was made", () => {
+  const program = path.join(dir, "cli.mjs");
+  const copy = `${program}.before-update`;
+  writeFileSync(program, "the older program");
+  expect(run("acquire", "{t}").code).toBe(0);
+  // a copy left half-written by an attempt that was killed: no record vouches for it
+  writeFileSync(copy, "the older pro");
+  const refused = run("keep-file", "{t}", ["-File", program]);
+  expect(refused.code).toBe(10);
+  expect(refused.said).toMatch(/no verified original hash\. Nothing was overwritten/);
+  expect(readFileSync(program, "utf8")).toBe("the older program");
+  expect(run("restore-file", "{t}", ["-File", program]).code).toBe(10); // and it is never put back
+  rmSync(copy);
+  // a good copy that is later damaged, or swapped for one from somewhere else
+  expect(run("keep-file", "{t}", ["-File", program]).code).toBe(0);
+  writeFileSync(program, "the newer program");
+  writeFileSync(copy, "something else entirely");
+  expect(run("keep-file", "{t}", ["-File", program]).code).toBe(10);
+  const back = run("restore-file", "{t}", ["-File", program]);
+  expect(back.code).toBe(10);
+  expect(back.said).toMatch(/is not the original/);
+  expect(readFileSync(program, "utf8")).toBe("the newer program"); // nothing was replaced by the bad copy
+  expect(readFileSync(copy, "utf8")).toBe("something else entirely"); // and both files are still there to look at
+});
+
+test("876-N02: a repair record must say, as a list, which services, and how far the work had got", () => {
+  const record = path.join(dir, "config", "repair-state.json");
+  for (const bad of [{}, { wasRunning: null, failed: [], phase: "prepared" }, { wasRunning: "AssetManagementApp", failed: [], phase: "prepared" }, { wasRunning: [], failed: [], phase: "somewhere" }, { wasRunning: [], failed: [] }]) {
+    writeFileSync(record, JSON.stringify(bad));
+    expect(() => readRepairState(dir)).toThrow();
+    expect(run("acquire", "{t}").code).toBe(1);
+    expect(existsSync(lock)).toBe(false);
+    expect(states()).toEqual(["running", "running", "running"]);
+  }
+  // an empty list is a real answer: nothing was meant to be running
+  writeFileSync(record, JSON.stringify({ wasRunning: [], failed: [], phase: "setting-up" }));
+  expect(readRepairState(dir)).toMatchObject({ wasRunning: [], phase: "setting-up" });
+  expect(run("acquire", "{t}")).toEqual({ code: 0, said: "" });
+  expect(JSON.parse(readFileSync(lock, "utf8"))).toMatchObject({ wasRunning: [], phase: "programs-replaced" }); // set-up was unfinished; the programs are whole
 });
 
 test("P02: the older version's uninstaller checks that it is part of an owned update, and changes nothing", () => {

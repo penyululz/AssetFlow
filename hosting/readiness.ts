@@ -28,14 +28,14 @@ const answered = (status: number, body: string) => {
 };
 
 export async function databaseReady(config: HostConfig, appPassword: string): Promise<boolean> {
-  const client = new pg.Client({ connectionString: databaseUrl(APP_ROLE, appPassword, config), connectionTimeoutMillis: 4000 });
+  const client = new pg.Client({ connectionString: databaseUrl(APP_ROLE, appPassword, config), connectionTimeoutMillis: 4000, query_timeout: 4000, statement_timeout: 4000 });
   try {
     await client.connect();
     return (await client.query("select 1 as one")).rows[0]?.one === 1;
   } catch {
     return false;
   } finally {
-    await client.end().catch(() => undefined);
+    await Promise.race([client.end().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 2000))]);
   }
 }
 
@@ -53,13 +53,28 @@ export function gatewayReady(config: HostConfig, throughToApp: boolean, root?: s
   const authority = paths(root).publicCert;
   if (!existsSync(authority)) return Promise.resolve(false); // the gateway publishes it once it is up
   return new Promise((resolve) => {
-    const request = https.get({ host: "127.0.0.1", port: config.ports.local, servername: "localhost", path: QUESTION, ca: readFileSync(authority), timeout: 8000 }, (response) => {
+    // One way to end, whatever happens first: an answer, an error on the way out or on the way back, too much
+    // of an answer, or the deadline for the whole exchange.
+    let over = false;
+    const finish = (ready: boolean) => {
+      if (over) return;
+      over = true;
+      clearTimeout(deadline);
+      request.destroy();
+      resolve(ready);
+    };
+    const request = https.get({ host: "127.0.0.1", port: config.ports.local, servername: "localhost", path: QUESTION, ca: readFileSync(authority) }, (response) => {
       let body = "";
-      response.on("data", (chunk) => (body += chunk));
-      response.on("end", () => resolve(throughToApp ? answered(response.statusCode ?? 0, body) : true));
+      response.on("data", (chunk) => {
+        body += chunk;
+        if (body.length > 65_536) finish(false);
+      });
+      response.on("error", () => finish(false));
+      response.on("aborted", () => finish(false));
+      response.on("end", () => finish(throughToApp ? answered(response.statusCode ?? 0, body) : true));
     });
-    request.on("timeout", () => request.destroy(new Error("timeout")));
-    request.on("error", () => resolve(false));
+    const deadline = setTimeout(() => finish(false), 8000);
+    request.on("error", () => finish(false));
   });
 }
 
@@ -92,7 +107,8 @@ export async function answering(config: HostConfig, started: string[], appPasswo
     if (!started.includes(id)) continue;
     const end = Date.now() + (options.seconds ?? 120) * 1000;
     for (;;) {
-      if (await check()) break;
+      // No single attempt may outlast its own allowance, however the probe behaves.
+      if (await Promise.race([check().catch(() => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 15_000))])) break;
       if (Date.now() > end) throw new Error(`The service ${id} was started but is not doing its job, so set-up is not complete. Its last words:\n${lastLines(id, options.root)}\nThe full log is in ${paths(options.root).logs}.`);
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }

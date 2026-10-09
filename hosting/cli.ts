@@ -235,6 +235,9 @@ function stopServices() {
  * the services that were running before the installer stopped them: on an update only those are started
  * again, so a service that had been stopped on purpose stays stopped.
  */
+/** Phases of a repair record from which set-up may carry on by itself: the programs on this computer are whole. */
+const SAFE_TO_SET_UP = ["prepared", "programs-replaced", "setting-up", "starting"];
+
 async function install() {
   if (!elevated()) throw new Error("Setting up a host changes Windows services and the firewall, so it needs an administrator window. Right-click and choose \"Run as administrator\".");
   const update = readConfig() !== null;
@@ -251,6 +254,18 @@ async function install() {
     // What an earlier failed update or recovery wrote down as meant to be running. Read before anything is
     // stopped; if it cannot be understood, set-up stops here.
     const repair = readRepairState();
+    // Work that stopped while programs were being taken away or replaced is finished by the installer, which
+    // puts the programs right first. Set-up on its own does not migrate or start anything on a mixture.
+    if (repair && !SAFE_TO_SET_UP.includes(repair.phase) && !token && !process.env.AM_LOCK_TOKEN) {
+      throw new Error(`An earlier update or removal stopped part-way through this host's programs (${repair.phase}), so they may be incomplete. Run the Asset Management installer again: it replaces them and then finishes this set-up. Nothing was changed.`);
+    }
+    const marker = path.join(paths().configDir, "set-up-complete");
+    const before = wasRunning ?? (update && running.length > 0 ? [...running] : null);
+    // What is meant to be running when this is over, written down BEFORE anything is stopped or changed, so a
+    // failure at any later point (permissions, the database, the services, the firewall) cannot lose it.
+    if (update && !repair && !flag("--for-restore")) {
+      writeRepairState({ wasRunning: servicesToStart({ completedBefore: registered && existsSync(marker), wasRunning: before }), failed: [], phase: "setting-up", what: "set-up of the host" });
+    }
     stopServices();
     const { config, created } = await initLocked({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") }, { mode: "enforce" });
     const files = writeServiceFiles(config);
@@ -267,8 +282,6 @@ async function install() {
     }
     // A new host starts everything. An update starts what was running before it began.
     // A host that has never been completely set up (a new one, or one whose earlier set-up failed part-way) starts everything.
-    const marker = path.join(paths().configDir, "set-up-complete");
-    const before = wasRunning ?? (update && running.length > 0 ? [...running] : null);
     const started = servicesToStart({ completedBefore: !created && update && registered && existsSync(marker), wasRunning: before, repair: repair?.wasRunning ?? null });
     try {
       for (const id of started) startService(id);

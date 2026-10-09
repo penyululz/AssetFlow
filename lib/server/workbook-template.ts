@@ -43,12 +43,15 @@ export const WEEK_COLUMNS = ["Lab", "Item", "Asset ID", "Quantity", "Availabilit
 const CONDITIONS = ["Working", "Needs repair", "Not working", "Not tested", "Incomplete", "Missing"];
 const AVAILABILITY = ["Available", "Missing", "Loaned", "Under repair"];
 const STATUSES = ["Open", "In progress", "Waiting", "Resolved"];
-const ROWS = 400;
+/** The most assets one workbook lists: what the import reads from one tab, with room left to add rows. */
+export const MOST_ASSETS = 4000;
 const INK = "FF1F2A37";
 
 const columnLetter = (index: number) => String.fromCharCode(64 + index);
 
 export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
+  // Lists, number checks and lines reach past the last asset listed, so rows added below still have them.
+  const ROWS = Math.max(400, data.assets.length + 200);
   const book = new ExcelJS.Workbook();
   book.creator = "Asset Management";
   const nextWeek = new Date(new Date(`${data.week}T00:00:00Z`).getTime() + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -205,6 +208,7 @@ export async function templateFor(tx: Tx, actor: Actor, query: { labId: string |
           order by n.name, i.tag`),
       )
     : [];
+  if (assets.length > MOST_ASSETS) throw validation([{ path: "lab", message: `This lab has ${assets.length.toLocaleString("en-GB")} records. One workbook lists up to ${MOST_ASSETS.toLocaleString("en-GB")}, which is what an import reads from one tab: record this lab's week in Asset Management itself.` }]);
   const bytes = await buildWorkbook({
     week: query.week,
     labs: (lab ? [lab] : labs).map((one) => one.code),

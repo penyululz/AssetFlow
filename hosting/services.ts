@@ -17,7 +17,7 @@
  * Installing a service changes Windows, so it is done by the installer, run as an administrator by a person.
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { paths, programs, type HostConfig } from "./config";
 import { serverOptions } from "./database";
@@ -191,6 +191,8 @@ export function servicesToStart(host: { completedBefore: boolean; wasRunning: st
 // every service it names has been started and found to be doing its job.
 
 export type RepairState = { wasRunning: string[]; failed: string[]; phase: string; what?: string; since?: string; note?: string };
+/** Every phase a repair record may name: the installer's (update-coordinator.ps1) and set-up's own. */
+export const REPAIR_PHASES = ["prepared", "programs-changing", "programs-replaced", "removing", "setting-up", "starting"];
 const repairFile = (root?: string) => path.join(paths(root).configDir, "repair-state.json");
 
 /** The repair record, or null if there is none. One that cannot be understood is an error, never ignored. */
@@ -206,11 +208,14 @@ export function readRepairState(root?: string): RepairState | null {
   }
   const record = found as Partial<RepairState> | null;
   const ids = (list: unknown): list is string[] => Array.isArray(list) && list.every((id) => (SERVICE_IDS as readonly string[]).includes(id as string));
-  if (!record || typeof record !== "object" || !ids(record.wasRunning) || !ids(record.failed ?? []) || typeof record.phase !== "string") throw refuse("names something that is not one of this host's services, or is incomplete");
+  if (!record || typeof record !== "object" || !ids(record.wasRunning) || !ids(record.failed ?? []) || typeof record.phase !== "string" || !REPAIR_PHASES.includes(record.phase)) throw refuse("names something that is not one of this host's services, or is incomplete");
   return { wasRunning: SERVICE_IDS.filter((id) => record.wasRunning!.includes(id)), failed: record.failed ?? [], phase: record.phase, what: record.what, since: record.since, note: record.note };
 }
 export function writeRepairState(state: RepairState, root?: string) {
-  writeFileSync(repairFile(root), JSON.stringify({ ...state, since: state.since ?? new Date().toISOString() }));
+  // Written beside the record and swapped in, so a failure part-way leaves the earlier record whole.
+  const file = repairFile(root);
+  writeFileSync(`${file}.next`, JSON.stringify({ ...state, since: state.since ?? new Date().toISOString() }));
+  renameSync(`${file}.next`, file);
 }
 export function clearRepairState(root?: string) {
   rmSync(repairFile(root), { force: true });

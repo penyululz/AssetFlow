@@ -1,4 +1,4 @@
-﻿/**
+/**
  * import.ensureItem: the one step by which an import finds, or makes, the record for a workbook item.
  *
  * Looking for the record and making it happen in one transaction, behind a guard on (lab, item name). Two
@@ -43,13 +43,14 @@ export async function runEnsureItem(tx: Tx, actor: Actor, input: EnsureItemInput
   // belongs to one record for good, so one that is in use for something else is said, never reused or guessed past.
   const tag = input.create?.tag ?? input.tag;
   if (tag) {
-    const owner = rows<{ id: string; lab_id: string; normalized: string; name: string; lab: string; archived: boolean }>(
+    const owner = rows<{ id: string; lab_id: string; normalized: string; name: string; lab: string; archived: boolean; kind: string }>(
       await tx.execute(sql`
-        select i.id, i.lab_id, n.normalized, n.name, l.name as lab, i.archived_at is not null as archived
+        select i.id, i.lab_id, n.normalized, n.name, l.name as lab, i.archived_at is not null as archived, i.kind
         from item_tags r join items i on i.id = r.item_id join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
         where r.tag_lower = lower(${tag})`),
     )[0];
     if (owner) {
+      if (owner.kind === "supply") return { itemId: null, created: false, matches: 0, conflict: `Asset ID ${tag} belongs to ${owner.name}, which is kept as a supply. Supplies are not part of a weekly check.` };
       if (owner.lab_id === input.labId && owner.normalized === name && !owner.archived) return { itemId: owner.id, created: false, matches: 1 };
       return { itemId: null, created: false, matches: 0, conflict: `Asset ID ${tag} already belongs to ${owner.name} in ${owner.lab}${owner.archived ? " (archived)" : ""}.` };
     }

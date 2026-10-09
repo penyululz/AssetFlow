@@ -306,3 +306,148 @@ test("the workbook the system makes for a lab lists what the lab has, and comes 
   expect(empty.register).toEqual([]);
   await expect(templateFor(t.db, t.admin, { labId: null, week: "2026-10-08" })).rejects.toMatchObject({ code: "VALIDATION" });
 });
+// ---- audit of 96dfd7a ---------------------------------------------------------------------------------------
+
+const plain = (item: string, assetId: string | null, quantity = 1) => ["C7-3-C", item, assetId, "Equipment", null, null, null, quantity, null, since, "Yes", null, null, null, null];
+const freshLab = async (name: string) => (await addLab(t, name)).lab.id;
+const tagsIn = async (labId: string) => (await one<{ name: string; tag: string; quantity: number }>("select n.name, i.tag, i.quantity from items i join item_names n on n.id = i.name_id where i.lab_id = $1 order by i.tag", [labId])).map((row) => [row.name, row.tag, row.quantity]);
+async function failed(kind: string, payload: unknown) {
+  const { job } = await startJob(kind, payload);
+  await kick(t.db);
+  return getJob(t.db, t.admin, job.id);
+}
+
+test("96-B01: any asset ID the application allows survives the workbook, short, wordy or spaced", async () => {
+  const here = await freshLab("B01 Lab");
+  const file = await send("b01.xlsx", await workbook([plain("Desk PC", "A1"), plain("Desk PC", "SPARE"), plain("Desk PC", "Office PC"), plain("Desk PC", "  Büro   7 ")], [{ ending: "2026-09-25", rows: [["Desk PC", "SPARE", 1, "Working"], ["Desk PC", "Office PC", 1, "Not working"]] }]));
+  const done = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": here }, weeks: { "WEEK 2026-09-25": "2026-09-25" } });
+  expect(done).toMatchObject({ created: 4, recorded: 2, skipped: [] });
+  expect(await tagsIn(here)).toEqual([["Desk PC", "A1", 1], ["Desk PC", "Büro 7", 1], ["Desk PC", "Office PC", 1], ["Desk PC", "SPARE", 1]]); // four assets, not one group of four
+  const week = await getWeek(t.db, t.admin, here, "2026-09-25");
+  expect(week.rows.find((row) => row.item.tag === "Office PC")!.current!.groups[0]!.condition).toBe("not_working");
+  // and the workbook the system makes for them comes back as the same four
+  const { templateFor } = await import("@/lib/server/workbook-template");
+  await t.owner.query("update labs set code = 'C7-3-C-B01' where id = $1", [here]);
+  const again = await readWorkbook((await templateFor(t.db, t.admin, { labId: here, week: "2026-10-09" })).bytes);
+  expect(again.register.map((row) => [row.assetId, row.explicitId]).sort()).toEqual([["A1", true], ["Büro 7", true], ["Office PC", true], ["SPARE", true]]);
+  // one that is too long is said, not dropped to "no ID"
+  const long = await readWorkbook(await workbook([plain("Desk PC", "X".repeat(41))], []));
+  expect(long.register).toEqual([]);
+  expect(long.problems.map((problem) => problem.message)).toContainEqual("Desk PC: the asset ID is longer than 40 characters, so the row is left out. Shorten it.");
+});
+
+test("96-B02: a weekly row's asset ID is never set aside to match by name", async () => {
+  const here = await freshLab("B02 Lab");
+  // the register holds monitors as a quantity; the weekly row names one that the register does not list
+  const file = await send("b02.xlsx", await workbook([plain("Monitor", null, 3)], [{ ending: "2026-09-25", rows: [["Monitor", "MON-002", 1, "Not working", "No power", "Technical inspection"], ["Monitor", null, 2, "Working"]] }]));
+  const preview = await runJob<WorkbookPreview>("workbook.read", { fileId: file });
+  expect(preview.problems.map((problem) => problem.message)).toContainEqual("Monitor: it gives asset ID MON-002, which the register does not list for this item. The row is not matched by name instead: correct the ID, or add that asset to the register. It is left out.");
+  const done = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": here }, weeks: { "WEEK 2026-09-25": "2026-09-25" } });
+  expect(done).toMatchObject({ created: 1, recorded: 1, issuesRaised: 0, workRaised: 0 }); // the fault was not raised against the other monitors
+  expect(done.skipped.map((entry) => entry.reason)).toEqual(["Row 5: it gives asset ID MON-002, which the register does not list for this item. The row is not matched by name instead: correct the ID, or add that asset to the register."]);
+  const week = await getWeek(t.db, t.admin, here, "2026-09-25");
+  expect(week.rows[0]!.current!.groups.map((group) => [group.quantity, group.condition])).toEqual([[2, "working"]]);
+  // with no register at all, each ID is its own record: two PCs, not a group of two
+  const there = await freshLab("B02 Other");
+  const loose = await send("b02-loose.xlsx", await workbook([], [{ ending: "2026-09-25", rows: [["Bench PC", "PC-001", 1, "Working"], ["Bench PC", "PC-002", 1, "Working"]] }]));
+  expect(await runJob<ImportResult>("workbook.import", { fileId: loose, rooms: { "C7-3-C": there }, weeks: { "WEEK 2026-09-25": "2026-09-25" } })).toMatchObject({ created: 2, recorded: 2, skipped: [] });
+  expect(await tagsIn(there)).toEqual([["Bench PC", "PC-001", 1], ["Bench PC", "PC-002", 1]]);
+});
+
+test("96-B03: the same asset ID on two register rows is refused, never added up", async () => {
+  const here = await freshLab("B03 Lab");
+  for (const second of [plain("Desk PC", "PC-001"), plain("Desk PC", "pc-001", 4), plain("Something else", "PC-001")]) {
+    const file = await send("b03.xlsx", await workbook([plain("Desk PC", "PC-001"), second], []));
+    const read = await failed("workbook.read", { fileId: file });
+    expect(read.status).toBe("failed");
+    expect(read.error).toContain("is on register rows 2 and 3. One ID is one asset");
+    const imported = await failed("workbook.import", { fileId: file, rooms: { "C7-3-C": here }, weeks: {} });
+    expect(imported.status).toBe("failed");
+  }
+  expect(await tagsIn(here)).toEqual([]);
+});
+
+test("96-B05: the same action under two different problems is two work orders, each linked to its own", async () => {
+  const here = await freshLab("B05 Lab");
+  const file = await send("b05.xlsx", await workbook([plain("Projector", null, 4)], [{ ending: "2026-09-25", rows: [["Projector", null, 1, "Not working", "Battery Issue", "Repair"], ["Projector", null, 1, "Not working", "Display Issue", "Repair"], ["Projector", null, 2, "Working"]] }]));
+  const done = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": here }, weeks: { "WEEK 2026-09-25": "2026-09-25" } });
+  expect(done).toMatchObject({ issuesRaised: 2, workRaised: 2 });
+  const [projector] = await one<{ id: string }>("select id from items where lab_id = $1", [here]);
+  const issues = await issuesOf(projector!.id);
+  const work = await workOf(projector!.id);
+  expect(work.map((order) => [order.title, issues.find((issue) => issue.id === order.issue_id)?.types])).toEqual([["Repair", "Battery Issue"], ["Repair", "Display Issue"]]);
+});
+
+test("96-N02: rows merged into one work order take the most urgent priority, the earliest date, and keep every row's words", async () => {
+  const here = await freshLab("N02 Lab");
+  const file = await send("n02.xlsx", await workbook([plain("Switch", null, 6)], [{ ending: "2026-09-25", rows: [
+    ["Switch", null, 2, "Not working", "Power Issue", "Needs Repair", "Low", "Nobody Known", "2026-11-20", "Open", "first bench"],
+    ["Switch", null, 1, "Not working", "Power Issue", "Needs Repair", "Critical", "Faris", "2026-10-15", "Open", "by the door"],
+    ["Switch", null, 3, "Working"],
+  ] }]));
+  await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": here }, weeks: { "WEEK 2026-09-25": "2026-09-25" } });
+  const [item] = await one<{ id: string }>("select id from items where lab_id = $1", [here]);
+  expect(await issuesOf(item!.id)).toMatchObject([{ types: "Power Issue", affected: 3 }]);
+  const [order] = await workOf(item!.id);
+  expect(order).toMatchObject({ title: "Needs Repair", priority: "Critical", owner: "Faris", due: "2026-10-15" });
+  expect(order!.description).toContain("Row 5 (2): first bench Owner in the workbook: Nobody Known.");
+  expect(order!.description).toContain("Row 6 (1): by the door");
+});
+
+test("96-N01 and N03: renamed 'nothing' choices still mean nothing, an archived choice is said, and a shared name chooses nobody", async () => {
+  const here = await freshLab("N01 Lab");
+  await addUser(t, "technician", "Sam Tan", [here]);
+  await t.owner.query("insert into users (name, login, password_hash, role) select name, 'sam.tan.two', password_hash, role from users where name = 'Sam Tan'");
+  await t.owner.query("update ref_options set label = 'All clear' where seed_key = 'issue_types.no_issue'");
+  await t.owner.query("update ref_options set label = 'Leave as is' where seed_key = 'required_actions.no_action_needed'");
+  await t.owner.query("update ref_options set archived_at = now() where seed_key = 'issue_types.unknown_issue'");
+  try {
+    const file = await send("n01.xlsx", await workbook([plain("Router", null, 4)], [{ ending: "2026-09-25", rows: [
+      ["Router", null, 1, "Working", "All clear", "Leave as is"],
+      ["Router", null, 1, "Needs repair", "Makes a noise", null],
+      ["Router", null, 1, "Not working", "Power Issue", "Needs Repair", null, "Sam Tan"],
+      ["Router", null, 1, "Working"],
+    ] }]));
+    const preview = await runJob<WorkbookPreview>("workbook.read", { fileId: file });
+    expect(preview.work.map((entry) => [entry.row, entry.issueType, entry.action, entry.ownerKnown, entry.ownerAmbiguous])).toEqual([[7, "Power Issue", "Needs Repair", false, true]]);
+    expect(preview.problems.map((problem) => problem.message)).toEqual(['Router: what this row reports cannot be raised, because "Makes a noise" matches no issue type, and Unknown Issue is archived. Restore that choice under Reference lists, or raise it by hand.']);
+    const done = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": here }, weeks: { "WEEK 2026-09-25": "2026-09-25" } });
+    expect(done).toMatchObject({ issuesRaised: 1, workRaised: 1 });
+    expect(done.skipped.map((entry) => entry.reason)).toEqual(['Row 6: what it reports was not raised, because "Makes a noise" matches no issue type, and Unknown Issue is archived.']);
+    const [item] = await one<{ id: string }>("select id from items where lab_id = $1", [here]);
+    const [order] = await workOf(item!.id);
+    expect(order).toMatchObject({ owner: null });
+    expect(order!.description).toContain("Owner in the workbook: Sam Tan (more than one person has that name).");
+  } finally {
+    await t.owner.query("update ref_options set label = 'No Issue' where seed_key = 'issue_types.no_issue'");
+    await t.owner.query("update ref_options set label = 'No Action Needed' where seed_key = 'required_actions.no_action_needed'");
+    await t.owner.query("update ref_options set archived_at = null where seed_key = 'issue_types.unknown_issue'");
+  }
+});
+
+test("96-B04: an import interrupted and resumed after its lists changed stops before writing anything", async () => {
+  const here = await freshLab("B04 Lab");
+  const file = await send("b04.xlsx", await workbook([plain("Hub", null, 2), plain("Dock", null, 2)], [{ ending: "2026-09-25", rows: [["Hub", null, 2, "Not working", "No power", null], ["Dock", null, 2, "Not working", "Display Issue", null]] }]));
+  const payload = { fileId: file, rooms: { "C7-3-C": here }, weeks: { "WEEK 2026-09-25": "2026-09-25" } };
+  const whole = await runJob<ImportResult>("workbook.import", payload);
+  expect(whole).toMatchObject({ created: 2, issuesRaised: 2 });
+  const saved = (await one<{ state: Record<string, unknown> }>("select state from jobs where kind = 'workbook.import' order by created_at desc limit 1"))[0]!.state;
+  expect(typeof saved.planFingerprint).toBe("string");
+  expect(saved.effectiveDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(whole).not.toHaveProperty("planFingerprint"); // kept in the job's own state, not handed out
+  // the same job, interrupted after its first step; meanwhile the choice its first fault maps to is archived
+  const { job } = await startJob("workbook.import", payload);
+  await t.owner.query("update jobs set state = $2::jsonb, done = 1 where id = $1", [job.id, JSON.stringify({ ...saved, next: 1 })]);
+  await t.owner.query("update ref_options set archived_at = now() where seed_key = 'issue_types.power_issue'");
+  try {
+    const count = async () => (await one<{ n: number }>("select (select count(*) from issues) + (select count(*) from work_orders) + (select count(*) from observations) as n"))[0]!.n;
+    const before = await count();
+    await kick(t.db);
+    const stopped = await getJob(t.db, t.admin, job.id);
+    expect(stopped.status).toBe("failed");
+    expect(stopped.error).toContain("have changed since its progress was saved");
+    expect(await count()).toBe(before);
+  } finally {
+    await t.owner.query("update ref_options set archived_at = null where seed_key = 'issue_types.power_issue'");
+  }
+});

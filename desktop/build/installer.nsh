@@ -75,19 +75,12 @@
   !insertmacro AmRun acquire `-What "${WHAT}" -OwnerPid $4`
   Pop $0
   Pop $1
-  ${If} $0 == "9"
-    ; An installer or uninstaller that is no longer running left its lock, with what it was doing in it.
-    ${If} ${Cmd} `MessageBox MB_ICONQUESTION|MB_YESNO "$1$\r$\n$\r$\nContinue from where it stopped? (Choose No to leave this host exactly as it is.)" /SD IDNO IDYES`
-      !insertmacro AmRun acquire `-What "${WHAT}" -OwnerPid $4 -Resume`
-      Pop $0
-      Pop $1
-    ${EndIf}
-  ${EndIf}
   ${If} $0 != "0"
     StrCpy $AmLockToken ""
     System::Call 'kernel32::SetEnvironmentVariable(t "AM_LOCK_TOKEN", p 0)'
     ${If} $0 == "9"
-      MessageBox MB_ICONSTOP|MB_OK "Nothing was changed." /SD IDOK
+      ; An installer or uninstaller that is no longer running left its lock. It is not taken over automatically.
+      MessageBox MB_ICONSTOP|MB_OK "$1$\r$\n$\r$\nNothing was changed. Make sure no other Asset Management installer is open, then delete C:\ProgramData\AssetManagement\secrets\maintenance.lock and run this installer again." /SD IDOK
     ${ElseIf} $0 == "2"
       MessageBox MB_ICONSTOP|MB_OK "$1$\r$\n$\r$\nNothing was changed. Wait for it to finish and try again. (If you are sure nothing is running, delete C:\ProgramData\AssetManagement\secrets\maintenance.lock first.)" /SD IDOK
     ${Else}
@@ -256,11 +249,8 @@
         Pop $0
         Pop $1
       ${EndIf}
-      ${If} $0 == "0"
-        !insertmacro AmRun phase "-Phase prepared"
-        Pop $0
-        Pop $1
-      ${EndIf}
+      ; Nothing here proves that every program is as it was, so the work is NOT counted as not begun: nothing
+      ; is started, what should run is written down, and running the installer again finishes the work.
       !insertmacro AmRecover
     ${EndIf}
     MessageBox MB_ICONSTOP|MB_OK "$(uninstallFailed): $R0$\r$\n$\r$\n$2" /SD IDOK
@@ -288,16 +278,29 @@
       !insertmacro AmRun phase "-Phase programs-replaced"
       Pop $0
       Pop $1
+      ${If} $0 != "0"
+        !insertmacro AmRecover
+        MessageBox MB_ICONSTOP|MB_OK "The programs were replaced, but how far the update had got could not be recorded, so it went no further.$\r$\n$\r$\n$1$\r$\n$\r$\n$2" /SD IDOK
+        SetErrorLevel 1
+        Abort
+      ${EndIf}
     ${EndIf}
     nsExec::ExecToLog '"$INSTDIR\resources\app\runtime\node\node.exe" "$INSTDIR\resources\app\host\cli.mjs" install --lock-token "$AmLockToken" --was-running "$AmWasRunning"'
     Pop $0
-    !insertmacro AmRelease
     ${If} $0 == "0"
-    ${AndIf} $5 != "0"
-      Abort
-    ${EndIf}
-    ${If} $0 != "0"
-      MessageBox MB_ICONSTOP|MB_OK "The programs were replaced, but this host could NOT be brought up to date. Its services may be stopped and its database may have been partly updated. Open Asset Management and choose 'Repair or update the host's services'. The details are in C:\ProgramData\AssetManagement\logs." /SD IDOK
+      !insertmacro AmRelease
+      ${If} $5 != "0"
+        Abort
+      ${EndIf}
+    ${Else}
+      ; The lock still says which services were meant to run. It is not simply thrown away: that is written
+      ; down for Repair first, and only then is the lock given up.
+      ${If} $AmLockToken != ""
+        !insertmacro AmRecover
+      ${Else}
+        StrCpy $2 ""
+      ${EndIf}
+      MessageBox MB_ICONSTOP|MB_OK "The programs were replaced, but this host could NOT be brought up to date. Its services may be stopped and its database may have been partly updated.$\r$\n$\r$\n$2$\r$\n$\r$\nThe details are in C:\ProgramData\AssetManagement\logs." /SD IDOK
       SetErrorLevel 1
       Abort
     ${EndIf}
@@ -311,6 +314,13 @@
     !insertmacro AmRun phase "-Phase removing"
     Pop $0
     Pop $1
+    ${If} $0 != "0"
+      ; Nothing has been removed yet: what was running is started again, and the removal goes no further.
+      !insertmacro AmRecover
+      MessageBox MB_ICONSTOP|MB_OK "The removal could not be started, so nothing was removed.$\r$\n$\r$\n$1$\r$\n$\r$\n$2" /SD IDOK
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
     nsExec::ExecToLog '"$INSTDIR\resources\app\runtime\node\node.exe" "$INSTDIR\resources\app\host\cli.mjs" uninstall --lock-token "$AmLockToken"'
     Pop $0
     ${If} $0 != "0"

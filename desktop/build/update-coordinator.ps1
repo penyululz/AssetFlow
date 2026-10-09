@@ -51,6 +51,8 @@ $repairFile = Join-Path $DataDir 'config\repair-state.json'
 $startOrder = 'AssetManagementDatabase', 'AssetManagementApp', 'AssetManagementGateway'
 $stopOrder = 'AssetManagementGateway', 'AssetManagementApp', 'AssetManagementDatabase'
 $phases = 'prepared', 'programs-changing', 'programs-replaced', 'removing'
+# Phases a repair record may name: the installer's own, and those of the host's set-up (hosting/services.ts REPAIR_PHASES).
+$knownPhases = $phases + 'setting-up', 'starting'
 
 function Fail([int]$code, [string]$why) {
   [Console]::Out.Write($why)
@@ -80,6 +82,8 @@ function WaitFor([string]$name, [string]$wanted) {
 
 # Only names of this host's services, in starting order. Anything else in a record makes it unusable.
 function Services($names, [string]$from) {
+  # An empty list means "none". No list at all, or one name on its own, is a record that cannot be trusted.
+  if ($null -eq $names -or $names -isnot [array]) { throw "$from does not say, as a list, which services were running." }
   $list = @($names | Where-Object { $null -ne $_ })
   foreach ($name in $list) { if ($startOrder -notcontains $name) { throw "$from names something that is not one of this host's services." } }
   return @($startOrder | Where-Object { $list -contains $_ })
@@ -105,13 +109,20 @@ function LeftBehind($held) {
   try { return ($process.StartTime.ToFileTimeUtc() -ne [long]$held.owner.started) } catch { return $false }
 }
 
+# Written beside the record and swapped in, so a failure part-way leaves the old record whole.
+function Publish([string]$path, [string]$text) {
+  $next = "$path.next"
+  [IO.File]::WriteAllText($next, $text, (New-Object Text.UTF8Encoding($false)))
+  if (Test-Path -LiteralPath $path) { [IO.File]::Replace($next, $path, [NullString]::Value) } else { [IO.File]::Move($next, $path) }
+}
+
 function WriteLock($record) {
-  [IO.File]::WriteAllText($lock, ($record | ConvertTo-Json -Compress -Depth 4), (New-Object Text.UTF8Encoding($false)))
+  Publish $lock ($record | ConvertTo-Json -Compress -Depth 4)
 }
 
 function WriteRepair($wasRunning, $failed, [string]$phase, [string]$what, [string]$note) {
   $record = @{ wasRunning = @($wasRunning); failed = @($failed); phase = $phase; what = $what; since = (Get-Date).ToUniversalTime().ToString('o'); note = $note }
-  [IO.File]::WriteAllText($repairFile, ($record | ConvertTo-Json -Compress -Depth 4), (New-Object Text.UTF8Encoding($false)))
+  Publish $repairFile ($record | ConvertTo-Json -Compress -Depth 4)
 }
 
 function Hash([string]$path) { return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
@@ -122,16 +133,9 @@ try {
       if (-not $Token) { Fail 3 'No token was given for the lock.' }
       $aside = $null
       $inherited = $null
-      if ($Resume) {
-        $held = ReadJson $lock
-        if ($null -ne $held) {
-          if (-not (LeftBehind $held)) { Fail 2 'The lock on this host belongs to something that is still running, or to a task that cannot be continued here.' }
-          # Moved aside in one step: of two programs trying this, only one can succeed.
-          $aside = "$lock.interrupted-" + [guid]::NewGuid().ToString('N')
-          try { [IO.File]::Move($lock, $aside) } catch { Fail 2 'The interrupted update is being continued by something else.' }
-          $inherited = ReadJson $aside
-        }
-      }
+      # A lock that is there is never taken over by a program, however sure it is that the owner has gone:
+      # two programs deciding that at once could both go ahead. A person checks and removes it.
+      if ($Resume) { Fail 2 'Automatic takeover is unavailable. The existing lock and recovery state were left intact.' }
       try {
         # Creates the file only if it is not there: two programs can never both succeed, and a lock that
         # exists is never written over. Everything else is asked and recorded while it is held.
@@ -156,8 +160,11 @@ try {
         } elseif ($null -ne $repair) {
           # After a failure, what is running now is not what was meant to be running.
           if ($repair.unreadable) { throw "The repair record ($repairFile) cannot be read." }
+          if ($repair.phase -isnot [string] -or $knownPhases -notcontains $repair.phase) { throw "The repair record ($repairFile) does not say how far the earlier work had got." }
           $before = Services $repair.wasRunning 'The repair record'
-          $phase = 'prepared'
+          # How far the failed work had got is kept. It becomes "prepared" again only by the work being done, never by asking twice.
+          # A record from set-up itself means the programs are whole and only set-up was unfinished: that is "programs-replaced".
+          $phase = $(if ($phases -contains $repair.phase) { $repair.phase } else { 'programs-replaced' })
         } else {
           $before = @($startOrder | Where-Object { (State $_) -eq 'running' })
           $phase = 'prepared'
@@ -206,7 +213,7 @@ try {
       if ($held.phase -ne 'prepared') {
         # Some programs have been taken away or replaced. Starting services on a mixture is not attempted:
         # what should run is written down, and running the installer again finishes the work.
-        $note = 'The work on this host stopped part-way through its programs, so its services were not started. Run the Asset Management installer again to finish.'
+        $note = $(if ($held.phase -eq 'programs-replaced') { 'The programs were replaced but this host was not brought up to date, so its services were not started. Open Asset Management and choose Repair or update the host''s services, or run the installer again.' } else { 'The work on this host stopped part-way through its programs, so its services were not started. Run the Asset Management installer again to finish.' })
         WriteRepair $wanted @() $held.phase $held.what $note
         [IO.File]::Delete($lock)
         Fail 8 $note
@@ -248,22 +255,37 @@ try {
     'keep-file' {
       if (-not (Owned)) { Fail 4 'The maintenance lock is not this installer''s.' }
       $copy = "$File.before-update"
-      # A copy that is already there is the original, kept by an earlier attempt: it is not written over.
-      if (-not (Test-Path -LiteralPath $copy)) { Copy-Item -LiteralPath $File -Destination $copy }
-      elseif ((Hash $copy) -ne (Hash $File)) { exit 0 }
-      if ((Hash $copy) -ne (Hash $File)) {
-        [IO.File]::Delete($copy)
+      $proof = "$copy.sha256"
+      if (Test-Path -LiteralPath $copy) {
+        # A copy from an earlier attempt is the original only if it still matches the hash recorded when it was
+        # made. A copy with no record, or one that does not match it, proves nothing: nothing is written over.
+        if ((Test-Path -LiteralPath $proof) -and ((Get-Content -LiteralPath $proof -Raw).Trim() -eq (Hash $copy))) { exit 0 }
+        Fail 10 "The kept copy of $File has no verified original hash. Nothing was overwritten."
+      }
+      $original = Hash $File
+      $staged = "$copy.staging-" + [guid]::NewGuid().ToString('N')
+      Copy-Item -LiteralPath $File -Destination $staged
+      if ((Hash $staged) -ne $original) {
+        [IO.File]::Delete($staged)
         Fail 10 "A copy of $File could not be kept."
       }
+      # The copy first, then the record that vouches for it: a copy without its record is never trusted.
+      [IO.File]::Move($staged, $copy)
+      Publish $proof $original
       exit 0
     }
     'restore-file' {
       if (-not (Owned)) { Fail 4 'The maintenance lock is not this installer''s.' }
       $copy = "$File.before-update"
+      $proof = "$copy.sha256"
       if (-not (Test-Path -LiteralPath $copy)) { Fail 10 "There is no kept copy of $File." }
+      if (-not (Test-Path -LiteralPath $proof)) { Fail 10 "The kept copy of $File has no verified original hash, so it was not put back." }
+      $original = (Get-Content -LiteralPath $proof -Raw).Trim()
+      if ((Hash $copy) -ne $original) { Fail 10 "The kept copy of $File is not the original, so it was not put back." }
       Copy-Item -LiteralPath $copy -Destination $File -Force
-      if ((Hash $copy) -ne (Hash $File)) { Fail 10 "$File could not be put back." }
+      if ((Hash $File) -ne $original) { Fail 10 "$File could not be put back." }
       [IO.File]::Delete($copy)
+      [IO.File]::Delete($proof)
       exit 0
     }
     'close-launcher' {

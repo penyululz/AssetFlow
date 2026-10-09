@@ -49,7 +49,6 @@ const ACTIONS: Record<string, string> = {
 
 const byLabel = (list: Choice[], text: string) => list.find((choice) => key(choice.label) === key(text)) ?? list.find((choice) => key(choice.label) === `needs ${key(text)}`);
 const bySeed = (list: Choice[], seedKey: string | null | undefined) => (seedKey ? list.find((choice) => choice.seedKey === seedKey) : undefined);
-const none = (choice: Choice | undefined, seedKey: string) => (choice?.seedKey === seedKey ? undefined : choice);
 
 export type Mapped = {
   /** The issue type the fault will be recorded as; null when the row reports no problem with the item. */
@@ -62,37 +61,58 @@ export type Mapped = {
   workTitle: string | null;
   priority: Choice | null;
   owner: { id: string; name: string } | null;
+  /** More than one person has the owner's name, so none was chosen. */
+  ownerAmbiguous: boolean;
   /** The workbook says this has been dealt with: nothing is raised for it. */
   resolved: boolean;
+  /**
+   * Why what the row reports cannot be raised although it reports something: a choice the mapping needs
+   * (the equivalent issue type, Unknown Issue, or a priority) has been archived. Said, never dropped quietly.
+   */
+  unavailable: string | null;
 };
+
+const text = (value: string | null | undefined) => (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
 export function mapRow(row: { fault: string | null; action: string | null; owner: string | null; status: string | null; priority: string | null }, lists: Lists): Mapped {
   const fault = key(row.fault);
   let issueType: Choice | null = null;
   let unknownFault = false;
+  let unavailable: string | null = null;
   if (row.fault) {
-    const exact = none(byLabel(lists.issueTypes, row.fault), "issue_types.no_issue");
-    if (exact) issueType = exact;
-    else if (fault in FAULTS) issueType = bySeed(lists.issueTypes, FAULTS[fault]) ?? null;
-    else {
+    const exact = byLabel(lists.issueTypes, row.fault);
+    // "No Issue", whatever an administrator has renamed it to, is the statement that there is no problem: it is
+    // recognised by what it is, not by its words, and is never turned into an unknown problem.
+    if (exact) issueType = exact.seedKey === "issue_types.no_issue" ? null : exact;
+    else if (fault in FAULTS) {
+      issueType = bySeed(lists.issueTypes, FAULTS[fault]) ?? null;
+      if (FAULTS[fault] && !issueType) unavailable = `the issue type that "${row.fault}" stands for is archived`;
+    } else {
       issueType = bySeed(lists.issueTypes, "issue_types.unknown_issue") ?? null;
-      unknownFault = true;
+      unknownFault = Boolean(issueType);
+      if (!issueType) unavailable = `"${row.fault}" matches no issue type, and Unknown Issue is archived`;
     }
   }
-  const stated = row.action ? none(byLabel(lists.actions, row.action) ?? bySeed(lists.actions, ACTIONS[key(row.action)]), "required_actions.no_action_needed") : undefined;
+  const stated = row.action ? (byLabel(lists.actions, row.action) ?? bySeed(lists.actions, ACTIONS[key(row.action)])) : undefined;
+  // Likewise "No Action Needed" under any name: no work is asked for.
+  const noAction = stated?.seedKey === "required_actions.no_action_needed";
   const implied = bySeed(lists.actions, IMPLIED_ACTION[fault]);
-  const action = stated ?? implied ?? null;
-  const workTitle = row.action ? row.action.slice(0, 160) : implied ? implied.label : null;
-  const person = row.owner ? lists.people.find((one) => key(one.name) === key(row.owner) || key(one.login) === key(row.owner)) : undefined;
-  return {
-    issueType,
-    unknownFault,
-    action,
-    workTitle,
-    priority: (row.priority ? byLabel(lists.priorities, row.priority) : undefined) ?? bySeed(lists.priorities, "priority.medium") ?? null,
-    owner: person ? { id: person.id, name: person.name } : null,
-    resolved: ["resolved", "closed", "completed", "done", "fixed"].includes(key(row.status)),
-  };
+  const action = noAction ? null : (stated ?? implied ?? null);
+  const workTitle = noAction ? null : row.action ? row.action.slice(0, 160) : implied ? implied.label : null;
+  const priority = (row.priority ? byLabel(lists.priorities, row.priority) : undefined) ?? bySeed(lists.priorities, "priority.medium") ?? null;
+  if (workTitle && !priority && !unavailable) unavailable = row.priority ? `"${row.priority}" is not a priority, and Medium is archived` : "it gives no priority, and Medium is archived";
+  // The owner: the person with exactly that login; otherwise the one person with exactly that name. Two people
+  // with the name: nobody is chosen.
+  let owner: Mapped["owner"] = null;
+  let ownerAmbiguous = false;
+  if (row.owner) {
+    const login = lists.people.find((one) => text(one.login) === text(row.owner));
+    const named = lists.people.filter((one) => text(one.name) === text(row.owner));
+    if (login) owner = { id: login.id, name: login.name };
+    else if (named.length === 1) owner = { id: named[0]!.id, name: named[0]!.name };
+    else ownerAmbiguous = named.length > 1;
+  }
+  return { issueType, unknownFault, action, workTitle, priority, owner, ownerAmbiguous, resolved: ["resolved", "closed", "completed", "done", "fixed"].includes(key(row.status)), unavailable };
 }
 
 export const productTypeOf = (text: string | null, lists: Lists) => (text ? (byLabel(lists.productTypes, text) ?? null) : null);

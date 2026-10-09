@@ -6,7 +6,9 @@
  * or two weeks that both mention the same fault, never raises it twice:
  *  - a problem is the same problem if the item already has an OPEN issue of exactly the same issue types.
  *    It keeps its identity and its original date however many weekly tabs mention it;
- *  - work is the same work if the item already has an unfinished work order with the same title.
+ *  - work is the same work if the item already has an unfinished work order with the same title FOR THAT
+ *    SAME PROBLEM (or, for work that reports no problem, one that is linked to none). The same title under a
+ *    different problem is different work.
  * What is found is left exactly as it is. Nothing is resolved, closed or reassigned by an import.
  */
 import { sql } from "drizzle-orm";
@@ -56,6 +58,7 @@ export async function runEnsureWork(tx: Tx, actor: Actor, input: EnsureWorkInput
       await tx.execute(sql`
         select w.id from work_orders w join ref_options s on s.id = w.status_id
         where w.item_id = ${input.itemId} and lower(w.title) = lower(${input.work.title})
+          and w.issue_id is not distinct from ${result.issueId}::uuid
           and (s.seed_key is null or s.seed_key not in (${sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `)}))
         order by w.number limit 1`),
     )[0];
