@@ -30,6 +30,12 @@ if ($request.owner) {
   $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
   if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw "Administrator rights are needed to set up a host. Nothing was changed." }
 }
+# Links are looked for before anything is changed. (The data folder itself is not searched through: each of its
+# parts is, when its own turn comes.)
+if ($request.resetChildren) {
+  $link = Get-ChildItem -LiteralPath $folder -Force -Recurse -Attributes ReparsePoint -ErrorAction Stop | Select-Object -First 1
+  if ($link) { throw "A link was found inside the folder: $($link.FullName)" }
+}
 $acl = New-Object System.Security.AccessControl.DirectorySecurity
 $acl.SetAccessRuleProtection($true, $false)
 if ($request.owner) { $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier($request.owner))) }
@@ -40,13 +46,21 @@ foreach ($grant in $request.grants) {
 }
 # Only the access list (and the owner, when asked) is written: nothing here needs the right to change auditing.
 (Get-Item -LiteralPath $folder -Force).SetAccessControl($acl)
-# Everything inside goes back to inheriting from the folder: no earlier grant on a child survives.
-$link = Get-ChildItem -LiteralPath $folder -Force -Recurse -Attributes ReparsePoint -ErrorAction Stop | Select-Object -First 1
-if ($link) { throw "A link was found inside the folder: $($link.FullName)" }
-if (Get-ChildItem -LiteralPath $folder -Force | Select-Object -First 1) {
-  # icacls /reset replaces each child's own list with inheritance only, for the whole tree, in one pass.
+# Everything inside goes back to inheriting from THIS folder, and (when an owner is given) to that owner: an
+# earlier grant on a child does not survive, and neither does an earlier owner, who could otherwise grant
+# themselves access again. This is never done from the data folder downwards, only within one part of it,
+# so a protected part is never opened up, even for a moment, by resetting its parent.
+if ($request.resetChildren -and (Get-ChildItem -LiteralPath $folder -Force | Select-Object -First 1)) {
+  if ($request.owner) {
+    & icacls.exe (Join-Path $folder '*') /setowner "*$($request.owner)" /T /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "The owner of what is inside $folder could not be set (icacls $LASTEXITCODE)." }
+  }
   & icacls.exe (Join-Path $folder '*') /reset /T /Q | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "The permissions of what is inside $folder could not be reset (icacls $LASTEXITCODE)." }
+  if ($request.owner) {
+    $stray = Get-ChildItem -LiteralPath $folder -Force -Recurse | Where-Object { (Get-Acl -LiteralPath $_.FullName).GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $request.owner } | Select-Object -First 1
+    if ($stray) { throw "Something inside $folder still belongs to another account: $($stray.FullName)" }
+  }
 }
 `;
 const READ = `
@@ -56,15 +70,15 @@ $acl = Get-Acl -LiteralPath $folder
 $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object {
   @{ sid = $_.IdentityReference.Value; right = $_.FileSystemRights.ToString(); allow = ($_.AccessControlType -eq 'Allow'); inherited = $_.IsInherited }
 }
-@{ protected = $acl.AreAccessRulesProtected; rules = @($rules) } | ConvertTo-Json -Depth 4 -Compress
+@{ protected = $acl.AreAccessRulesProtected; owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value; rules = @($rules) } | ConvertTo-Json -Depth 4 -Compress
 `;
 const run = (script: string, input: unknown) =>
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { input: JSON.stringify(input), encoding: "utf8", windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
 
-export type FolderAcl = { protected: boolean; rules: { sid: string; right: string; allow: boolean; inherited: boolean }[] };
+export type FolderAcl = { protected: boolean; owner: string; rules: { sid: string; right: string; allow: boolean; inherited: boolean }[] };
 export function readAcl(folder: string): FolderAcl {
-  const found = JSON.parse(run(READ, { folder })) as { protected: boolean; rules: FolderAcl["rules"] | FolderAcl["rules"][number] | null };
-  return { protected: found.protected, rules: found.rules ? (Array.isArray(found.rules) ? found.rules : [found.rules]) : [] };
+  const found = JSON.parse(run(READ, { folder })) as { protected: boolean; owner: string; rules: FolderAcl["rules"] | FolderAcl["rules"][number] | null };
+  return { protected: found.protected, owner: found.owner, rules: found.rules ? (Array.isArray(found.rules) ? found.rules : [found.rules]) : [] };
 }
 
 const normalised = (right: string) => right.replace(/, Synchronize/g, "").trim();
@@ -74,10 +88,10 @@ const normalised = (right: string) => right.replace(/, Synchronize/g, "").trim()
  * gives ownership to Administrators; that needs administrator rights, which the installer has).
  * Throws if the folder is a link, if the permissions cannot be set, or if what results is not exactly what was asked.
  */
-export function restrictFolder(folder: string, grants: Grant[], owner: string | null = SID.administrators) {
+export function restrictFolder(folder: string, grants: Grant[], owner: string | null = SID.administrators, resetChildren = true) {
   requireRealFolder(folder);
   try {
-    run(APPLY, { folder, grants, owner });
+    run(APPLY, { folder, grants, owner, resetChildren });
   } catch (error) {
     throw new Error(`The permissions of ${folder} could not be set, so nothing protected was written there. ${String((error as { stderr?: string }).stderr ?? (error as Error).message).split("\n")[0]}`);
   }
@@ -85,6 +99,7 @@ export function restrictFolder(folder: string, grants: Grant[], owner: string | 
   const wanted = grants.map((grant) => `${grant.sid}=${grant.right}`).sort();
   const actual = now.rules.filter((rule) => rule.allow && !rule.inherited).map((rule) => `${rule.sid}=${normalised(rule.right)}`).sort();
   const extra = now.rules.filter((rule) => rule.inherited || !rule.allow);
+  if (owner && now.owner !== owner) throw new Error(`${folder} does not belong to the account it was given to, so nothing protected was written there.`);
   if (!now.protected || extra.length || wanted.join("|") !== actual.join("|")) {
     throw new Error(`The permissions of ${folder} are not what was set (found ${actual.join(", ") || "none"}), so nothing protected was written there.`);
   }

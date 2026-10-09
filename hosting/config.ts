@@ -51,7 +51,10 @@ export function paths(root = dataDir()) {
     appSecrets: path.join(root, "config", "app.bin"),
     stateDir: path.join(root, "state"),
     status: path.join(root, "state", "status.json"),
-    lock: path.join(root, "state", "maintenance.lock"),
+    // In the administrators-only folder: a service account cannot create, replace or remove the maintenance lock.
+    lock: path.join(root, "secrets", "maintenance.lock"),
+    // Exists only while a database cluster is being created: holds the one-time password file initdb reads.
+    bootstrapDir: path.join(root, "bootstrap"),
     publicDir: path.join(root, "public"),
     publicInfo: path.join(root, "public", "host.json"),
     publicCert: path.join(root, "public", "asset-management-ca.crt"),

@@ -42,6 +42,8 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
   let service: CiaoService | null = null;
   let advertised = false;
   let proxy: ChildProcess | null = null;
+  /** Settles when the present proxy child has gone, however that came about (it exited, or it never started). */
+  let proxyClosed: Promise<void> = Promise.resolve();
   let proxyState: Status["proxy"] = "stopped";
   let stopping = false;
   let note: string | null = config.discovery ? null : "Advertising on the network is turned off for this host.";
@@ -56,14 +58,15 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
   };
 
   /** Stops the proxy child, if any, and waits for it to be gone. */
-  const stopProxy = () =>
-    new Promise<void>((resolve) => {
-      const child = proxy;
-      proxy = null;
-      if (!child || child.exitCode !== null) return resolve();
-      child.once("exit", () => resolve());
-      child.kill();
-    });
+  const stopProxy = async () => {
+    const child = proxy;
+    const closed = proxyClosed;
+    proxy = null;
+    if (!child) return;
+    if (child.pid !== undefined && child.exitCode === null) child.kill(); // only a child that really started and is still there
+    // Waited for, but not for ever: a child that will not go must not hang the gateway's own shutdown.
+    await Promise.race([closed, new Promise<void>((resolve) => setTimeout(resolve, 10_000))]);
+  };
   /** Rewrites the configuration for the present name and addresses and starts a proxy on it. The outcome is kept, never assumed. */
   const applyNetwork = async () => {
     writeCaddyfile(config!, lan, root);
@@ -72,9 +75,32 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
     if (stopping) return;
     const child = spawn(programs().caddy, ["run", "--config", where.caddyfile, "--adapter", "caddyfile"], { stdio: "ignore", windowsHide: true, env: { ...process.env, XDG_DATA_HOME: where.caddy, XDG_CONFIG_HOME: where.caddy } });
     proxy = child;
-    proxyState = "running";
-    child.once("error", () => {
-      if (proxy === child) proxyState = "failed";
+    // "close" follows both a normal exit and a failure to start; "exit" alone does not follow a failed start.
+    proxyClosed = new Promise<void>((resolve) => {
+      child.once("close", () => resolve());
+      child.once("error", () => resolve());
+    });
+    proxyState = "failed";
+    // Known to have started, or known not to have, before anything is recorded about it.
+    const started = new Promise<void>((resolve) => {
+      child.once("spawn", () => {
+        if (proxy === child) proxyState = "running";
+        resolve();
+      });
+      child.once("error", () => resolve());
+    });
+    child.once("error", (error) => {
+      // The proxy could not be started at all. A gateway without its proxy serves nobody, so this process ends
+      // and the Windows service starts it again, rather than sitting there looking healthy.
+      if (proxy !== child || stopping) return;
+      proxyState = "failed";
+      note = `The HTTPS service could not be started (${error.message}). It is being tried again.`;
+      try {
+        record();
+      } finally {
+        process.exitCode = 1;
+        setTimeout(() => process.exit(1), 200).unref();
+      }
     });
     child.once("exit", (code) => {
       // It stopped by itself: this process ends too, so that the Windows service is restarted and tries again.
@@ -85,6 +111,7 @@ export async function runGateway(root?: string, options: GatewayOptions = {}): P
       process.exitCode = 1;
       setTimeout(() => process.exit(1), 200).unref();
     });
+    await started;
   };
 
   const advertise = async () => {

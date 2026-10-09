@@ -99,3 +99,41 @@ export function trustInstalled(authority) {
     execFile("certutil.exe", ["-user", "-store", "Root", authority.raw.serialNumber], { windowsHide: true }, (error, stdout) => resolve(!error && String(stdout).toLowerCase().replace(/\s/g, "").includes(authority.raw.fingerprint.replace(/:/g, "").toLowerCase())));
   });
 }
+
+const SERVER_AUTH = "1.3.6.1.5.5.7.3.1";
+
+/**
+ * Decides whether a chain presented for `hostname` is acceptable under ONE authority, and nothing else.
+ * This is the whole decision for the launcher's host window: Windows' own list of trusted authorities plays
+ * no part in it, so a certificate from any other authority, however widely trusted, is refused.
+ *
+ * Checked: the chain is short (a server certificate, at most one intermediate, optionally the authority
+ * itself); every certificate is within its dates; each names the next as its issuer and carries its
+ * signature; everything above the server certificate is marked as an authority; the top is the chosen
+ * authority or issued by it; the server certificate is for this name and, if it says what it is for, for
+ * identifying a server.
+ * Not checked (this is a private authority with one job): name constraints and revocation.
+ * Returns { ok: true } or { ok: false, reason }.
+ */
+export function validateChain(chainPems, authority, hostname, now = Date.now()) {
+  let chain;
+  try {
+    chain = chainPems.map((pem) => new X509Certificate(pem));
+  } catch {
+    return { ok: false, reason: "The certificate could not be read." };
+  }
+  if (chain.length < 1 || chain.length > 3) return { ok: false, reason: "The certificate chain is not the shape this host uses." };
+  for (const certificate of [...chain, authority.raw]) {
+    if (new Date(certificate.validFrom).getTime() > now || new Date(certificate.validTo).getTime() < now) return { ok: false, reason: "A certificate in the chain is not valid at this time. Check this computer's clock." };
+  }
+  const leaf = chain[0];
+  if (leaf.ca) return { ok: false, reason: "The host presented an authority's certificate as its own." };
+  for (const above of chain.slice(1)) if (!above.ca) return { ok: false, reason: "The chain goes through a certificate that is not an authority." };
+  if (!authority.raw.ca) return { ok: false, reason: "The chosen certificate is not an authority's." };
+  if (!issuedBy(chainPems, authority)) return { ok: false, reason: "The certificate was not issued by this host's authority." };
+  const named = /^[\d.]+$/.test(hostname) || hostname.includes(":") ? leaf.checkIP(hostname.replace(/^\[|\]$/g, "")) !== undefined : leaf.checkHost(hostname) !== undefined;
+  if (!named) return { ok: false, reason: "The certificate is not for this address." };
+  const purposes = leaf.keyUsage;
+  if (Array.isArray(purposes) && purposes.length > 0 && !purposes.includes(SERVER_AUTH)) return { ok: false, reason: "The certificate is not one for identifying a server." };
+  return { ok: true };
+}

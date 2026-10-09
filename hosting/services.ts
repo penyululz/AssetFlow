@@ -16,6 +16,7 @@
  *
  * Installing a service changes Windows, so it is done by the installer, run as an administrator by a person.
  */
+import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { paths, programs, type HostConfig } from "./config";
@@ -123,3 +124,67 @@ export function firewallCommands(config: HostConfig): string[] {
   ];
 }
 export const firewallRemoveCommands = () => FIREWALL_RULES.map((name) => `Remove-NetFirewallRule -DisplayName '${name}' -ErrorAction SilentlyContinue`);
+
+// ---- asking Windows about a service, and waiting for it to do as asked --------------------------------
+
+export const SERVICE_IDS = ["AssetManagementDatabase", "AssetManagementApp", "AssetManagementGateway"] as const;
+export type ServiceState = "absent" | "stopped" | "running" | "changing";
+
+/** What `sc.exe query <name>` said, as one of four states. Anything not understood is "changing", never "stopped". */
+export function parseServiceState(output: string, exitCode: number): ServiceState {
+  if (exitCode === 1060 || /\b1060\b/.test(output)) return "absent"; // ERROR_SERVICE_DOES_NOT_EXIST
+  const state = /STATE\s*:\s*(\d+)/.exec(output)?.[1];
+  return state === "1" ? "stopped" : state === "4" ? "running" : "changing";
+}
+
+export function serviceState(id: string): ServiceState {
+  try {
+    return parseServiceState(execFileSync("sc.exe", ["query", id], { encoding: "utf8", windowsHide: true }), 0);
+  } catch (error) {
+    const failed = error as { status?: number; stdout?: string };
+    return parseServiceState(String(failed.stdout ?? ""), failed.status ?? -1);
+  }
+}
+
+function waitFor(id: string, wanted: ServiceState, seconds: number): boolean {
+  const end = Date.now() + seconds * 1000;
+  for (;;) {
+    if (serviceState(id) === wanted) return true;
+    if (Date.now() > end) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  }
+}
+const sc = (...args: string[]) => {
+  try {
+    execFileSync("sc.exe", args, { stdio: "ignore", windowsHide: true });
+  } catch {
+    // the state is what is checked afterwards, not this command's answer
+  }
+};
+
+/** Stops a service and confirms it. One that does not exist or is already stopped is left alone. Throws if it will not stop. */
+export function stopService(id: string) {
+  const state = serviceState(id);
+  if (state === "absent" || state === "stopped") return;
+  sc("stop", id);
+  if (!waitFor(id, "stopped", 90)) throw new Error(`The service ${id} did not stop, so nothing was changed. Stop it in Services and try again.`);
+}
+/** Starts a service and confirms it is running. Throws if it is not. */
+export function startService(id: string) {
+  if (serviceState(id) === "running") return;
+  sc("start", id);
+  if (!waitFor(id, "running", 90)) throw new Error(`The service ${id} did not start. Its log is in the host's logs folder.`);
+}
+/** Removes a stopped service, with its own wrapper if that is still there and with Windows itself if not, and confirms it has gone. */
+export function removeService(id: string, wrapper: string) {
+  if (serviceState(id) === "absent") return;
+  if (existsSync(wrapper)) {
+    try {
+      execFileSync(wrapper, ["uninstall"], { stdio: "ignore", windowsHide: true });
+    } catch {
+      // falls through to Windows' own removal
+    }
+  }
+  if (serviceState(id) !== "absent") sc("delete", id);
+  if (!waitFor(id, "absent", 30)) throw new Error(`The service ${id} could not be removed. Close the Services window if it is open, and try again.`);
+}

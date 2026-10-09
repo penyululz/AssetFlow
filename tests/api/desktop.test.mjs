@@ -11,7 +11,7 @@ import tls from "node:tls";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { discover, hostsFrom, parseMessage, question } from "../../desktop/lib/discover.mjs";
 import { localHost } from "../../desktop/lib/host.mjs";
-import { checkHost, issuedBy, readAuthority } from "../../desktop/lib/trust.mjs";
+import { checkHost, issuedBy, readAuthority, validateChain } from "../../desktop/lib/trust.mjs";
 import { init } from "../../hosting/cli";
 import { paths } from "../../hosting/config";
 import { stopServer } from "../../hosting/database";
@@ -133,4 +133,13 @@ test("an address is accepted only if it proves it is the host the certificate be
   expect(issuedBy(chain, authority)).toBe(true);
   expect(issuedBy(chain, readAuthority(stranger))).toBe(false);
   expect(issuedBy(["garbage"], authority)).toBe(false);
+
+  // L08: the launcher's window decides every connection by the chosen authority alone
+  expect(validateChain(chain, authority, "localhost")).toEqual({ ok: true });
+  expect(validateChain(chain, readAuthority(stranger), "localhost").reason).toContain("not issued by this host");
+  expect(validateChain(chain, authority, "someone-else.local").reason).toContain("not for this address");
+  expect(validateChain(chain, authority, "localhost", Date.now() + 40 * 365 * 86_400_000).reason).toContain("not valid at this time");
+  expect(validateChain([tls.rootCertificates[0]], readAuthority(stranger), "localhost").ok).toBe(false); // an authority's own certificate presented as a server's
+  expect(validateChain([], authority, "localhost").ok).toBe(false);
+  expect(validateChain([...chain, ...chain], authority, "localhost").ok).toBe(false);
 });

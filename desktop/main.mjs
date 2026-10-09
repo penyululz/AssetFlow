@@ -8,12 +8,11 @@
  * Closing the launcher stops nothing: a host is run by Windows services, not by this window.
  */
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
-import { X509Certificate } from "node:crypto";
 import { copyFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { discover } from "./lib/discover.mjs";
 import { appDir, localHost, runElevated } from "./lib/host.mjs";
-import { checkHost, installTrust, issuedBy, readAuthority, trustInstalled } from "./lib/trust.mjs";
+import { checkHost, installTrust, readAuthority, trustInstalled, validateChain } from "./lib/trust.mjs";
 
 const development = !app.isPackaged;
 const here = import.meta.dirname;
@@ -41,25 +40,18 @@ function openHost(url, trusted) {
   const origin = new URL(url).origin;
   const hostSession = session.fromPartition(`host:${trusted.fingerprint}`, { cache: true });
   hostSession.setCertificateVerifyProc((request, callback) => {
-    if (request.verificationResult === "net::OK") return callback(0);
-    // Chromium's only objection may be that it does not know the authority. Any other fault (wrong name, expired) stands.
-    if (request.verificationResult !== "net::ERR_CERT_AUTHORITY_INVALID") return callback(-2);
+    // Every connection this window makes, the first and every later one, is decided here, by the chosen authority
+    // alone. What Windows or Chromium think of the certificate is not asked: a certificate they accept from some
+    // other authority is refused, and the host's own is accepted without being installed anywhere.
     const chain = [];
     for (let certificate = request.certificate; certificate && chain.length < 6; certificate = certificate.issuerCert) {
       chain.push(certificate.data);
-      if (certificate.issuerCert && certificate.issuerCert.fingerprint === certificate.fingerprint) break;
+      if (!certificate.issuerCert || certificate.issuerCert.fingerprint === certificate.fingerprint) break;
     }
-    // The name on the certificate must also be the name asked for.
-    let named = false;
-    try {
-      const leaf = new X509Certificate(request.certificate.data);
-      named = /^[\d.]+$/.test(request.hostname) ? leaf.checkIP(request.hostname) !== undefined : leaf.checkHost(request.hostname) !== undefined;
-    } catch {
-      named = false;
-    }
-    callback(named && issuedBy(chain, trusted) ? 0 : -2);
-  });
-  hostSession.setPermissionRequestHandler((_contents, permission, allow) => allow(permission === "media" || permission === "clipboard-sanitized-write"));
+    // If the chain as presented ends with the authority itself, that last link is the authority and is not counted twice.
+    const decided = validateChain(chain, trusted, request.hostname);
+    callback(decided.ok ? 0 : -2);
+  });  hostSession.setPermissionRequestHandler((_contents, permission, allow) => allow(permission === "media" || permission === "clipboard-sanitized-write"));
   const window = new BrowserWindow({ width: 1280, height: 860, minWidth: 360, minHeight: 480, title: "Asset Management", autoHideMenuBar: true, webPreferences: { session: hostSession, contextIsolation: true, nodeIntegration: false, sandbox: true } });
   // The window stays on the host. A link to anywhere else opens in the person's own browser.
   const stay = (target) => {

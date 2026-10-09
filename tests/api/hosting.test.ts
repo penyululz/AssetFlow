@@ -26,7 +26,7 @@ import { APP_ROLE, databaseUrl, isRunning, OWNER_ROLE, startServer, stopServer }
 import { runGateway, SERVICE_TYPE } from "../../hosting/discovery";
 import { addressesOf, caddyfile, lanAddresses } from "../../hosting/proxy";
 import { loadAdminSecrets, loadAppSecrets, loadSecrets } from "../../hosting/secrets";
-import { firewallCommands, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
+import { firewallCommands, parseServiceState, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
 
 const PORTS = { database: 54411, app: 3211, https: 8643, local: 8644 };
 const project = path.resolve(import.meta.dirname, "../..");
@@ -434,7 +434,7 @@ test("J01 and J06: restore never touches a host that has a database, and a resto
   await expect(restore(good, fresh, secrets, freshRoot, { afterDatabase: () => { throw new Error("the disk filled up"); } })).rejects.toThrow(/disk filled up/);
   expect(await databases()).toEqual(["asset_management"]); // neither the real name nor the staging name exists
   expect(existsSync(path.join(freshRoot, "files"))).toBe(false);
-  expect(existsSync(path.join(freshRoot, "files.restoring"))).toBe(false);
+  expect(readdirSync(freshRoot).filter((name) => name.startsWith("files.restoring"))).toEqual([]);
   expect(existsSync(paths(freshRoot).lock)).toBe(false); // and the lock was released
 
   // a backup whose database refers to a file that is not in it is not complete, and is not restored
@@ -463,3 +463,112 @@ test("J01 and J06: restore never touches a host that has a database, and a resto
   await admin.end();
   rmSync(freshRoot, { recursive: true, force: true });
 }, 240_000);
+
+test("L03: setting the data folder's own permissions does not reach into its protected parts", () => {
+  const top = mkdtempSync(path.join(os.tmpdir(), "am-top-"));
+  const inner = path.join(top, "secrets");
+  mkdirSync(inner);
+  writeFileSync(path.join(inner, "admin.bin"), "sealed");
+  restrictFolder(inner, [...ADMIN_ONLY, me], null); // the protected part, as an earlier set-up left it
+  // The top is given wider readers (as the real data folder is: both service accounts may pass through it).
+  restrictFolder(top, [...ADMIN_ONLY, me, { sid: SID.localService, right: "ReadAndExecute" }, { sid: SID.networkService, right: "ReadAndExecute" }], null, false);
+  // Neither the protected folder nor the file in it picked up the service accounts, even for a moment's worth of state.
+  expect(sids(inner)).toEqual([SID.system, SID.administrators, me.sid].sort());
+  const file = readAcl(path.join(inner, "admin.bin"));
+  expect(file.rules.map((rule) => rule.sid)).not.toContain(SID.localService);
+  expect(file.rules.map((rule) => rule.sid)).not.toContain(SID.networkService);
+  expect(readAcl(top).owner).toMatch(/^S-1-/); // ownership is now read back as well
+  rmSync(top, { recursive: true, force: true });
+});
+
+test("L05: a maintenance lock that is already there is never taken over, whoever it says made it", async () => {
+  const secrets = loadSecrets();
+  // Left behind by a task that was killed: it names a process that no longer exists.
+  writeFileSync(paths().lock, JSON.stringify({ pid: 999999, what: "a backup", since: "2026-01-01T00:00:00Z" }));
+  await expect(backup(config, secrets)).rejects.toThrow(/Another maintenance task is running.*a backup.*delete .*maintenance\.lock/s);
+  expect(() => maintenanceLock(undefined, "a test")).toThrow(/Another maintenance task/);
+  expect(JSON.parse(readFileSync(paths().lock, "utf8")).pid).toBe(999999); // untouched
+  rmSync(paths().lock); // a person, having checked that nothing is running
+  const release = maintenanceLock(undefined, "a test");
+  release();
+  expect(existsSync(paths().lock)).toBe(false);
+  expect(paths().lock.startsWith(paths().secretsDir)).toBe(true); // where no service account can write
+});
+
+test("L04: a backup or restore removes only what it created itself", async () => {
+  const secrets = loadSecrets();
+  startServer(config);
+  // Someone else's half-made backup is at the place a new backup would use while it is being written.
+  const target = path.join(dir, "elsewhere", "my-backup");
+  mkdirSync(`${target}.partial`, { recursive: true });
+  writeFileSync(path.join(`${target}.partial`, "theirs.txt"), "not ours");
+  await expect(backup(config, secrets, undefined, target)).rejects.toThrow();
+  expect(readFileSync(path.join(`${target}.partial`, "theirs.txt"), "utf8")).toBe("not ours"); // still there
+  expect(existsSync(target)).toBe(false);
+
+  // Things that merely look like staging pieces, from before: a database and a folder with the old fixed names.
+  const good = (await backup(config, secrets)).folder;
+  const admin = new pg.Client({ connectionString: databaseUrl("postgres", secrets.superPassword, config, "postgres") });
+  await admin.connect();
+  await admin.query("create database stage_host_restoring owner labreport_owner");
+  const freshRoot = mkdtempSync(path.join(os.tmpdir(), "am-stage-"));
+  mkdirSync(path.join(freshRoot, "files.restoring"));
+  writeFileSync(path.join(freshRoot, "files.restoring", "keep.bin"), "keep");
+  const fresh = { ...config, database: "stage_host" };
+  // a restore that is refused part-way, and one that is refused at once for a bad backup
+  await expect(restore(good, fresh, secrets, freshRoot, { afterDatabase: () => { throw new Error("stopped on purpose"); } })).rejects.toThrow(/stopped on purpose/);
+  await expect(restore(path.join(dir, "no-such-backup"), fresh, secrets, freshRoot)).rejects.toThrow(/not a backup/);
+  const left = (await admin.query("select datname from pg_database where datname like 'stage_host%' order by 1")).rows.map((row) => row.datname);
+  expect(left).toEqual(["stage_host_restoring"]); // theirs is untouched; ours (a unique name) is gone
+  expect(readFileSync(path.join(freshRoot, "files.restoring", "keep.bin"), "utf8")).toBe("keep");
+  expect(readdirSync(freshRoot).filter((name) => name.startsWith("files.restoring-"))).toEqual([]);
+  await admin.query("drop database stage_host_restoring"); // the test's own
+  await admin.end();
+  rmSync(freshRoot, { recursive: true, force: true });
+}, 240_000);
+
+test("L02: a brand-new host set up to receive a backup has the roles the restore needs, and takes the backup", async () => {
+  const secrets = loadSecrets();
+  startServer(config);
+  const good = (await backup(config, secrets)).folder;
+  stopServer();
+  // A second, separate host: its own folder, its own cluster, its own passwords.
+  const second = mkdtempSync(path.join(os.tmpdir(), "am-second-"));
+  process.env.AM_DATA_DIR = second;
+  try {
+    const made = await init({ name: "second-host", ports: { database: 54431, app: 3231, https: 8663, local: 8664 }, forRestore: true, permissions: testPermissions() });
+    expect(made.created).toBe(true);
+    const theirs = loadSecrets();
+    expect(theirs.ownerPassword).not.toBe(secrets.ownerPassword);
+    startServer(made.config);
+    try {
+      const admin = new pg.Client({ connectionString: databaseUrl("postgres", theirs.superPassword, made.config, "postgres") });
+      await admin.connect();
+      expect((await admin.query("select rolname from pg_roles where rolname like 'labreport_%' order by 1")).rows.map((row) => row.rolname)).toEqual(["labreport_app", "labreport_owner"]);
+      expect((await admin.query("select count(*)::int as n from pg_database where datname = $1", [made.config.database])).rows[0].n).toBe(0); // no database yet: the restore makes it
+      await admin.end();
+      const restored = await restore(good, made.config, theirs);
+      expect(restored.files.count).toBe(1);
+      const app = new pg.Client({ connectionString: databaseUrl(APP_ROLE, theirs.appPassword, made.config) });
+      await app.connect();
+      expect((await app.query("select name from labs where code = 'BK1'")).rows[0].name).toBe("Backup Lab");
+      await app.end();
+      // and ordinary set-up afterwards brings it up to date without complaint
+      expect((await init({ permissions: testPermissions() })).created).toBe(false);
+    } finally {
+      stopServer();
+    }
+  } finally {
+    process.env.AM_DATA_DIR = dir;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    rmSync(second, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  }
+}, 300_000);
+
+test("L06: what Windows says about a service is read as one of four states, and anything unclear is not 'stopped'", () => {
+  expect(parseServiceState("[SC] EnumQueryServicesStatus:OpenService FAILED 1060:\n\nThe specified service does not exist as an installed service.", 1060)).toBe("absent");
+  expect(parseServiceState("SERVICE_NAME: X\n        TYPE               : 10  WIN32_OWN_PROCESS\n        STATE              : 4  RUNNING", 0)).toBe("running");
+  expect(parseServiceState("        STATE              : 1  STOPPED", 0)).toBe("stopped");
+  expect(parseServiceState("        STATE              : 3  STOP_PENDING", 0)).toBe("changing");
+  expect(parseServiceState("", 5)).toBe("changing"); // access denied, or anything else: not known to be stopped
+});

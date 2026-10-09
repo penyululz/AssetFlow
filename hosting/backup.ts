@@ -19,7 +19,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, cpSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, cpSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import { paths, programs, writeJson, type HostConfig } from "./config";
@@ -60,40 +60,39 @@ function insideFiles(folder: string, relative: string): string {
 }
 
 /**
- * Only one backup or restore runs on a host at a time. The lock is a file created exclusively; it names the
- * process that holds it, and a lock left by a process that no longer exists is taken over.
+ * Only one backup, restore or set-up runs on a host at a time. The lock is a file created exclusively, in the
+ * administrators-only folder.
+ *
+ * A lock that is already there is NEVER taken over, whatever it says about who made it: deciding that its
+ * owner has gone and removing it cannot be done safely by two programs at once. If a task was killed and left
+ * its lock behind, a person removes the file, having checked that nothing is running.
  */
 export function maintenanceLock(root: string | undefined, what: string): () => void {
   const file = paths(root).lock;
   mkdirSync(path.dirname(file), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
+  let handle: number;
+  try {
+    handle = openSync(file, "wx");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    let holder = "";
     try {
-      const handle = openSync(file, "wx");
-      closeSync(handle);
-      writeJson(file, { pid: process.pid, what, since: new Date().toISOString() });
-      return () => rmSync(file, { force: true });
+      holder = (JSON.parse(readFileSync(file, "utf8")) as { what?: string; since?: string }).what ?? "";
     } catch {
-      let holder: { pid?: number; what?: string } = {};
-      try {
-        holder = JSON.parse(readFileSync(file, "utf8")) as { pid?: number; what?: string };
-      } catch {
-        // just created by someone else and not written yet: it is held
-      }
-      let alive = true;
-      if (typeof holder.pid === "number") {
-        try {
-          process.kill(holder.pid, 0);
-        } catch {
-          alive = false;
-        }
-      }
-      if (alive) throw new Error(`Another maintenance task is running on this host (${holder.what ?? "starting"}). Wait for it to finish.`);
-      rmSync(file, { force: true });
+      // being written, or not readable: it is still held
     }
+    throw new Error(`Another maintenance task is running on this host${holder ? ` (${holder})` : ""}. Wait for it to finish. If you are sure none is running (it was interrupted), delete ${file} and try again.`);
   }
-  throw new Error("The maintenance lock could not be taken.");
+  try {
+    writeFileSync(handle, JSON.stringify({ pid: process.pid, what, since: new Date().toISOString() }));
+  } catch (error) {
+    closeSync(handle);
+    rmSync(file, { force: true });
+    throw error;
+  }
+  closeSync(handle);
+  return () => rmSync(file, { force: true });
 }
-
 /** Takes a backup into a NEW folder: `<data>/backups/<time>-<random>` or, if given, `target`, which must not exist. */
 export async function backup(config: HostConfig, secrets: AdminSecrets, root?: string, target?: string): Promise<{ folder: string; manifest: Manifest }> {
   const where = paths(root);
@@ -104,8 +103,9 @@ export async function backup(config: HostConfig, secrets: AdminSecrets, root?: s
     const folder = path.resolve(target ?? path.join(where.backups, `${stamp}-${randomBytes(4).toString("hex")}`));
     if (existsSync(folder)) throw new Error(`${folder} already exists. A backup is always made in a new folder, so an earlier backup is never written over.`);
     mkdirSync(path.dirname(folder), { recursive: true });
-    partial = `${folder}.partial`;
-    mkdirSync(partial); // not recursive: fails if another backup is being written to the same place
+    const candidate = `${folder}.partial`;
+    mkdirSync(candidate); // not recursive: if it is already there it belongs to someone else, and is left exactly as it is
+    partial = candidate; // ours from here on, and only from here on
     const dump = path.join(partial, "database.dump");
     // The password goes in the environment of this one child process, never on its command line.
     execFileSync(bin("pg_dump"), ["-h", "127.0.0.1", "-p", String(config.ports.database), "-U", OWNER_ROLE, "-d", config.database, "-F", "c", "-f", dump], { env: { ...process.env, PGPASSWORD: secrets.ownerPassword }, stdio: "ignore", windowsHide: true });
@@ -156,7 +156,6 @@ export async function verifyBackup(folder: string): Promise<Manifest> {
   return manifest;
 }
 
-const STAGING = "_restoring";
 
 /**
  * Restores a backup into a host that has no database and no uploaded files. See the top of this file.
@@ -165,8 +164,13 @@ const STAGING = "_restoring";
 export async function restore(folder: string, config: HostConfig, secrets: AdminSecrets, root?: string, hooks: { afterDatabase?: () => void } = {}): Promise<Manifest> {
   const where = paths(root);
   const release = maintenanceLock(root, "a restore");
-  const staging = `${config.database}${STAGING}`;
-  const stagedFiles = `${where.files}.restoring`;
+  // Names nobody else has: this restore removes what it made under them, and nothing it merely found.
+  const unique = randomBytes(4).toString("hex");
+  const staging = `${config.database}_restoring_${unique}`;
+  if (!/^[a-z][a-z0-9_]{0,62}$/.test(staging)) throw new Error("Unsafe database name.");
+  const stagedFiles = `${where.files}.restoring-${unique}`;
+  let createdDatabase = false;
+  let createdFiles = false;
   const admin = new pg.Client({ connectionString: databaseUrl("postgres", secrets.superPassword, config, "postgres") });
   let connected = false;
   let promotedDatabase = false;
@@ -178,18 +182,16 @@ export async function restore(folder: string, config: HostConfig, secrets: Admin
     const exists = await admin.query("select 1 from pg_database where datname = $1", [config.database]);
     if (exists.rowCount) throw new Error("This host already has a database. A backup is only restored into a new host that has none: set one up with \"init --for-restore\" and restore into that. Nothing here was changed.");
     if (listFiles(where.files).length > 0) throw new Error("This host already has uploaded files. A backup is only restored into a new host that has none. Nothing here was changed.");
-    // Pieces left by an earlier restore that did not finish are ours (they carry the staging name) and are cleared.
-    await admin.query(`drop database if exists ${staging} with (force)`);
-    rmSync(stagedFiles, { recursive: true, force: true });
-
-    await admin.query(`create database ${staging} owner ${OWNER_ROLE}`);
+    await admin.query(`create database ${staging} owner ${OWNER_ROLE}`); // fails if the name exists: then it is not ours
+    createdDatabase = true;
     await admin.query(`revoke all on database ${staging} from public`);
     // One transaction: the staging database ends up either complete or empty, never half restored.
     execFileSync(bin("pg_restore"), ["-h", "127.0.0.1", "-p", String(config.ports.database), "-U", OWNER_ROLE, "-d", staging, "--single-transaction", "--no-owner", "--exit-on-error", path.join(folder, "database.dump")], { env: { ...process.env, PGPASSWORD: secrets.ownerPassword }, stdio: "ignore", windowsHide: true });
     hooks.afterDatabase?.();
 
+    mkdirSync(stagedFiles); // created exclusively before anything is copied into it, so a copy that fails half way is known to be ours
+    createdFiles = true;
     if (existsSync(path.join(folder, "files"))) cpSync(path.join(folder, "files"), stagedFiles, { recursive: true, errorOnExist: true, force: false });
-    else mkdirSync(stagedFiles, { recursive: true });
     // The copy is checked against the manifest, and every file the restored database refers to must be among them, intact.
     for (const entry of manifest.files.entries) {
       const full = path.join(stagedFiles, ...entry.path.split("/"));
@@ -217,9 +219,16 @@ export async function restore(folder: string, config: HostConfig, secrets: Admin
     renameSync(stagedFiles, where.files);
     return manifest;
   } catch (error) {
-    // Back to how the host was: empty. Only the staging pieces, which this restore made, are removed.
-    if (connected && !promotedDatabase) await admin.query(`drop database if exists ${staging} with (force)`).catch(() => undefined);
-    if (!promotedDatabase) rmSync(stagedFiles, { recursive: true, force: true });
+    // Back to how the host was. Only the pieces THIS restore created are removed; the reason for the failure is
+    // what is reported, even if tidying up fails too.
+    if (connected && createdDatabase && !promotedDatabase) await admin.query(`drop database ${staging} with (force)`).catch(() => undefined);
+    if (createdFiles && !promotedDatabase) {
+      try {
+        rmSync(stagedFiles, { recursive: true, force: true });
+      } catch {
+        // left in place under its unique name; it is not mistaken for anything else
+      }
+    }
     if (promotedDatabase) throw new Error(`The database was restored, but its uploaded files could not be put in place (${(error as Error).message}). They are intact in ${stagedFiles}: move that folder to ${where.files} before starting the application.`);
     throw error;
   } finally {

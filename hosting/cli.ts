@@ -18,16 +18,16 @@
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { ADMIN_ONLY, restrictFolder, SID, type Grant } from "./acl";
+import { ADMIN_ONLY, restrictFolder, SID, type Grant, type Right } from "./acl";
 import { backup, maintenanceLock, restore } from "./backup";
 import { computerName, DEFAULT_PORTS, paths, programs, readConfig, requireRealFolder, tidyHostName, writeConfig, type HostConfig } from "./config";
-import { APP_ROLE, databaseUrl, initCluster, prepareDatabase, startServer, stopServer } from "./database";
+import { APP_ROLE, databaseUrl, ensureRoles, initCluster, prepareDatabase, startServer, stopServer } from "./database";
 import { runGateway, type Status } from "./discovery";
 import { addressesOf, lanAddresses, writeCaddyfile } from "./proxy";
 import { createSecrets, loadAdminSecrets, loadAppSecrets } from "./secrets";
-import { firewallCommands, firewallRemoveCommands, writeServiceFiles } from "./services";
+import { firewallCommands, firewallRemoveCommands, removeService, SERVICE_IDS, serviceState, startService, stopService, writeServiceFiles } from "./services";
 
 const flag = (name: string) => process.argv.includes(name);
 const option = (name: string) => {
@@ -81,6 +81,7 @@ export async function init(options: InitOptions = {}) {
   const permissions = options.permissions ?? { mode: "enforce" };
   requireRealFolder(where.root);
   // Set-up never runs at the same time as a backup, a restore or another set-up. Taken first, before anything is changed.
+  mkdirSync(where.secretsDir, { recursive: true }); // where the lock lives
   const release = maintenanceLock(undefined, "set-up");
   try {
     return await initLocked(options, permissions);
@@ -91,11 +92,19 @@ export async function init(options: InitOptions = {}) {
 
 async function initLocked(options: InitOptions, permissions: NonNullable<InitOptions["permissions"]>) {
   const where = paths();
+  // Sets one part of the data folder to its normal policy (plus, in tests, the test's own account).
+  // The data folder itself is never reset downwards: each part inside it is protected on its own, and resetting
+  // from the top would open the protected parts to the top's wider readers until their own turn came.
+  const plan = folderPlan();
+  const apply = (folder: string, more: Grant[] = []) => {
+    const grants = [...plan.find((entry) => entry.folder === folder)!.grants, ...more.filter((grant) => !plan.find((entry) => entry.folder === folder)!.grants.some((have) => have.sid === grant.sid))];
+    if (permissions.mode === "enforce") restrictFolder(folder, grants, SID.administrators, folder !== where.root);
+    else if (permissions.mode === "test") restrictFolder(folder, [...grants, ...permissions.extra.filter((grant) => !grants.some((have) => have.sid === grant.sid))], null, folder !== where.root);
+  };
   // 1. Folders, with their permissions set and verified BEFORE anything goes into them.
-  for (const { folder, grants } of folderPlan()) {
+  for (const { folder } of plan) {
     mkdirSync(folder, { recursive: true });
-    if (permissions.mode === "enforce") restrictFolder(folder, grants);
-    else if (permissions.mode === "test") restrictFolder(folder, [...grants, ...permissions.extra], null);
+    apply(folder);
   }
   // 2. Settings.
   let config = readConfig();
@@ -107,12 +116,31 @@ async function initLocked(options: InitOptions, permissions: NonNullable<InitOpt
   createSecrets();
   const secrets = { ...loadAdminSecrets(), ...loadAppSecrets() };
   // 4. The database.
-  const created = initCluster(secrets);
-  const startedHere = startServer(config);
+  // PostgreSQL refuses to run with administrator rights, so initdb and pg_ctl start it WITHOUT them: as the
+  // person running set-up, minus the Administrators group. That person is named in no folder's policy, so
+  // for the length of this step only, they are given what the database programs need: the database folder,
+  // the logs, and a short-lived folder holding the one-time password file. Never the credentials or backups.
+  // The normal policies are put back afterwards whatever happens, and a failure to do so fails the set-up.
+  const person = permissions.mode === "enforce" ? currentUserSid() : null;
+  const during: [string, Right][] = person ? [[where.root, "ReadAndExecute"], [where.pgdata, "FullControl"], [where.logs, "Modify"]] : [];
+  mkdirSync(where.bootstrapDir, { recursive: true });
+  let created = false;
   try {
-    if (!options.forRestore) await prepareDatabase(config, secrets);
+    if (permissions.mode === "enforce") restrictFolder(where.bootstrapDir, [...ADMIN_ONLY, ...(person && !ADMIN_ONLY.some((grant) => grant.sid === person) ? [{ sid: person, right: "ReadAndExecute" as Right }] : [])]);
+    else if (permissions.mode === "test") restrictFolder(where.bootstrapDir, [...ADMIN_ONLY, ...permissions.extra], null);
+    for (const [folder, right] of during) apply(folder, [{ sid: person!, right }]);
+    created = initCluster(secrets);
+    const startedHere = startServer(config);
+    try {
+      // The roles are needed by every host, including one that will receive a backup; only the database itself waits for the restore.
+      await ensureRoles(config, secrets);
+      if (!options.forRestore) await prepareDatabase(config, secrets);
+    } finally {
+      if (startedHere) stopServer(); // a database that was already running (the service) is left running
+    }
   } finally {
-    if (startedHere) stopServer(); // a database that was already running (the service) is left running
+    rmSync(where.bootstrapDir, { recursive: true, force: true });
+    for (const [folder] of during) apply(folder);
   }
   writeCaddyfile(config);
   return { config, created };
@@ -150,6 +178,7 @@ const elevated = () => {
     return false;
   }
 };
+const currentUserSid = () => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], { encoding: "utf8", windowsHide: true }).trim();
 const powershell = (command: string) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command], { stdio: "inherit", windowsHide: true });
 const tryRun = (command: string[]) => {
   try {
@@ -160,39 +189,51 @@ const tryRun = (command: string[]) => {
   }
 };
 
+/** Stops every service of the host that exists, last-started first, and confirms each has stopped. Nothing else is changed. */
+function stopServices() {
+  for (const id of [...SERVICE_IDS].reverse()) stopService(id);
+}
+
 /** Sets this computer up as a host, with services and firewall rules. Run by a person, as an administrator. */
 async function install() {
   if (!elevated()) throw new Error("Setting up a host changes Windows services and the firewall, so it needs an administrator window. Right-click and choose \"Run as administrator\".");
-  // An update: the services are stopped first so the programs can be replaced and the database migrated quietly.
-  const existing = readConfig();
-  if (existing && existsSync(paths().services)) for (const command of writeServiceFiles(existing).stop) tryRun(command);
+  // An update: the running services are stopped, and confirmed stopped, BEFORE anything of theirs is touched.
+  // If one will not stop, nothing has been changed and the update goes no further.
+  stopServices();
   const { config, created } = await init({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") });
   const files = writeServiceFiles(config);
-  for (const command of files.install) tryRun(command); // already installed is fine
+  for (const wrapper of files.wrappers) {
+    if (serviceState(wrapper.id) === "absent") execFileSync(wrapper.exe, ["install"], { stdio: "ignore", windowsHide: true });
+    if (serviceState(wrapper.id) === "absent") throw new Error(`The service ${wrapper.id} could not be installed. Nothing was started.`);
+  }
   for (const command of firewallRemoveCommands()) powershell(command);
   for (const command of firewallCommands(config)) powershell(command);
   if (flag("--for-restore")) {
-    tryRun(files.start[0]!); // the database only: the application waits until a backup has been restored
+    startService(SERVICE_IDS[0]); // the database only: the application waits until a backup has been restored
     console.log("This host is ready to receive a backup. Run: restore <folder>, then: install");
     return;
   }
-  for (const command of files.start) if (!tryRun(command)) throw new Error(`The service ${path.basename(command[0]!, ".exe")} could not be started. Look in ${paths().logs}.`);
+  for (const id of SERVICE_IDS) startService(id);
   console.log(created ? "This computer is now an Asset Management host." : "This host has been updated.");
   printStatus(config);
 }
 
+/** Removes the services and firewall rules. Needs nothing but Windows itself, so it also works on a damaged installation. */
 function uninstall() {
   if (!elevated()) throw new Error("Removing the services needs an administrator window.");
-  const config = need();
-  const files = writeServiceFiles(config);
-  for (const command of [...files.stop, ...files.uninstall]) tryRun(command);
+  stopServices();
+  for (const id of [...SERVICE_IDS].reverse()) removeService(id, path.join(paths().services, `${id}.exe`));
   for (const command of firewallRemoveCommands()) powershell(command);
   console.log(`The services and firewall rules have been removed. This host's data is kept in ${paths().root}.`);
 }
-
 async function main(command: string | undefined) {
   if (command === "install") await install();
   else if (command === "uninstall") uninstall();
+  else if (command === "stop-services") {
+    if (!elevated()) throw new Error("Stopping the services needs an administrator window.");
+    stopServices();
+    console.log("The host's services are stopped.");
+  }
   else if (command === "init") {
     const { config, created } = await init({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") });
     console.log(created ? "A new host has been set up." : "This host was already set up; its database is up to date.");
