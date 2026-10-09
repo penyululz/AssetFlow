@@ -19,6 +19,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import path from "node:path";
 import { ADMIN_ONLY, restrictFolder, SID, type Grant, type Right } from "./acl";
 import { backup, maintenanceLock, restore } from "./backup";
@@ -81,7 +82,8 @@ function lockHost(what: string, handedOver?: string) {
   const where = paths();
   requireRealFolder(where.root);
   mkdirSync(where.secretsDir, { recursive: true }); // where the lock lives
-  return maintenanceLock(undefined, what, handedOver);
+  // A step started by the installer finds the token of the installer's lock in its environment.
+  return maintenanceLock(undefined, what, handedOver ?? (process.env.AM_LOCK_TOKEN || undefined));
 }
 
 export async function init(options: InitOptions = {}) {
@@ -219,6 +221,53 @@ const tryRun = (command: string[]) => {
   }
 };
 
+/** One attempt to open a connection to a port on this computer. */
+const listening = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    const done = (answer: boolean) => {
+      socket.destroy();
+      resolve(answer);
+    };
+    socket.setTimeout(2000, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+
+/** The last lines a service wrote, for an error message: the folder they are in is for administrators only. */
+function lastLines(id: string): string {
+  for (const kind of ["err", "out"]) {
+    try {
+      const lines = readFileSync(path.join(paths().logs, `${id}.${kind}.log`), "utf8").trim().split(/\r?\n/).slice(-12);
+      if (lines.join("").trim()) return lines.join("\n");
+    } catch {
+      // no such log
+    }
+  }
+  return "(it wrote nothing to its log)";
+}
+
+/**
+ * Waits until each started service does its job: the database and the gateway accept a connection, and the
+ * application answers a request. Throws, with the service's own last words, if one does not within the time.
+ */
+export async function answering(config: HostConfig, started: string[], seconds = 120) {
+  const checks: [string, () => Promise<boolean>][] = [
+    ["AssetManagementDatabase", () => listening(config.ports.database)],
+    ["AssetManagementApp", () => fetch(`http://127.0.0.1:${config.ports.app}/`, { redirect: "manual", signal: AbortSignal.timeout(5000) }).then(() => true, () => false)],
+    ["AssetManagementGateway", () => listening(config.ports.https)],
+  ];
+  for (const [id, check] of checks) {
+    if (!started.includes(id)) continue;
+    const end = Date.now() + seconds * 1000;
+    for (;;) {
+      if (await check()) break;
+      if (Date.now() > end) throw new Error(`The service ${id} was started but does not answer, so set-up is not complete. Its last words:\n${lastLines(id)}\nThe full log is in ${paths().logs}.`);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
+
 /** Stops every service of the host that exists, last-started first, and confirms each has stopped. Nothing else is changed. */
 function stopServices() {
   for (const id of [...SERVICE_IDS].reverse()) stopService(id);
@@ -243,6 +292,9 @@ async function install() {
     // The running services are stopped, and confirmed stopped, BEFORE anything of theirs is touched. If one
     // will not stop, nothing has been changed and the update goes no further.
     const running = SERVICE_IDS.filter((id) => serviceState(id) === "running");
+    // Whether this host's services were all in place before this began. If one was not (the host was removed,
+    // or was never completely set up), "what was running" says nothing about what should run now.
+    const registered = SERVICE_IDS.every((id) => serviceState(id) !== "absent");
     stopServices();
     const { config, created } = await initLocked({ name: option("--name"), discovery: !flag("--no-discovery"), forRestore: flag("--for-restore") }, { mode: "enforce" });
     const files = writeServiceFiles(config);
@@ -261,8 +313,13 @@ async function install() {
     // A host that has never been completely set up (a new one, or one whose earlier set-up failed part-way) starts everything.
     const marker = path.join(paths().configDir, "set-up-complete");
     const before = wasRunning ?? (update && running.length > 0 ? [...running] : null);
-    for (const id of servicesToStart({ completedBefore: !created && update && existsSync(marker), wasRunning: before })) startService(id);
+    const started = servicesToStart({ completedBefore: !created && update && registered && existsSync(marker), wasRunning: before });
+    for (const id of started) startService(id);
+    // Windows calls a service running as soon as its program has been started. Set-up is only complete once
+    // each one actually answers.
+    await answering(config, started);
     writeFileSync(marker, new Date().toISOString());
+    rmSync(path.join(paths().configDir, "repair-required.txt"), { force: true });
     console.log(created ? "This computer is now an Asset Management host." : "This host has been updated.");
     printStatus(config);
   } finally {
@@ -273,14 +330,27 @@ async function install() {
 /** Removes the services and firewall rules. Needs nothing but Windows itself, so it also works on a damaged installation. */
 function uninstall() {
   if (!elevated()) throw new Error("Removing the services needs an administrator window.");
-  const release = lockHost("removal of the host's services");
+  const release = lockHost("removal of the host's services", option("--lock-token") || undefined);
   try {
+    if (process.env.AM_UPDATE_PHASE === "old-programs") {
+      // Asked for by the uninstaller of a version that is being replaced, inside an update whose installer
+      // holds the lock (checked just above: without its token this would have been refused). Only the
+      // programs are being replaced, so the services and firewall rules stay. They must already be stopped.
+      if (!process.env.AM_LOCK_TOKEN) throw new Error("This is not part of an update that holds this host's maintenance lock.");
+      const running = SERVICE_IDS.filter((id) => !["absent", "stopped"].includes(serviceState(id)));
+      if (running.length) throw new Error(`These services are not stopped: ${running.join(", ")}. Nothing was changed.`);
+      console.log("Part of an update: the services and firewall rules are kept.");
+      return;
+    }
     stopServices();
     for (const id of [...SERVICE_IDS].reverse()) removeService(id, path.join(paths().services, `${id}.exe`));
     for (const command of firewallRemoveCommands()) powershell(command);
+    // The host is no longer set up: the next set-up starts every service, whatever was running before.
+    rmSync(path.join(paths().configDir, "set-up-complete"), { force: true });
   } finally {
     release();
   }
+  if (process.env.AM_UPDATE_PHASE === "old-programs") return;
   console.log(`The services and firewall rules have been removed. This host's data is kept in ${paths().root}.`);
 }
 async function main(command: string | undefined) {

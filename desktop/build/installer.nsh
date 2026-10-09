@@ -4,108 +4,245 @@
 ; chosen afterwards in the launcher, because most computers that install this are not the host.
 ;
 ; On a computer that already IS a host, an update has to stop the host's services before their programs can
-; be replaced. The rules followed here:
-;  - nothing is done while the installer is merely open: a person can look and cancel;
-;  - everything needed to stop the services is in THIS installer (Windows' own service commands); nothing is
-;    asked of the older version that is being replaced;
-;  - the services are stopped in order and confirmed stopped BEFORE the general "is the application running"
-;    check, which closes any program found under the installation folder;
-;  - the host's maintenance lock is taken first and handed on to the set-up step, so a backup or restore and
-;    an update never overlap;
-;  - which services were running is remembered, and only those are started again;
-;  - every step's result is checked, and a failure ends the installation as a failure.
+; be replaced, and a removal has to stop and remove them. Both are done by ONE owner, in one order:
+;
+;   1. the host's maintenance lock is created (never written over: if one is there, nothing is done at all);
+;      which services were running is recorded in it before anything is stopped;
+;   2. the services are stopped, and confirmed stopped;
+;   3. the launcher's window is closed. Nothing else is closed: the general "close every program found in
+;      the installation folder" routine is not used, because the services' own programs live there;
+;   4. the programs are replaced (update) or the services are removed (removal);
+;   5. the host is brought up to date and the services that were running are started again (update);
+;   6. the owner removes its lock. Nothing it started on the way removes it.
+;
+; The programs started on the way (the older version's uninstaller, the host's set-up) are told the lock's
+; token through the environment variable AM_LOCK_TOKEN. They check it; they do not take or remove the lock.
+; A failure before the programs are replaced puts back what was running. A failure after that cannot be
+; undone here and says so. All of the work is in update-coordinator.ps1, which the tests run directly.
+;
+; Nothing is done while the installer is merely open: a person can look and cancel.
 
 !macro customHeader
-  ; Declarations the builder leaves out when customCheckAppRunning is defined, and this script's own.
-  !include "getProcessInfo.nsh"
-  Var pid
-  Var AmWasRunning
-  Var AmLockToken
+  Var AmWasRunning ; the services that were running before this began, separated by commas
+  Var AmLockToken  ; the token of the lock this installer or uninstaller holds, or of the update it is part of
+  Var AmOwned      ; "update", "removal", "part" (the older version's uninstaller inside an update) or ""
 !macroend
 
-; Stops the three services in order and confirms each has stopped. Pushes "0" on success.
-; On success $AmWasRunning holds the names of those that were running, separated by commas.
-!macro AmStopServicesChecked
-  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$ErrorActionPreference='Stop'; $$was=@(); foreach($$n in 'AssetManagementGateway','AssetManagementApp','AssetManagementDatabase'){ $$s=Get-Service -Name $$n -ErrorAction SilentlyContinue; if($$s){ if($$s.Status -eq 'Running'){ $$was+=$$n }; if($$s.Status -ne 'Stopped'){ Stop-Service -Name $$n -Force; $$s.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(90)) } } }; [Console]::Out.Write(($$was -join ','))"`
+; Runs one step of update-coordinator.ps1. Leaves its exit code on the stack, and under it what it printed.
+!macro AmRun VERB MORE
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\update-coordinator.ps1" "${BUILD_RESOURCES_DIR}\update-coordinator.ps1"
+  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\update-coordinator.ps1" -Do ${VERB} -DataDir "$APPDATA\AssetManagement" ${MORE}`
+!macroend
+
+; Creates the lock (with a new token) and stops the services. Pushes "0" when both are done.
+; On any failure nothing is left changed: what was stopped is started again and the lock is given up.
+!macro AmOwnAndStop WHAT
+  System::Call 'ole32::CoCreateGuid(g .r3)'
+  StrCpy $AmLockToken "$3"
+  System::Call 'kernel32::SetEnvironmentVariable(t "AM_LOCK_TOKEN", t "$AmLockToken")'
+  !insertmacro AmRun acquire `-What "${WHAT}"`
   Pop $0
   Pop $1
-  StrCmp $0 "0" 0 +2
-    StrCpy $AmWasRunning $1
-  Push $0
+  ${If} $0 != "0"
+    StrCpy $AmLockToken ""
+    System::Call 'kernel32::SetEnvironmentVariable(t "AM_LOCK_TOKEN", p 0)'
+    ${If} $0 == "2"
+      MessageBox MB_ICONSTOP|MB_OK "$1$\r$\n$\r$\nNothing was changed. Wait for it to finish and try again. (If you are sure nothing is running, delete C:\ProgramData\AssetManagement\secrets\maintenance.lock first.)" /SD IDOK
+    ${Else}
+      MessageBox MB_ICONSTOP|MB_OK "This host could not be prepared, so nothing was changed.$\r$\n$\r$\n$1" /SD IDOK
+    ${EndIf}
+    Push "1"
+  ${Else}
+    StrCpy $AmWasRunning "$1"
+    DetailPrint "Stopping this host's services."
+    !insertmacro AmRun stop ""
+    Pop $0
+    Pop $1
+    ${If} $0 != "0"
+      !insertmacro AmRecover
+      MessageBox MB_ICONSTOP|MB_OK "The Asset Management services on this computer could not be stopped.$\r$\n$\r$\n$1$\r$\n$\r$\n$2" /SD IDOK
+      Push "1"
+    ${Else}
+      Push "0"
+    ${EndIf}
+  ${EndIf}
 !macroend
 
-; Starts again the services named in $AmWasRunning. For a failure before any program was replaced.
-!macro AmRestartWasRunning
-  StrCmp $AmWasRunning "" amNothingToRestart
-    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "foreach($$n in '$AmWasRunning'.Split(',')){ if($$n){ Start-Service -Name $$n -ErrorAction SilentlyContinue } }"`
-    Pop $5
-  amNothingToRestart:
+; Starts again what was running and gives up the lock. Leaves in $2 a sentence saying how that went.
+!macro AmRecover
+  !insertmacro AmRun recover ""
+  Pop $2
+  Pop $3
+  ${If} $2 == "0"
+    StrCpy $2 "The services that were running have been started again. Nothing else was changed."
+  ${Else}
+    StrCpy $2 "$3"
+  ${EndIf}
+  StrCpy $AmLockToken ""
+  System::Call 'kernel32::SetEnvironmentVariable(t "AM_LOCK_TOKEN", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "AM_UPDATE_PHASE", p 0)'
 !macroend
 
+; Gives up the lock without starting anything.
+!macro AmRelease
+  ${If} $AmLockToken != ""
+    !insertmacro AmRun release ""
+    Pop $2
+    Pop $3
+    StrCpy $AmLockToken ""
+    System::Call 'kernel32::SetEnvironmentVariable(t "AM_LOCK_TOKEN", p 0)'
+    System::Call 'kernel32::SetEnvironmentVariable(t "AM_UPDATE_PHASE", p 0)'
+  ${EndIf}
+!macroend
+
+; Replaces the builder's "is the application running" step, in the installer and in the uninstaller.
 !macro customCheckAppRunning
-  !insertmacro IS_POWERSHELL_AVAILABLE
   StrCpy $AmWasRunning ""
   StrCpy $AmLockToken ""
+  StrCpy $AmOwned ""
   SetShellVarContext all
-  UserInfo::GetAccountType
-  Pop $2
-  ; Service work needs administrator rights. Without them (an early, unelevated pass) nothing is attempted here.
-  StrCmp $2 "Admin" 0 amServicesDone
-  IfFileExists "$APPDATA\AssetManagement\config\host.json" 0 amServicesDone
-    !ifndef BUILD_UNINSTALLER
-      ; A backup, a restore or a set-up is running: the update does not start, and nothing has been changed.
-      IfFileExists "$APPDATA\AssetManagement\secrets\maintenance.lock" 0 amLockFree
-        MessageBox MB_ICONSTOP|MB_OK "A backup, a restore or a set-up is running on this host, so it was not updated and nothing was changed. Wait for it to finish and run this installer again. (If you are sure none is running, delete C:\ProgramData\AssetManagement\secrets\maintenance.lock first.)"
-        SetErrorLevel 1
-        Abort
-      amLockFree:
-      ; The lock is taken for the whole update and handed to the set-up step by its token.
-      System::Call 'kernel32::GetTickCount()i.r3'
-      StrCpy $AmLockToken "installer-$3"
-      FileOpen $4 "$APPDATA\AssetManagement\secrets\maintenance.lock" w
-      FileWrite $4 '{"what":"an update by the installer","token":"$AmLockToken"}'
-      FileClose $4
-    !endif
-    DetailPrint "Stopping this host's services."
-    !insertmacro AmStopServicesChecked
-    Pop $0
-    StrCmp $0 "0" amServicesDone
-      ; Nothing has been replaced yet: put back what was running, give up the lock, and stop.
-      !insertmacro AmRestartWasRunning
-      !ifndef BUILD_UNINSTALLER
-        Delete "$APPDATA\AssetManagement\secrets\maintenance.lock"
-      !endif
-      MessageBox MB_ICONSTOP|MB_OK "The Asset Management services on this computer could not be stopped, so nothing was changed. Stop them in Services and try again."
+  ${If} ${FileExists} "$APPDATA\AssetManagement\config\host.json"
+    UserInfo::GetAccountType
+    Pop $2
+    ${If} $2 != "Admin"
+      MessageBox MB_ICONSTOP|MB_OK "This computer is an Asset Management host, so this needs an administrator. Nothing was changed." /SD IDOK
       SetErrorLevel 1
-      Abort
-  amServicesDone:
-  ; Only now the general check, which closes programs found under the installation folder: the services' own
-  ; programs live there, and by this point they have been shut down properly.
-  !insertmacro _CHECK_APP_RUNNING
+      Quit
+    ${EndIf}
+    !ifdef BUILD_UNINSTALLER
+      ReadEnvStr $AmLockToken "AM_LOCK_TOKEN"
+      ${If} ${isUpdated}
+      ${AndIf} $AmLockToken != ""
+        ; Run by an installer that is updating this host: it holds the lock and has stopped the services.
+        ; That is checked, not assumed, and nothing of the host's is touched here.
+        !insertmacro AmRun verify ""
+        Pop $0
+        Pop $1
+        ${If} $0 != "0"
+          SetErrorLevel 1
+          Quit
+        ${EndIf}
+        StrCpy $AmOwned "part"
+      ${Else}
+        !insertmacro AmOwnAndStop "removal of Asset Management"
+        Pop $0
+        ${If} $0 != "0"
+          SetErrorLevel 1
+          Quit
+        ${EndIf}
+        StrCpy $AmOwned "removal"
+      ${EndIf}
+    !else
+      !insertmacro AmOwnAndStop "an update by the installer"
+      Pop $0
+      ${If} $0 != "0"
+        SetErrorLevel 1
+        Quit
+      ${EndIf}
+      StrCpy $AmOwned "update"
+    !endif
+  ${EndIf}
+
+  !insertmacro AmRun close-launcher `-Launcher "$INSTDIR\${APP_EXECUTABLE_FILENAME}"`
+  Pop $0
+  Pop $1
+  ${If} $0 != "0"
+    StrCpy $2 "Nothing was changed."
+    ${If} $AmOwned == "update"
+    ${OrIf} $AmOwned == "removal"
+      !insertmacro AmRecover
+    ${EndIf}
+    MessageBox MB_ICONSTOP|MB_OK "Close Asset Management and try again.$\r$\n$\r$\n$2" /SD IDOK
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
+
+  !ifndef BUILD_UNINSTALLER
+    ${If} $AmOwned == "update"
+      ; The version being replaced removes itself next. One made before this arrangement existed does not
+      ; know it is part of an update that holds the lock: it would refuse, or take the services away. Its
+      ; host program is therefore replaced first with this version's, which is told (AM_UPDATE_PHASE) to
+      ; check the lock and the stopped services and change nothing.
+      ${If} ${FileExists} "$INSTDIR\resources\app\host\cli.mjs"
+      ${AndIfNot} ${FileExists} "$INSTDIR\resources\app\host\owned-update-1"
+        File "/oname=$INSTDIR\resources\app\host\cli.mjs" "${BUILD_RESOURCES_DIR}\..\..\dist\stage\app\host\cli.mjs"
+      ${EndIf}
+      System::Call 'kernel32::SetEnvironmentVariable(t "AM_UPDATE_PHASE", t "old-programs")'
+    ${EndIf}
+  !endif
+!macroend
+
+; What the installer does with the older version's uninstaller's answer (in place of the builder's own check).
+!macro customUnInstallCheck
+  ${If} ${Errors}
+    DetailPrint "The older version's uninstaller could not be started; its files are replaced in place."
+  ${ElseIf} $R0 != 0
+    ; The older programs are still in place: put back what was running, give up the lock, and stop.
+    StrCpy $2 ""
+    ${If} $AmOwned == "update"
+      !insertmacro AmRecover
+    ${EndIf}
+    MessageBox MB_ICONSTOP|MB_OK "$(uninstallFailed): $R0$\r$\n$\r$\n$2" /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  System::Call 'kernel32::SetEnvironmentVariable(t "AM_UPDATE_PHASE", p 0)'
 !macroend
 
 !macro customInstall
   SetShellVarContext all
-  IfFileExists "$APPDATA\AssetManagement\config\host.json" 0 amNotAHost
+  ; Says that this version's uninstaller can take part in an update that holds the lock.
+  FileOpen $4 "$INSTDIR\resources\app\host\owned-update-1" w
+  FileWrite $4 "1"
+  FileClose $4
+  ${If} ${FileExists} "$APPDATA\AssetManagement\config\host.json"
     DetailPrint "This computer is a host: bringing it up to date."
     nsExec::ExecToLog '"$INSTDIR\resources\app\runtime\node\node.exe" "$INSTDIR\resources\app\host\cli.mjs" install --lock-token "$AmLockToken" --was-running "$AmWasRunning"'
     Pop $0
-    StrCmp $0 "0" amNotAHost
-      MessageBox MB_ICONSTOP|MB_OK "The programs were replaced, but this host could NOT be brought up to date. Its services may be stopped and its database may have been partly updated. Open Asset Management and choose 'Repair or update the host's services'. The details are in C:\ProgramData\AssetManagement\logs."
+    !insertmacro AmRelease
+    ${If} $0 != "0"
+      MessageBox MB_ICONSTOP|MB_OK "The programs were replaced, but this host could NOT be brought up to date. Its services may be stopped and its database may have been partly updated. Open Asset Management and choose 'Repair or update the host's services'. The details are in C:\ProgramData\AssetManagement\logs." /SD IDOK
       SetErrorLevel 1
       Abort
-  amNotAHost:
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !macro customUnInstall
-  ; Removes the services and firewall rules if this computer is a host. Its records, in ProgramData, are kept.
-  SetShellVarContext all
-  IfFileExists "$APPDATA\AssetManagement\config\host.json" 0 amNotAHostUn
-    nsExec::ExecToLog '"$INSTDIR\resources\app\runtime\node\node.exe" "$INSTDIR\resources\app\host\cli.mjs" uninstall'
+  ; A removal takes the services and firewall rules away. The records, in ProgramData, are kept.
+  ; As part of an update nothing of the host's is touched: only the programs are replaced.
+  ${If} $AmOwned == "removal"
+    nsExec::ExecToLog '"$INSTDIR\resources\app\runtime\node\node.exe" "$INSTDIR\resources\app\host\cli.mjs" uninstall --lock-token "$AmLockToken"'
     Pop $0
-    StrCmp $0 "0" amNotAHostUn
-      MessageBox MB_ICONSTOP|MB_OK "The Asset Management services could not be removed, so the programs were left in place. Stop the services in Services and uninstall again."
+    ${If} $0 != "0"
+      !insertmacro AmRelease
+      MessageBox MB_ICONSTOP|MB_OK "The Asset Management services could not be removed, so the programs were left in place. The services are stopped. Open Asset Management and choose 'Repair or update the host's services', or try the removal again." /SD IDOK
       SetErrorLevel 1
       Abort
-  amNotAHostUn:
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; The builder's own removal of the program files, followed by giving up the lock: a removal keeps it until
+; the programs have gone.
+!macro customRemoveFiles
+  ${If} ${isUpdated}
+    CreateDirectory "$PLUGINSDIR\old-install"
+    Push ""
+    Call un.atomicRMDir
+    Pop $R0
+    ${If} $R0 != 0
+      DetailPrint "File is busy, aborting: $R0"
+      Push ""
+      Call un.restoreFiles
+      Pop $R0
+      Abort `Can't rename "$INSTDIR" to "$PLUGINSDIR\old-install".`
+    ${EndIf}
+  ${EndIf}
+  SetOutPath $TEMP
+  RMDir /r $INSTDIR
+  ${If} $AmOwned == "removal"
+    !insertmacro AmRelease
+  ${EndIf}
 !macroend

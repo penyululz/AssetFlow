@@ -65,6 +65,7 @@ const lines: [string, boolean?][] = [
   ["Availability may be left empty (it then means Available). The other choices are Missing, Loaned and Under repair."],
   ["Date checked is the day you looked at it, as day/month/year. It must fall in the week that ends on the Friday at the top of the tab."],
   ["Fill in Prepared by at the top with your name."],
+  ["The columns from Asset / unit ID(s) to Remarks are kept as one note on the result, up to about 320 characters in all. They do not create work orders, owners or deadlines: raise those in Asset Management."],
   [""],
   ["3. Next week", true],
   ["Right-click the tab named Template, choose Move or Copy, tick Create a copy, and rename the copy WEEK followed by that week's Friday as year-month-day."],

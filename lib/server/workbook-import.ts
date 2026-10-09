@@ -311,5 +311,6 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
 /** One workbook row as one group of a result, saying where it came from. */
 function groupOf(entry: EntryRow, file: string, sheet: string, preparedBy: string | null) {
   const origin = `Imported from "${file}", tab ${sheet}, row ${entry.row}${entry.dateChecked ? `; checked ${entry.dateChecked}` : ""}${preparedBy ? ` by ${preparedBy}` : ""}.`;
-  return { quantity: entry.quantity, presence: entry.presence, condition: entry.condition, note: `${origin} ${entry.note}`.trim().slice(0, 500) };
+  return { quantity: entry.quantity, presence: entry.presence, condition: entry.condition, // The row's own words are kept whole (the reader has already limited them); where it came from gives way if the two do not fit.
+    note: `${origin.slice(0, Math.max(0, 499 - entry.note.length))} ${entry.note}`.trim().slice(0, 500) };
 }

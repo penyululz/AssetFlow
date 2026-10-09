@@ -68,9 +68,10 @@ function insideFiles(folder: string, relative: string): string {
  * its lock behind, a person removes the file, having checked that nothing is running.
  */
 /**
- * `handedOver` is the token of a lock that the installer took before it stopped the host's services and is
- * now passing on to set-up. The lock is adopted only if the file names exactly that token; it is then this
- * process's to release. No token, a wrong token or no file: not adopted.
+ * `handedOver` is the token of a lock that the installer (or uninstaller) created before it stopped the
+ * host's services, and is lending to this step. The step may go ahead only if the file names exactly that
+ * token. The lock stays its creator's: this step never removes it, so the creator keeps it until its own
+ * work is over. No token, a wrong token or no file: refused.
  */
 export function maintenanceLock(root: string | undefined, what: string, handedOver?: string): () => void {
   const file = paths(root).lock;
@@ -83,7 +84,7 @@ export function maintenanceLock(root: string | undefined, what: string, handedOv
       token = undefined;
     }
     if (token !== handedOver) throw new Error("The maintenance lock is not the one this update was given. Nothing was changed.");
-    return () => rmSync(file, { force: true });
+    return () => undefined; // its creator removes it
   }
   let handle: number;
   try {

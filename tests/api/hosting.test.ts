@@ -28,7 +28,15 @@ import { addressesOf, caddyfile, lanAddresses } from "../../hosting/proxy";
 import { loadAdminSecrets, loadAppSecrets, loadSecrets } from "../../hosting/secrets";
 import { firewallCommands, firewallRemoveCommands, parseServiceState, servicesToStart, serviceSpecs, winswXml, writeServiceFiles } from "../../hosting/services";
 
-const PORTS = { database: 54411, app: 3211, https: 8643, local: 8644 };
+// Ports that are free now, asked of Windows, so two runs of these tests at once never share one.
+const freePorts = async (count: number) => {
+  const servers = await Promise.all(Array.from({ length: count }, () => new Promise<net.Server>((resolve) => { const server = net.createServer(); server.listen(0, "127.0.0.1", () => resolve(server)); })));
+  const ports = servers.map((server) => (server.address() as net.AddressInfo).port);
+  await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+  return ports;
+};
+const [databasePort, appPort, httpsPort, localPort] = (await freePorts(4)) as [number, number, number, number];
+const PORTS = { database: databasePort, app: appPort, https: httpsPort, local: localPort };
 const project = path.resolve(import.meta.dirname, "../..");
 let dir: string;
 let config: HostConfig;
@@ -513,7 +521,8 @@ test("L05: a maintenance lock that is already there is never taken over, whoever
   const adopted = maintenanceLock(undefined, "an update of the host", "installer-12345");
   expect(existsSync(paths().lock)).toBe(true);
   adopted();
-  expect(existsSync(paths().lock)).toBe(false);
+  expect(existsSync(paths().lock)).toBe(true); // P03: lent, not given. Its creator removes it when its own work is over.
+  rmSync(paths().lock);
   expect(() => maintenanceLock(undefined, "set-up", "installer-12345")).toThrow(/not the one this update was given/); // no file: nothing to adopt
 });
 

@@ -43,6 +43,8 @@ export type WeekSheet = {
 export type Workbook = { register: RegisterRow[]; weeks: WeekSheet[]; rooms: string[]; problems: Problem[] };
 
 const MAX_ROWS = 5000;
+/** How much of a row's action and remarks columns is kept with its result. More than this is said, not dropped quietly. */
+export const NOTE_LIMIT = 320;
 
 type Cell = CellValue | undefined | null;
 /** A cell's value as it is (text, number or date), or null when the cell holds nothing. */
@@ -183,10 +185,12 @@ function readWeek(sheet: Grid, problems: Problem[]): WeekSheet | null {
       const value = words(at(row, name));
       return value && !quiet.includes(key(value)) ? `${label}: ${value}.` : "";
     };
-    const note = [
+    const full = [
       extra("Units", "asset unit id s"), extra("Fault", "fault category", ["none"]), extra("Action", "required action", ["no action"]), extra("Owner", "action owner"),
       extra("Target", "target date"), extra("Status", "resolution status", ["not required"]), extra("Resolved", "resolution date"), extra("Remarks", "remarks"), extra("Resolution", "resolution notes"),
     ].filter(Boolean).join(" ");
+    if (full.length > NOTE_LIMIT) say(number, `${item}: the unit, fault, action and remarks columns hold ${full.length} characters. They are kept as a note of at most ${NOTE_LIMIT}, so the end will be cut off: shorten them, or keep the rest elsewhere.`);
+    const note = full.length > NOTE_LIMIT ? `${full.slice(0, NOTE_LIMIT - 1)}…` : full;
     rows.push({ row: number, room, item, quantity, presence, condition, note, dateChecked });
   }
   if (rows.length === 0 && skipped === 0) return null; // a template tab with headings and nothing entered
