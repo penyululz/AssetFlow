@@ -1,4 +1,4 @@
-﻿# How the work flows
+# How the work flows
 
 A guide for the people who use Asset Management day to day. Three kinds of account exist: **administrator** (everything, including people and labs), **technician** (the labs they are assigned to) and **approver** (reviews weekly reports and purchase requests).
 
@@ -47,7 +47,7 @@ Reports, for a week or any period, can be read on screen, printed, or downloaded
 
 ## Recording in Excel and importing it
 
-When you cannot use Asset Management itself (no network in the room, or a first count of a new lab), record in the workbook the system makes and import it afterwards.
+Asset Management runs on one computer. For checks done away from it (in the lab, by someone else, or a first count of a new lab), record in the workbook the program makes and import it afterwards.
 
 1. **Get the workbook.** An administrator opens Import a workbook, chooses a lab and the week's Friday under "Get a workbook to fill in", and downloads it. Its columns are the system's own fields and its drop-downs are your lists as they are now. For a lab it already lists everything the lab has, each with its asset ID.
 2. **Asset_Register tab.** One row per record. Add a row for anything new. Leave Asset ID empty for something new: the lab's next ID is given on import and can be changed on the record afterwards. An ID is never reused for a different asset.
@@ -58,3 +58,10 @@ When you cannot use Asset Management itself (no network in the room, or a first 
 What an import never does: change or overwrite an existing record or result, submit a week, resolve an issue, or close a work order.
 
 Older weekly-report workbooks (Room, Equipment / item, Fault category, Required action) are read too. Their fixed phrases are matched to your lists ("No power" to Power Issue, "Technical inspection" to Needs Inspection); words that match nothing are recorded as Unknown Issue with the workbook's wording kept, and the preview says so.
+## Giving other people the results
+
+Nobody else connects to the program. They are given files:
+
+- **The week's report.** Reports, open the submitted week, **Download Excel** or **Download PDF**. The Excel file has a summary, every item with its result, the issues, the work orders, the week's activity, assessments and the checklist.
+- **A period report.** Reports, Period: any range of weeks for a lab, as Excel or PDF, with a summary across the weeks.
+- **A backup**, when someone needs everything on another computer: see [installing and backing up](INSTALL.md).

@@ -81,7 +81,7 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
         requestAnimationFrame(() => document.getElementById(fieldId("name"))?.focus());
       })
       .catch((error) => {
-        if (!cancelled) setMessage(error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Close this panel and try again.");
+        if (!cancelled) setMessage(error instanceof ApiError ? error.message : "Asset Management did not answer. Close this panel and try again.");
       });
     return () => {
       cancelled = true;
@@ -133,7 +133,7 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
         setIssues(error.issues);
         setRefId(error.refId);
       } else {
-        setMessage("Couldn't reach the host. Your changes are kept. Try again.");
+        setMessage("Asset Management did not answer. Your changes are kept. Try again.");
       }
       requestAnimationFrame(() => document.getElementById(fieldId("errors"))?.focus());
     }

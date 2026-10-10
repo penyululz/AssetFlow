@@ -189,7 +189,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
         });
         if (error.issues.some((issue) => !BASIC_PATHS.includes(issue.path)) && detailsRef.current) detailsRef.current.open = true;
       } else if (error instanceof NetworkError) {
-        setFailure({ message: "Couldn't reach the host. Your item is not lost.", issues: [], refId: null, retry: true });
+        setFailure({ message: "Asset Management did not answer. Your item is not lost.", issues: [], refId: null, retry: true });
       } else {
         setFailure({ message: "Something went wrong in this page. Your entries are kept. Try again.", issues: [], refId: null, retry: true });
       }
@@ -208,7 +208,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
       setSaved({ ...saved, undone: true });
       setSavedCount((count) => Math.max(0, count - 1));
     } catch (error) {
-      shell.toast({ message: error instanceof ApiError ? error.message : "Couldn't reach the host. The item is still saved." });
+      shell.toast({ message: error instanceof ApiError ? error.message : "Asset Management did not answer. The item is still saved." });
     } finally {
       setUndoBusy(false);
     }
@@ -555,7 +555,7 @@ function FirstLab({ onCreated }: { onCreated: (lab: LabRef) => void }) {
       shell.addLab(result.lab);
       onCreated(result.lab);
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "Couldn't reach the host. Your lab is not lost. Try again.");
+      setError(failure instanceof ApiError ? failure.message : "Asset Management did not answer. Your lab is not lost. Try again.");
     } finally {
       setBusy(false);
     }

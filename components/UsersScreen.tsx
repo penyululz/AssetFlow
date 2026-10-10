@@ -6,7 +6,7 @@ import type { LabRef, UserRow } from "@/lib/client/types";
 import { Icon } from "./Icon";
 
 const failureText = (error: unknown) =>
-  error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Your changes are kept. Try again.";
+  error instanceof ApiError ? error.message : "Asset Management did not answer. Your changes are kept. Try again.";
 
 export function UsersScreen() {
   const [users, setUsers] = useState<UserRow[] | null>(null);

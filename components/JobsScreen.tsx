@@ -126,7 +126,7 @@ export function JobsScreen() {
       <header className="page-head">
         <div>
           <h1>Background work</h1>
-          <p className="muted">Imports and large exports are done by the host while you carry on. You can leave this page; the work continues and its result waits here.</p>
+          <p className="muted">Imports and large exports are done in the background while you carry on. You can leave this page; the work continues and its result waits here.</p>
         </div>
       </header>
       {error && (

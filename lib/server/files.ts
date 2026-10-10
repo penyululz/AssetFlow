@@ -113,7 +113,7 @@ export async function requireFileRead(tx: Tx, actor: Actor, id: string): Promise
 export async function fileBytes(file: { sha256: string; size: number }): Promise<Buffer> {
   const bytes = await readFile(diskPath(file.sha256)).catch(() => null);
   if (!bytes || bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.sha256) {
-    throw notFound("That file is missing from the host's storage or has been damaged. Restore it from a backup.");
+    throw notFound("That file is missing from this computer's storage or has been damaged. Restore it from a backup.");
   }
   return bytes;
 }

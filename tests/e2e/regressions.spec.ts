@@ -118,7 +118,7 @@ test("R4: when even the follow-up check fails, Retry resends the same request an
   await page.getByLabel("Item name").fill(name);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
 
-  await expect(page.getByTestId("error-summary")).toContainText("Couldn't reach the host. Your item is not lost.");
+  await expect(page.getByTestId("error-summary")).toContainText("Asset Management did not answer. Your item is not lost.");
   await expect(page.getByTestId("saved-note")).toHaveCount(0);
   await expect(page.getByLabel("Item name")).toHaveValue(name);
   expect(await itemCount(name)).toBe(1); // it was in fact saved; the page must not create a second one
@@ -241,7 +241,7 @@ test("R8: an unexpected server error is HTTP 500 with a plain message and a refe
   const raw = await response.text();
   const body = JSON.parse(raw) as { error: string; code: string; refId: string; issues: unknown[] };
   expect(body.code).toBe("INTERNAL");
-  expect(body.error).toBe("Something went wrong on the Asset Management host. Your entries are kept. Try again.");
+  expect(body.error).toBe("Something went wrong in Asset Management. Your entries are kept. Try again.");
   expect(body.refId).toMatch(/^ERR-[0-9A-F]{6}$/);
   expect(raw).not.toMatch(/permission denied|insert into|select |\bat \w+ \(|node_modules|\.ts:|\.js:/i);
 

@@ -93,7 +93,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       dialogRef.current?.close();
       waiters.current.splice(0).forEach((resolve) => resolve());
     } catch (error) {
-      setSignInError(error instanceof ApiError ? error.message : "Can't reach the Asset Management host. Your entries are kept. Try again.");
+      setSignInError(error instanceof ApiError ? error.message : "Asset Management did not answer. Your entries are kept. Try again.");
     } finally {
       setSigningIn(false);
     }

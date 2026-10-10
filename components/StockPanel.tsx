@@ -59,7 +59,7 @@ export function StockPanel({ item, initialMode, onClose, onSaved }: { item: Item
       onClose();
     } catch (failure) {
       if (failure instanceof ApiError) setError({ message: failure.issues[0]?.message ?? failure.message, path: failure.issues[0]?.path });
-      else setError({ message: "Couldn't reach the host. Nothing was lost. Try again." });
+      else setError({ message: "Asset Management did not answer. Nothing was lost. Try again." });
     } finally {
       setBusy(false);
     }
@@ -163,7 +163,7 @@ export function TransferDialog({ item, onClose, onSaved }: { item: ItemRow; onCl
           ? failure.code === "VERSION_CONFLICT"
             ? "Someone else changed this item. Close this, check the latest details, then try again."
             : (failure.issues[0]?.message ?? failure.message)
-          : "Couldn't reach the host. Nothing was moved. Try again.",
+          : "Asset Management did not answer. Nothing was moved. Try again.",
       );
       setBusy(false);
     }

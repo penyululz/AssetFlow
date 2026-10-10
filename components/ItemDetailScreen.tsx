@@ -79,7 +79,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
       setItem(await read<ItemDetail>(`/api/items/${id}`));
       setError(null);
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "Can't reach the Asset Management host.");
+      setError(failure instanceof ApiError ? failure.message : "Asset Management did not answer.");
     }
   }, [id]);
   useEffect(() => void load(), [load]);
@@ -347,7 +347,7 @@ function RetireForm({ item, onDone }: { item: ItemDetail; onDone: () => void }) 
       shell.toast({ message: restoring ? `${item.name} ${item.tag} is back in use.` : `${item.name} ${item.tag} is now ${lifecycle === "retired" ? "retired" : "disposed of"}.` });
       onDone();
     } catch (failure) {
-      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the Asset Management host. Nothing was changed.");
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Asset Management did not answer. Nothing was changed.");
       setBusy(false);
     }
   }

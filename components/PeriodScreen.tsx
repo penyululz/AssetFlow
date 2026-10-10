@@ -118,7 +118,7 @@ export function PeriodScreen({ lab, from, to }: { lab?: string; from?: string; t
       setReport((await read<{ report: PeriodReport }>(`/api/reports/period?${query}`)).report);
       setError(null);
     } catch (failure) {
-      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the Asset Management host.");
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Asset Management did not answer.");
     }
   }, [query]);
   useEffect(() => void load(), [load]);
@@ -432,7 +432,7 @@ function BackgroundExport({ labId, from, to }: { labId: string; from: string; to
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void form.save("job.start", { kind: "export.period", payload: { labId, from, to, format: "xlsx" } }, () => shell.toast({ message: "The host is preparing the Excel file. It will be on the Background work page.", actionLabel: "Open it", onAction: () => window.location.assign("/jobs") }), () => undefined);
+        void form.save("job.start", { kind: "export.period", payload: { labId, from, to, format: "xlsx" } }, () => shell.toast({ message: "Asset Management is preparing the Excel file. It will be on the Background work page.", actionLabel: "Open it", onAction: () => window.location.assign("/jobs") }), () => undefined);
       }}
     >
       <button type="submit" className="button quiet" disabled={form.busy}>

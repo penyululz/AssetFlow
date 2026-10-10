@@ -114,7 +114,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         setMessage(rowIssues.length ? `${new Set(rowIssues.map((issue) => issue.row)).size} rows need attention. Nothing was saved.` : error.message);
         if (error.issues.some((issue) => issue.row === undefined && ["labId", "name", "kind", "model", "location"].includes(issue.path))) update({ step: 1 });
       } else {
-        setMessage(error instanceof NetworkError ? "Couldn't reach the host. Your rows are kept. Try again." : "Something went wrong in this page. Your rows are kept. Try again.");
+        setMessage(error instanceof NetworkError ? "Asset Management did not answer. Your rows are kept. Try again." : "Something went wrong in this page. Your rows are kept. Try again.");
       }
       requestAnimationFrame(() => document.getElementById(`${uid}-errors`)?.focus());
     } finally {

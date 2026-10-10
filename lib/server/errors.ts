@@ -24,7 +24,7 @@ export const forbidden = (message: string, code = "FORBIDDEN") => new AppError(4
 export const notFound = (message: string) => new AppError(404, "NOT_FOUND", message);
 export const conflict = (code: string, message: string, issues: Issue[] = []) => new AppError(409, code, message, issues);
 
-export const INTERNAL_MESSAGE = "Something went wrong on the Asset Management host. Your entries are kept. Try again.";
+export const INTERNAL_MESSAGE = "Something went wrong in Asset Management. Your entries are kept. Try again.";
 
 /**
  * Maps any thrown value to an HTTP status and a safe body. Unexpected errors are

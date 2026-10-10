@@ -61,7 +61,7 @@ function RemoveForm({ attachment, onCancel, onDone }: { attachment: Attachment; 
       onSubmit={(event) => {
         event.preventDefault();
         setIssue(null);
-        void form.save("assessment.detach", { id: attachment.id, reason: form.value }, () => { shell.toast({ message: `Removed ${attachment.name}. The file is kept on the host, with the record that it was attached.` }); onDone(); }, onDone, (failure) => setIssue(failure.issues[0]?.message ?? null));
+        void form.save("assessment.detach", { id: attachment.id, reason: form.value }, () => { shell.toast({ message: `Removed ${attachment.name}. The file is kept on this computer, with the record that it was attached.` }); onDone(); }, onDone, (failure) => setIssue(failure.issues[0]?.message ?? null));
       }}
     >
       <div className="field">

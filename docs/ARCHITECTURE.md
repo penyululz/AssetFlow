@@ -1,68 +1,55 @@
-﻿# Architecture and technology
+# Architecture
 
-## Shape
+Asset Management is a Windows desktop program. Its screens are built with web technology, but there is no server to run and nothing to reach over a network: the window starts a private engine on the same computer and talks only to it.
 
 ```
-Devices on the LAN ── HTTPS :8443 ──┐
-Launcher on the host ─ HTTPS :8444 ─┤   (8444 is bound to 127.0.0.1)
-                                    ▼
-                         Caddy (child of the Gateway service)
-                                    │ HTTP 127.0.0.1:3100
-                                    ▼
-                         Next.js application (App service)
-                                    │ 127.0.0.1:54329
-                                    ▼
-                         PostgreSQL 17 (Database service)
+desktop/standalone.mjs      the window (Electron): splash, main window, File menu
+        │  starts "engine standalone", reads READY <address>, writes "stop" to end it
+hosting/standalone.ts       the engine: prepares the data folder, starts and stops the two below
+        ├── PostgreSQL 17    its own cluster in the data folder, 127.0.0.1, a free port
+        └── the application  Next.js (app/, components/, lib/), 127.0.0.1, a free port
 ```
 
-Only Caddy listens on the network. The gateway process that owns it also watches the computer's addresses and advertises `_assetmgmt._tcp` over mDNS.
+(The folder is called `hosting/` for historical reasons; it is the local engine.)
 
-## Repository layout
+## The window (`desktop/`)
 
-| Path | What it is |
+- One instance only. Opening the program again brings the existing window forward.
+- Starts the engine as a child process and shows `ui/starting.html` until the engine prints `READY`.
+- The main window loads the engine's address and stays on it; any other link opens in the person's own browser.
+- Closing the window writes `stop` to the engine and waits for it to finish, so the database is always shut down properly.
+- File menu: back up, put a backup back, open the backups and records folders.
+
+## The engine (`hosting/`)
+
+| File | What it does |
 |---|---|
-| `app/` | Next.js routes: pages and `app/api/*` |
-| `components/` | React screens and shared UI |
-| `lib/domain/` | Pure rules (weeks, tags, availability) |
-| `lib/server/` | Reads, the mutation registry, jobs, files, reports, exports |
-| `lib/server/actions/` | One module per group of writes |
-| `lib/client/` | API client, in-memory drafts, save hooks |
-| `lib/db/` | Drizzle schema and reference-data seed |
-| `drizzle/` | SQL migrations, applied in order, never edited once released |
-| `hosting/` | The host runtime: set-up, permissions, credentials, proxy, discovery, services, backup, CLI |
-| `desktop/` | The Electron launcher and connection tool, and the installer definition |
-| `scripts/` | Development database, verification, packaging, smoke test |
-| `tests/unit`, `tests/api`, `tests/e2e` | Vitest unit and database tests; Playwright browser tests |
-| `docs/` | Guides |
+| `cli.ts` | Entry point. `init` makes the data folder ready: folders, settings, passwords, the database cluster, migrations. `runApp` starts the application. |
+| `standalone.ts` | `standalone` (run until told to stop), `standalone-backup`, `standalone-restore`. Clears what an interrupted run left behind. |
+| `config.ts` | Where things are; the settings file and its validation. |
+| `secrets.ts` | The database passwords: generated here, stored encrypted by Windows (DPAPI), never shown. |
+| `database.ts` | `initdb`, start and stop through `pg_ctl`, the two database roles, running migrations. |
+| `backup.ts` | Backup into a new folder with a manifest of SHA-256 checksums; verification; restore through a staging database so a failed restore leaves nothing half-done; the maintenance lock. |
+| `readiness.ts` | "Started" is not "working": the application must answer a real question before the window opens. |
 
-## Application
+`npm run build:host` bundles the engine into `host/cli.mjs`, which is what the installed program runs.
 
-- **One write endpoint.** Every change is `POST /api/mutate { action, requestId, payload }`. `lib/server/mutations.ts` maps the action to a `parse` and a `run`. The request row, the change, its audit event and the stored result commit in one transaction, so a retry of the same `requestId` returns the stored result and never applies twice.
-- **Two database roles.** Migrations run as the owner. The application connects as `labreport_app`, which has no rights to change the schema, and only the table rights each migration grants.
-- **Optimistic concurrency.** Rows carry a `version` maintained by a trigger; writes send the version they saw.
-- **History.** `item_state_history` is kept by a trigger, so a report for a past date uses the lab and quantity an item had then. Audit events and several ledgers are append-only, enforced by triggers.
-- **Reports** are built inside a repeatable-read snapshot. A weekly report carries a token over everything it shows; submitting sends the token back, so what is stored is what was previewed.
-- **Client saves.** Drafts and request identities live in a store outside React components (`lib/client/save.tsx`), so a form closed and reopened mid-save sees the same save. An unknown outcome is retried with the exact same request.
-- **Background jobs** are rows (`lib/server/jobs.ts`). A worker in the application process claims one with a per-claim token, records progress and resumable state, re-checks the requesting account before each step, and stops between steps when asked.
-- **Files** are stored by SHA-256 outside the web root and served only through a route that checks access. The type is taken from the bytes.
-- **Workbooks** are untrusted: the archive is inspected strictly and every entry unpacked against a limit before a spreadsheet library opens it, in a worker thread with limits.
+On every start the engine: removes a lock left by a run that was cut short, stops a database left running, reuses last time's ports if they are free, runs `init` (which applies any new migrations), starts PostgreSQL and the application, and waits until the application answers.
 
-## Host runtime
+## The application (`app/`, `components/`, `lib/`)
 
-See [SECURITY.md](SECURITY.md) for who can read what. In short: `hosting/cli.ts install` sets and verifies folder permissions, then creates DPAPI-protected credentials, a database cluster, and the service definitions; `hosting/discovery.ts` is the gateway.
+- **One way to write.** Every change goes through `POST /api/mutate` with an action name, a request identity and a payload, to `lib/server/mutations.ts`. Each action has a `parse` and a `run` in `lib/server/actions/`. A repeated request identity returns the first result, so a retry never does the work twice.
+- **Two database roles.** Migrations run as the owner. The application runs as `labreport_app`, which cannot change the schema.
+- **Nothing is overwritten silently.** Rows carry a version; a save against an older version is refused and says so. Ledgers (stock movements, events, audit) are append-only.
+- **History.** Item state is recorded over time, so any report can be shown as it was on a past date.
+- **Background work** (`lib/server/jobs.ts`): imports and large exports run as jobs with progress, cancel and resume, each step with its own identity.
+- **Files** (`lib/server/files.ts`): uploaded files are stored by their SHA-256 in the data folder.
+- **Workbook import** (`workbook*.ts`): reads the workbook in a worker with strict limits, shows what will be recorded, then records items, weekly results, issues and work orders, each once.
 
-## Technology
+## Data
 
-| Layer | Choice |
-|---|---|
-| Language | TypeScript (strict) |
-| Web | Next.js 16 App Router, React 19 |
-| Database | PostgreSQL 17, Drizzle ORM with SQL templates |
-| Validation | Zod and hand-written parsers |
-| Passwords | Argon2 (`@node-rs/argon2`) |
-| Export | ExcelJS, PDFKit |
-| HTTPS | Caddy 2 with its internal certificate authority |
-| Services | WinSW |
-| Discovery | `@homebridge/ciao` to advertise; a small built-in mDNS reader to browse |
-| Desktop | Electron, electron-builder (NSIS) |
-| Tests | Vitest, Testing Library, Playwright, axe |
+`lib/db/schema.ts` is the schema; `drizzle/` holds the migrations, generated by drizzle-kit with grants and triggers added by hand. A released migration is never edited.
+
+## Packaging
+
+`scripts/package.ts` stages the built application, the engine, production `node_modules`, and portable copies of Node.js and PostgreSQL into `dist/stage/app`, refusing anything that looks private. `electron-builder` wraps that and the window into one NSIS installer. The installed program needs nothing else from the computer and nothing from the Internet.

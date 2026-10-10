@@ -250,7 +250,7 @@ async function runOne(db: Db, job: Claimed) {
     else {
       const ref = `ERR-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       console.error(`[job ${job.id}] ${ref}`, error);
-      await finish("failed", { error: `Something went wrong on the Asset Management host (${ref}). What had already been saved stays saved.` });
+      await finish("failed", { error: `Something went wrong in Asset Management (${ref}). What had already been saved stays saved.` });
     }
   } finally {
     clearInterval(beat);

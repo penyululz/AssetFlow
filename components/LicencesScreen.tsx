@@ -360,7 +360,7 @@ function KeyButton({ licence }: { licence: Licence }) {
             setKey((await post<{ key: string | null }>(`/api/licences/${licence.id}/key`, {})).key ?? "");
             setError(null);
           } catch (failure) {
-            setError(failure instanceof ApiError ? failure.message : "Can't reach the Asset Management host.");
+            setError(failure instanceof ApiError ? failure.message : "Asset Management did not answer.");
           }
         }}
       >

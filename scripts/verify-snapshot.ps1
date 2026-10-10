@@ -35,7 +35,7 @@ if (-not (Test-Path $modules) -or -not (Test-Path $marker) -or (Get-Content $mar
   Set-Content -Path $marker -Value $lock
 }
 $env:LR3_PG_BIN = "$root\.tools\pgsql\bin"
-$env:AM_TOOLS_DIR = "$root\.tools"   # the host runtime tests need Node, PostgreSQL and Caddy; the copy has no .tools of its own
+$env:AM_TOOLS_DIR = "$root\.tools"   # the engine tests need Node and PostgreSQL; the copy has no .tools of its own
 $env:E2E_PORT = "4420"   # the main folder's own test runs use 4410
 $started = Get-Date
 $out = & npm run verify 2>&1 | Out-String

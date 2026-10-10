@@ -1,13 +1,12 @@
 /**
  * "Started" is not "working" (hosting/readiness.ts). Stand-in servers play a broken application, some other
- * program on the port, and a database that is not one. The gateway's check (a certificate from the host's own
- * authority, and the question passed through) is exercised by the host smoke test, not here.
+ * program on the port, and a database that is not one.
  */
 import http from "node:http";
 import net from "node:net";
 import { afterEach, expect, test } from "vitest";
 import type { HostConfig } from "../../hosting/config";
-import { answering, appReady, databaseReady } from "../../hosting/readiness";
+import { appReady, databaseReady } from "../../hosting/readiness";
 
 const open: (http.Server | net.Server)[] = [];
 afterEach(async () => {
@@ -36,20 +35,4 @@ test("S01: a port that accepts connections is not a database", async () => {
   const port = await listen(net.createServer((socket) => socket.on("data", () => socket.end("hello"))));
   const config = { ports: { database: port, app: 0, https: 0, local: 0 }, database: "asset_management" } as unknown as HostConfig;
   expect(await databaseReady(config, "not-the-password")).toBe(false);
-});
-
-test("set-up is not complete until every started service does its job, and says which one does not", async () => {
-  const config = { ports: { database: 0, app: 0, https: 0, local: 0 } } as unknown as HostConfig;
-  const asked: string[] = [];
-  const checks = {
-    AssetManagementDatabase: async () => (asked.push("database"), true),
-    AssetManagementApp: async () => (asked.push("app"), false),
-    AssetManagementGateway: async () => (asked.push("gateway"), true),
-  };
-  await expect(answering(config, ["AssetManagementDatabase", "AssetManagementApp", "AssetManagementGateway"], "", { seconds: 1, checks })).rejects.toThrow(/AssetManagementApp was started but is not doing its job/);
-  expect(asked).not.toContain("gateway"); // stopped at the first that fails
-  // a service that was not meant to be started is not waited for
-  asked.length = 0;
-  await answering(config, ["AssetManagementDatabase"], "", { seconds: 1, checks });
-  expect(asked).toEqual(["database"]);
 });

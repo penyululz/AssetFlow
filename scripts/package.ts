@@ -11,8 +11,6 @@
  *     host/cli.mjs      the host's command line (set-up, services, backup, restore)
  *     runtime/node      Node
  *     runtime/pgsql     PostgreSQL (server programs only; no pgAdmin, no documentation)
- *     runtime/caddy     the HTTPS proxy
- *     runtime/winsw     the Windows service wrapper
  *     licenses/         the licences of the bundled programs
  *
  * Nothing from a developer's machine that is private goes in: no .env files, no databases, no uploaded
@@ -37,7 +35,7 @@ if (!process.argv.includes("--skip-build")) {
   console.log("Building the host program…");
   run([npm, "run", "build:host"]);
 }
-for (const needed of [path.join(root, ".next", "BUILD_ID"), path.join(root, "host", "cli.mjs"), node, path.join(tools, "pgsql", "bin", "postgres.exe"), path.join(tools, "caddy", "caddy.exe"), path.join(tools, "winsw", "WinSW-x64.exe")]) {
+for (const needed of [path.join(root, ".next", "BUILD_ID"), path.join(root, "host", "cli.mjs"), node, path.join(tools, "pgsql", "bin", "postgres.exe")]) {
   if (!existsSync(needed)) throw new Error(`Missing: ${needed}`);
 }
 
@@ -62,17 +60,13 @@ mkdirSync(path.join(runtime, "node"), { recursive: true });
 cpSync(node, path.join(runtime, "node", "node.exe"));
 cpSync(path.join(tools, "node", "LICENSE"), path.join(runtime, "node", "LICENSE"));
 for (const part of ["bin", "lib", "share"]) copy(path.join(tools, "pgsql", part), path.join(runtime, "pgsql", part), (source) => !/\.(pdb|lib|a)$/i.test(source) && !/[\\/]share[\\/](doc|man)([\\/]|$)/.test(source));
-mkdirSync(path.join(runtime, "caddy"), { recursive: true });
-cpSync(path.join(tools, "caddy", "caddy.exe"), path.join(runtime, "caddy", "caddy.exe"));
-mkdirSync(path.join(runtime, "winsw"), { recursive: true });
-cpSync(path.join(tools, "winsw", "WinSW-x64.exe"), path.join(runtime, "winsw", "WinSW-x64.exe"));
 
 const licenses = path.join(stage, "licenses");
 mkdirSync(licenses, { recursive: true });
-for (const [from, to] of [[path.join(tools, "pgsql", "server_license.txt"), "PostgreSQL.txt"], [path.join(tools, "pgsql", "commandlinetools_3rd_party_licenses.txt"), "PostgreSQL-third-party.txt"], [path.join(tools, "caddy", "LICENSE"), "Caddy.txt"], [path.join(tools, "node", "LICENSE"), "Node.txt"]] as const) {
+for (const [from, to] of [[path.join(tools, "pgsql", "server_license.txt"), "PostgreSQL.txt"], [path.join(tools, "pgsql", "commandlinetools_3rd_party_licenses.txt"), "PostgreSQL-third-party.txt"], [path.join(tools, "node", "LICENSE"), "Node.txt"]] as const) {
   if (existsSync(from)) cpSync(from, path.join(licenses, to));
 }
-writeFileSync(path.join(licenses, "README.txt"), "Asset Management bundles these programs unchanged: Node.js (MIT), PostgreSQL (PostgreSQL Licence), Caddy (Apache-2.0), WinSW (MIT), Electron (MIT).\nThe licences of the JavaScript packages are in each package's folder under node_modules.\n");
+writeFileSync(path.join(licenses, "README.txt"), "Asset Management bundles these programs unchanged: Node.js (MIT), PostgreSQL (PostgreSQL Licence), Electron (MIT).\nThe licences of the JavaScript packages are in each package's folder under node_modules.\n");
 
 // Nothing private may be in what is shipped.
 const forbidden = /(^|[\\/])(\.env(\..*)?|\.devdb|\.files|\.verify|pgdata|secrets|test-results|playwright-report|.*\.(key|pfx|p12|dump))$/i;

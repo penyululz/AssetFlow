@@ -79,7 +79,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
       setError(null);
     } catch (failure) {
       if (mine !== loads.current) return;
-      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Can't reach the Asset Management host.");
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Asset Management did not answer.");
     }
   }, [labId, friday]);
   useEffect(() => void load(), [load]);

@@ -1,85 +1,84 @@
 # Asset Management
 
-Lab equipment, stock, transfers, weekly inspections and reports for a school or small organisation, run on one Windows computer and used from any device on the same network. No domain name, no fixed IP address, no cloud account.
+A Windows desktop program for keeping track of lab equipment: what each lab has, what condition it is in, what was checked this week, what is wrong and who is dealing with it. It runs entirely on one computer. No Internet, no server, no account anywhere else.
 
-One computer is the **host**. It keeps the one database everyone works in. Other computers, tablets and phones open it in a browser over HTTPS on the local network.
-
-```
-Browser or desktop launcher
-          │ HTTPS (private certificate authority)
-   Caddy reverse proxy          ← the only program that listens on the network
-          │ loopback HTTP
-   Application (Next.js)        ← 127.0.0.1 only
-          │ loopback
-   PostgreSQL 17                ← 127.0.0.1 only
-```
+Other people do not connect to it. They are given what it produces: the week's report and period reports as Excel or PDF.
 
 ## What it does
 
-- **Inventory**: equipment, tools and supplies per lab, with tags, serials, product classification, custom fields, places (rooms, store rooms, cabinets) and parts fitted in other equipment.
-- **Stock**: supplies counted by movements (receive, use, adjust, dispose), with purchase requests and deliveries.
-- **Transfers** between labs, with dispatch, receipt, and discrepancies recorded rather than hidden.
-- **Check-outs**: equipment handed to a person or place, partial returns, confirmation of receipt, loss accounted for.
-- **Weekly inspection**: every item checked for presence and condition, a checklist, a preview, submission and review. Submitted reports are stored and never rewritten.
-- **Assessments**: dated, versioned condition assessments with photos or PDFs as evidence.
-- **Issues and work orders**, with history as it was on any past date.
-- **Reports**: weekly and any-period reports, on screen, as Excel and as PDF.
-- **Licences and seats**, **notifications**, **saved views**, **bulk actions**.
-- **Import** of earlier weekly-report workbooks (.xlsx), previewed before anything is saved.
-- **Background work** for long imports and exports, with progress, cancel and resume.
+- **Inventory**: equipment, tools and supplies per lab, each with an asset ID, serial number, product type, custom fields, where it is kept, and parts fitted inside other equipment.
+- **Weekly inspection**: every item checked for presence and condition, a checklist, a preview, then submission and review. A submitted report is stored and never rewritten.
+- **Issues and work orders**: problems found and the work to deal with them, with priority, owner, due date and status, and their history as it was on any past date.
+- **Assessments**: dated condition assessments with photos or PDFs as evidence.
+- **Reports**: the weekly report and any-period report on screen, as Excel and as PDF.
+- **Excel in and out**: the program makes a workbook for a lab and a week, listing what the lab has; someone fills it in away from the computer; importing it records the results and raises the issues and work orders its rows report. Older weekly-report workbooks are read too.
+- **Stock** of supplies by movement, **transfers** between labs, **check-outs**, **licences**, **purchase requests**, **saved views**, **bulk actions**.
+- **Backup and restore** from the File menu, to any folder or USB drive.
 
-Unknown is never shown as healthy: an item that has not been checked or assessed is reported as not checked, not as working.
+Unknown is never shown as healthy: an item that has not been checked is reported as not checked, not as working.
 
 ## Install (Windows 10 or later, 64-bit)
 
-1. Download `Asset-Management-Setup-<version>.exe` from the Releases page and run it. Windows asks for an administrator.
-2. Open **Asset Management** from the Start menu.
-3. On the computer that will keep the records, choose **Set up this computer as the host** and approve the Windows prompt. This takes a few minutes. It creates the database, its passwords, the certificate authority and three Windows services.
-4. Press **Open Asset Management** and create the first administrator account.
-5. For each other device: give it the address shown in the launcher and the certificate file (**Save the certificate for other devices**). See [connecting a computer](docs/guides/connect-a-computer.html) and [connecting a phone](docs/guides/connect-a-phone.html).
+1. Download `Asset-Management-Setup-<version>.exe` from the Releases page and run it. Windows asks once for an administrator, to put the program in Program Files.
+2. Open **Asset Management** from the Start menu or the desktop. The first start takes a minute or two.
+3. Create the first administrator account, add your labs, and start.
 
-Installing on a computer does not make it a host. The same installer is used on the other Windows computers, where you choose **Connect to a host**.
+That is all. There is nothing to configure, and using it needs no administrator rights. Closing the window stops it completely.
 
-Full instructions, updating, backup, restore and moving to another computer: [docs/INSTALL.md](docs/INSTALL.md).
+Everything works offline. The installer contains everything the program needs.
+
+More: [installing, updating, backing up, moving to another computer](docs/INSTALL.md).
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Your records (database, uploaded files, logs) | `%LOCALAPPDATA%\AssetManagement`, in your own Windows profile |
+| Backups | Where you choose from **File > Back up the records…** |
+| The program | `C:\Program Files\Asset Management` |
 
 ## Limits you should know about
 
-- The host must stay switched on and awake while people are working.
-- Devices must be able to reach each other on the network. Guest Wi-Fi with client isolation will not work.
-- Finding a host automatically (the `.local` name) needs multicast DNS, which some networks block. The address in numbers always works.
-- Every device must be told to trust the host's certificate once. This cannot be done silently, on purpose.
-- There is no access from the Internet and no offline synchronisation.
-- English only. Time zone is fixed to Asia/Kuala_Lumpur and reporting weeks end on Friday.
+- One computer, one set of records. Two computers have two separate sets; records move between them by backup, or by Excel workbook.
+- Several people can have their own sign-in, but they use it on the same computer, one at a time.
+- English only. The time zone is fixed to Asia/Kuala_Lumpur and reporting weeks end on Friday.
+- The installer is not code-signed, so Windows SmartScreen may ask you to confirm before running it.
 
 ## Status
 
-This is working software with a large automated test suite, but it has **not yet been through an install on a clean machine by its authors**. Specifically:
-
 | Area | State |
 |---|---|
-| Application (inventory, weekly reports, transfers, etc.) | 300+ server and unit tests and 100+ browser tests pass against PostgreSQL 17 |
-| Host runtime (set-up, credentials, HTTPS, discovery, backup, restore) | Tested for real in a temporary folder without Windows services |
-| The built application behind the real proxy | Smoke-tested (`scripts/host-smoke.ts`), also from the staged installation |
-| Windows services, firewall rules, service accounts, folder ownership | Generated and unit-checked; **not yet run** on a real installation |
-| The installer | Builds; **not yet run** on a clean Windows machine |
+| The application (inventory, weekly reports, import, issues, reports, …) | 350+ automated server and unit tests and 100+ browser tests pass against PostgreSQL 17 |
+| The engine (set-up, start, stop, backup, restore) | Tested for real in a throwaway folder, including from the packaged program (`scripts/standalone-smoke.ts`) |
+| The desktop window and the installer | Built and started by the authors; not yet widely used. Please report what happens |
 
-If you try it, please report what happens in an issue.
+## How it is built
+
+It is a desktop program with a local engine inside it:
+
+```
+Asset Management window (Electron)
+        │ starts and stops
+Engine (Node.js)  ──  the application (Next.js, React)   127.0.0.1 only
+        │
+     PostgreSQL 17                                          127.0.0.1 only
+```
+
+Nothing listens on the network. See [architecture](docs/ARCHITECTURE.md) and [security](docs/SECURITY.md).
+
+TypeScript, Electron, Next.js 16, React 19, PostgreSQL 17, Drizzle ORM, Zod, ExcelJS, PDFKit, Vitest, Playwright with axe.
 
 ## Documentation
 
 - [Installing, updating, backing up, restoring](docs/INSTALL.md)
 - [How the work flows: a user guide](docs/USER-GUIDE.md)
-- [Architecture and technology](docs/ARCHITECTURE.md)
-- [Security model](docs/SECURITY.md)
-- [Developing and testing](docs/DEVELOPMENT.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Security](docs/SECURITY.md)
+- [Building it from source, and testing](docs/DEVELOPMENT.md)
 - [Contributing](CONTRIBUTING.md)
-
-## Technology
-
-TypeScript, Next.js 16 (App Router), React 19, PostgreSQL 17, Drizzle ORM, Zod, ExcelJS, PDFKit, Caddy 2, WinSW, Electron, `@homebridge/ciao` (mDNS), Vitest, Playwright with axe.
 
 ## Licence
 
-[MIT](LICENSE). Bundled programs keep their own licences: Node.js (MIT), PostgreSQL (PostgreSQL Licence), Caddy (Apache-2.0), WinSW (MIT), Electron (MIT).
+[MIT](LICENSE). Bundled programs keep their own licences: Node.js (MIT), PostgreSQL (PostgreSQL Licence), Electron (MIT).
 
 The screens were designed with other open-source asset tools as examples of workflow. No code was copied from them.

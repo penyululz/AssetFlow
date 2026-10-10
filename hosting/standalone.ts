@@ -95,8 +95,7 @@ export async function prepare(): Promise<HostConfig> {
   const keep = async (port: number | undefined) => (port && (await isFree(port)) ? port : freePort());
   const ports = { ...DEFAULT_PORTS, database: await keep(existing?.name === "standalone" ? existing.ports.database : undefined), app: await keep(existing?.name === "standalone" ? existing.ports.app : undefined) };
   if (existing) writeConfig({ ...existing, ports: { ...existing.ports, ...ports }, discovery: false });
-  // No folder permissions are set: the folder is inside the person's profile. No services, no firewall rules.
-  const { config } = await init({ name: "standalone", discovery: false, ports, permissions: { mode: "none-for-tests" } });
+  const { config } = await init({ name: "standalone", ports });
   return config;
 }
 

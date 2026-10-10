@@ -72,7 +72,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
       setList((await read<{ assessments: Assessment[] }>(`/api/items/${item.id}/assessments?history=1`)).assessments);
       setError(null);
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "Can't reach the Asset Management host.");
+      setError(failure instanceof ApiError ? failure.message : "Asset Management did not answer.");
       setList((current) => current ?? []);
     }
   }, [item.id]);
