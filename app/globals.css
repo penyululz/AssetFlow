@@ -390,25 +390,36 @@ details.card[open] > summary, details.optional[open] > summary { margin-bottom: 
   .inventory tr { margin-bottom: 0; }
 }
 
-/* ---- Dashboard-style shell: dark sidebar, lookup bar, count tiles, activity, tabs ---- */
-:root { --nav-bg: #1b2a35; --nav-ink: #dbe4e8; --nav-muted: #9db0ba; --nav-active: #2b4152; }
-.nav { background: var(--nav-bg); color: var(--nav-ink); border-right: 0; }
-.nav-brand { color: #ffffff; }
-.nav-link { color: var(--nav-ink); font-weight: 500; }
-.nav-link:hover { background: var(--nav-active); }
-.nav-link[aria-current="page"] { background: var(--nav-active); color: #ffffff; box-shadow: inset 4px 0 0 var(--sticker); }
-.nav-user-name { color: #ffffff; }
-.nav-user-role { color: var(--nav-muted); text-transform: capitalize; }
-.nav .button.quiet { color: var(--nav-ink); }
-.nav .button.quiet:hover { background: var(--nav-active); }
-.nav :focus-visible { outline-color: #ffffff; }
+/* ---- Shell: a light sidebar in groups, one find field, activity, tabs ---- */
+.nav { border-right: 1px solid var(--line); padding: 20px 12px; gap: 16px; }
+.nav-brand { padding: 0 12px; }
+.nav-brand .tag { font-size: 15px; padding: 5px 8px; }
+.nav-link { font-weight: 500; }
+.nav-link:hover { background: var(--bench); }
+.nav-link[aria-current="page"] { background: var(--blue-soft); color: var(--blue); font-weight: 600; box-shadow: none; }
+.nav-user { padding: 0 12px; }
+.nav-user-role { text-transform: capitalize; }
+.nav-heading { padding: 16px 12px 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--steel); }
+.nav-admin { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.nav-admin .nav-link { font-weight: 500; text-align: left; }
+.nav-admin .nav-link span { flex: 1; }
+.nav-admin .nav-link .icon:last-child { color: var(--steel); }
 
-.topbar { background: var(--surface); border-bottom: 1px solid var(--line); max-width: none; padding: 12px 32px; position: sticky; top: 0; z-index: 5; justify-content: flex-start; }
-.lookup { display: flex; flex: 0 1 380px; }
-.lookup input { border-radius: var(--radius) 0 0 var(--radius); border-right: 0; }
-.lookup .button { border-radius: 0 var(--radius) var(--radius) 0; }
-.jump kbd { margin-left: 4px; }
+.topbar { background: var(--surface); border-bottom: 1px solid var(--line); max-width: none; padding: 12px 32px; position: sticky; top: 0; z-index: 5; justify-content: flex-start; gap: 12px; }
+.palette-trigger { background: var(--bench); flex: 1 1 280px; max-width: 480px; }
+.palette-trigger kbd { background: var(--surface); }
 .status-note { margin-left: auto; }
+.topbar .bell { color: var(--ink); }
+.topbar .button { white-space: nowrap; flex: none; }
+@media (min-width: 1024px) {
+  .shell:not([data-collapsed]) { grid-template-columns: 256px minmax(0, 1fr); }
+}
+/* with a mouse the sidebar rows can be a little tighter, so the whole menu fits a laptop screen */
+@media (min-width: 1024px) and (pointer: fine) {
+  .nav .nav-link { min-height: 40px; }
+  .nav-heading { padding-top: 12px; }
+}
+.bell .bell-count { position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 5px; font-size: 12px; }
 main#main { padding-top: 24px; }
 
 .menu { position: relative; }
@@ -419,19 +430,20 @@ main#main { padding-top: 24px; }
 .menu li button:hover { background: var(--blue-soft); color: var(--blue); }
 
 .page-head .primary-actions { flex-wrap: wrap; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
-.tile a { position: relative; display: grid; grid-template-rows: auto auto auto; min-height: 136px; color: #ffffff; text-decoration: none; border-radius: var(--radius); overflow: hidden; background: var(--tile); }
-.tile[data-tone="blue"] { --tile: #0f5ca8; --tile-foot: #0b4883; }
-.tile[data-tone="teal"] { --tile: #0b6e6a; --tile-foot: #085552; }
-.tile[data-tone="amber"] { --tile: #8a5200; --tile-foot: #6c4000; }
-.tile[data-tone="violet"] { --tile: #5b3fa3; --tile-foot: #47317f; }
-.tile[data-tone="slate"] { --tile: #44535d; --tile-foot: #343f47; }
-.tile-value { font-size: 40px; font-weight: 700; line-height: 1.1; padding: 16px 16px 0; font-variant-numeric: tabular-nums; }
-.tile-label { padding: 0 16px 16px; font-size: 16px; }
-.tile .icon { position: absolute; right: 12px; top: 16px; opacity: 0.28; }
-.tile-foot { align-self: end; padding: 8px 16px; background: var(--tile-foot); font-size: 14px; text-align: center; }
-.tile a:hover .tile-foot { text-decoration: underline; }
-.tile a:hover .icon { opacity: 0.45; }
+/* Home: this week's inspection per lab, then the totals as a quiet strip of links. */
+.card.flush { padding: 0; }
+.card.flush > h2 { padding: 16px 24px; margin: 0; }
+.week-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+.week-list li:last-child { border-bottom: 0; }
+.week-lab { flex: 1 1 220px; min-width: 0; display: grid; }
+.week-list .button { flex: none; }
+.totals { display: flex; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.totals li { flex: 1 1 140px; }
+.totals a { display: grid; gap: 2px; padding: 16px 24px; color: var(--ink); text-decoration: none; }
+.totals a:hover { background: var(--bench); }
+.totals a:hover .total-label { text-decoration: underline; }
+.total-value { font-size: 24px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.total-label { color: var(--steel); font-size: 14px; }
 
 .dash-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; align-items: start; }
 .card > h2 { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
@@ -452,23 +464,27 @@ main#main { padding-top: 24px; }
 @media (max-width: 1023px) {
   .topbar { padding: 12px 24px; }
   .dash-grid { grid-template-columns: 1fr; }
-  .jump { display: none; }
 }
 @media (max-width: 600px) {
   .topbar { padding: 8px 16px; gap: 8px; }
-  .lookup { flex: 1; }
   .menu > summary { padding: 8px 12px; }
-  .tiles { grid-template-columns: 1fr 1fr; gap: 12px; }
-  .tile a { min-height: 120px; }
-  .tile-value { font-size: 32px; }
+  .totals li { flex-basis: 33%; }
+  .week-list li { padding: 12px 16px; }
+  .week-list .button { flex: 1 1 100%; }
+  .card.flush > h2 { padding: 16px; }
   .plain-table, .plain-table tbody, .plain-table tr, .plain-table td { display: block; }
   .plain-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .plain-table tr { padding: 10px 0; border-bottom: 1px solid var(--line); background: transparent !important; }
   .plain-table td { border: 0; padding: 1px 0; }
   .plain-table td[data-label="When"], .plain-table td[data-label="Who"] { display: inline; color: var(--steel); font-size: 14px; }
   .plain-table td[data-label="When"]::after { content: ", "; }
-  .nav { background: var(--nav-bg); }
-  .nav-link[aria-current="page"] { box-shadow: inset 0 4px 0 var(--sticker); }
+  .nav { padding: 0 0 env(safe-area-inset-bottom); gap: 0; border-right: 0; }
+  .nav-link[aria-current="page"] { background: transparent; box-shadow: inset 0 3px 0 var(--blue); }
+  .nav-more .nav-link { font-size: 12px; font-weight: 500; }
+  .palette-trigger { flex: 1 1 0; min-width: 0; }
+  /* the bottom bar shows the short name where one is given; the full name stays the link's accessible name */
+  .nav > .nav-list .nav-link span[data-short] { font-size: 0; }
+  .nav > .nav-list .nav-link span[data-short]::after { content: attr(data-short); font-size: 12px; }
 }
 @media (min-width: 1024px) {
   .inventory th, .inventory td { padding: 8px 12px; }
@@ -568,7 +584,7 @@ p.error-summary { display: flex; gap: 8px; font-weight: 600; }
 /* ---- navigation: long sidebar scrolls; it folds to icons on a wide screen; a phone gets four destinations and a menu ---- */
 .nav { overflow-y: auto; }
 .nav-more, .drawer { display: none; }
-.nav-collapse { justify-content: flex-start; margin-left: -4px; font-size: 14px; }
+.nav-collapse { justify-content: flex-start; gap: 12px; padding: 8px 12px; color: var(--steel); font-weight: 500; }
 button.nav-link { width: 100%; background: transparent; border: 0; font: inherit; font-weight: 600; cursor: pointer; }
 @media (min-width: 1024px) {
   .shell[data-collapsed] { grid-template-columns: 76px minmax(0, 1fr); }
@@ -576,9 +592,27 @@ button.nav-link { width: 100%; background: transparent; border: 0; font: inherit
   .shell[data-collapsed] .nav-brand-name, .shell[data-collapsed] .nav-user-name, .shell[data-collapsed] .nav-user-role, .shell[data-collapsed] .nav-link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .shell[data-collapsed] .nav-link { justify-content: center; padding: 8px; }
   .shell[data-collapsed] .nav-user .button { margin: 0; font-size: 12px; padding: 8px 4px; }
-  .shell[data-collapsed] .nav-collapse { margin: 0; justify-content: center; }
+  .shell[data-collapsed] .nav-collapse { margin: 0; justify-content: center; padding: 8px; }
+  .shell[data-collapsed] .nav-brand { padding: 0; }
+  .shell[data-collapsed] .nav-list { align-self: stretch; }
+  /* folded: a group heading becomes a thin rule, and the Administration arrow is not needed */
+  .shell[data-collapsed] .nav-heading { padding: 0; margin: 8px 4px; border-top: 1px solid var(--line); }
+  .shell[data-collapsed] .nav-heading span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .shell[data-collapsed] .nav-admin .nav-link .icon:last-child { display: none; }
 }
 @media (max-width: 1023px) { .nav-collapse { display: none; } }
+/* tablet: the icon rail keeps short names under the icons and shows group headings as thin rules */
+@media (max-width: 1023px) and (min-width: 601px) {
+  .nav { padding: 16px 8px; }
+  .nav-brand, .nav-user { padding: 0; }
+  .nav-list { align-self: stretch; }
+  .nav-heading { padding: 0; margin: 8px 4px; border-top: 1px solid var(--line); }
+  .nav-heading span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .nav-admin .nav-link { flex-direction: column; text-align: center; }
+  .nav-admin .nav-link .icon:last-child { display: none; }
+  .nav > .nav-list .nav-link span[data-short] { font-size: 0; }
+  .nav > .nav-list .nav-link span[data-short]::after { content: attr(data-short); font-size: 12px; }
+}
 @media (max-width: 600px) {
   .nav { overflow: visible; }
   /* the bottom bar keeps the four main destinations; everything else is one tap away in the menu */
@@ -674,6 +708,21 @@ p.saved-note { align-items: center; }
 .inventory[data-hidden~="condition"] :is(th[data-col="condition"], td[data-label="Condition"]) { display: none; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; background: var(--blue-soft); border: 1px solid var(--blue); border-radius: var(--radius); }
 @media (max-width: 600px) { .multi-filter-list { position: static; box-shadow: none; } .saved-views .actions { flex-wrap: wrap; } }
+/* ---- inventory: filters and list tools sit on the page as one toolbar, and the table reads in single lines ---- */
+.toolbar { gap: 12px; }
+.toolbar .label { font-size: 12px; color: var(--steel); }
+.list-tools.card { padding: 12px 16px; }
+@media (min-width: 1024px) {
+  .inventory td[data-label="Condition"] { overflow-wrap: break-word; }
+  .inventory .status-chip { overflow-wrap: normal; }
+  .row-actions .button.small { border-color: transparent; background: transparent; color: var(--steel); }
+  .row-actions .button.small:hover:not(:disabled) { background: var(--bench); color: var(--ink); border-color: var(--line); }
+}
+/* ---- weekly steps read as one strip, and anything not yet known is drawn dashed so it never looks settled ---- */
+.steps ol { gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.steps button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; height: 100%; }
+.steps button[aria-current="step"] { border-bottom-color: var(--blue); }
+.status-chip[data-tone="muted"] { background: transparent; border: 1px dashed var(--steel); }
 /* ---- evidence attached to an assessment ---- */
 .attachments { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; padding: 0; list-style: none; }
 .attachments img { display: block; width: 100%; height: 140px; object-fit: cover; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bench); }

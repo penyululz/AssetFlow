@@ -19,6 +19,16 @@ const paths = {
   back: "M15 5l-7 7 7 7",
   move: "M4 8h13l-3-3M20 16H7l3 3",
   minus: "M5 12h14",
+  bell: "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4l2-2zM10 21h4",
+  clipboard: "M9 4h6v3H9zM7 5H5v16h14V5h-2M9 14l2 2 4-4",
+  cart: "M3 4h2l2.5 11h10L20 7H6.5M9 19.5v.5M17 19.5v.5",
+  file: "M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6",
+  key: "M15 8a4 4 0 1 1-3.5 6H9v3H6v3H3v-3l6.3-6.3A4 4 0 0 1 15 8z",
+  pin: "M12 21s7-6.2 7-11a7 7 0 0 0-14 0c0 4.8 7 11 7 11zm0-8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
+  sliders: "M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4",
+  panel: "M4 5h16v14H4zM9 5v14",
+  chevron: "M9 6l6 6-6 6",
+  down: "M6 9l6 6 6-6",
 } as const;
 
 export type IconName = keyof typeof paths;

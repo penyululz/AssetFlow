@@ -6,7 +6,7 @@ import { formatDateTime } from "@/lib/client/format";
 import type { ItemRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
-import { Icon, type IconName } from "./Icon";
+import { Icon } from "./Icon";
 import { AttentionList } from "./NotificationsScreen";
 
 /** Friday that ends the current reporting week, in Malaysia time. */
@@ -38,6 +38,15 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   "lab.restore": "Lab restored",
 };
 
+/** Where this week's inspection of a lab stands, in the words and the next step the person needs. */
+const WEEK_STATE = {
+  none: { label: "Not started", tone: "muted", verb: "Start", primary: true },
+  draft: { label: "In progress", tone: "info", verb: "Continue", primary: true },
+  returned: { label: "Returned for changes", tone: "warn", verb: "Continue", primary: true },
+  submitted: { label: "Submitted, waiting for review", tone: "good", verb: "View", primary: false },
+  approved: { label: "Approved", tone: "good", verb: "View", primary: false },
+} as const;
+
 export function HomeScreen() {
   const shell = useShell();
   const { user, summary } = shell;
@@ -49,12 +58,14 @@ export function HomeScreen() {
 
   const admins = summary.administrators.length ? summary.administrators.join(", ") : "An administrator";
   const isAdmin = user.role === "administrator";
-  const tiles: { label: string; value: number; href: string; icon: IconName; tone: string }[] = [
-    { label: "Equipment", value: summary.stats.equipment, href: "/inventory?kind=equipment", icon: "monitor", tone: "blue" },
-    { label: "Tools", value: summary.stats.tools, href: "/inventory?kind=tool", icon: "wrench", tone: "teal" },
-    { label: "Supplies", value: summary.stats.supplies, href: "/inventory?kind=supply", icon: "stack", tone: "amber" },
-    { label: user.role === "technician" ? "My labs" : "Labs", value: summary.stats.labs, href: "/labs", icon: "flask", tone: "violet" },
-    ...(summary.stats.staff !== null ? [{ label: "Staff", value: summary.stats.staff, href: "/users", icon: "people" as const, tone: "slate" }] : []),
+  const friday = fridayOnOrAfter(todayIn());
+  const severalLabs = summary.labs.length > 1;
+  const totals: { label: string; value: number; href: string }[] = [
+    { label: "Equipment", value: summary.stats.equipment, href: "/inventory?kind=equipment" },
+    { label: "Tools", value: summary.stats.tools, href: "/inventory?kind=tool" },
+    { label: "Supplies", value: summary.stats.supplies, href: "/inventory?kind=supply" },
+    { label: user.role === "technician" ? "My labs" : "Labs", value: summary.stats.labs, href: "/labs" },
+    ...(summary.stats.staff !== null ? [{ label: "Staff", value: summary.stats.staff, href: "/users" }] : []),
   ];
 
   return (
@@ -62,20 +73,7 @@ export function HomeScreen() {
       <header className="page-head">
         <div>
           <h1>Welcome, {user.name.split(" ")[0]}</h1>
-          <p className="muted">{week ? `Week ending ${week}` : " "}</p>
-        </div>
-        <div className="primary-actions">
-          <button type="button" className="button primary large" onClick={shell.openAddItem} data-open-add-item="" disabled={!summary.canAddItems} aria-describedby={summary.canAddItems ? undefined : "add-item-why"}>
-            <Icon name="plus" /> Add item
-          </button>
-          <Link className="button large" href="/inventory">
-            <Icon name="box" /> Open inventory
-          </Link>
-          {summary.labs.length > 0 && (
-            <Link className="button large" href={summary.labs.length === 1 ? `/labs/${summary.labs[0]!.id}/week/${fridayOnOrAfter(todayIn())}` : "/labs"}>
-              <Icon name="check" /> Start weekly report
-            </Link>
-          )}
+          <p className="muted">{week ? `Week ending ${week}` : " "}</p>
         </div>
       </header>
 
@@ -88,18 +86,35 @@ export function HomeScreen() {
         </p>
       )}
 
-      <ul className="tiles" aria-label="Totals">
-        {tiles.map((tile) => (
-          <li key={tile.label} className="tile" data-tone={tile.tone}>
-            <Link href={tile.href} aria-label={`${tile.value} ${tile.label}. View all`}>
-              <span className="tile-value">{tile.value}</span>
-              <span className="tile-label">{tile.label}</span>
-              <Icon name={tile.icon} size={56} />
-              <span className="tile-foot">View all</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {summary.labs.length > 0 && (
+        <section className="card flush" aria-labelledby="weeks-title">
+          <h2 id="weeks-title">Weekly inspections</h2>
+          <ul className="week-list" data-testid="week-list">
+            {summary.labs.map((lab) => {
+              const started = summary.weeks[lab.id];
+              const state = WEEK_STATE[started?.status ?? "none"];
+              return (
+                <li key={lab.id}>
+                  <span className="tag plain">{lab.code}</span>
+                  <span className="week-lab">
+                    <span className="lab-name">{lab.name}</span>
+                    <span className="muted">
+                      {started ? `${started.checked} ${started.checked === 1 ? "item" : "items"} checked so far` : "Nothing checked yet this week"}
+                    </span>
+                  </span>
+                  <span className="status-chip" data-tone={state.tone}>
+                    {state.label}
+                  </span>
+                  <Link className={state.primary ? "button primary" : "button"} href={`/labs/${lab.id}/week/${friday}`}>
+                    {state.verb} weekly report
+                    {severalLabs && <span className="visually-hidden"> for {lab.code}</span>}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <AttentionList />
 
@@ -198,6 +213,17 @@ export function HomeScreen() {
           </section>
         </div>
       </div>
+
+      <ul className="totals" aria-label="Totals">
+        {totals.map((total) => (
+          <li key={total.label}>
+            <Link href={total.href} aria-label={`${total.value} ${total.label}. View all`}>
+              <span className="total-value">{total.value}</span>
+              <span className="total-label">{total.label}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

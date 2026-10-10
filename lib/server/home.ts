@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Kind } from "@/lib/domain/tags";
+import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { administratorNames, visibleLabs, type LabRef } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db } from "./db";
@@ -27,6 +28,8 @@ export type HomeSummary = {
   stats: { equipment: number; tools: number; supplies: number; labs: number; staff: number | null };
   /** Latest recorded changes in the visible labs, newest first. */
   activity: { at: string; actor: string; action: string; itemId: string | null; tag: string | null; name: string | null; lab: string | null }[];
+  /** This week's inspection per visible lab, keyed by lab ID. A lab with no entry has not been started. */
+  weeks: Record<string, { status: "draft" | "submitted" | "returned" | "approved"; checked: number }>;
 };
 
 export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
@@ -75,7 +78,17 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
           order by e.id desc limit 8`),
       )
     : [];
+  const weeks = labList
+    ? rows<{ lab_id: string; status: HomeSummary["weeks"][string]["status"]; checked: string }>(
+        await db.execute(sql`
+          select i.lab_id, i.status,
+            (select count(distinct o.item_id) from observations o where o.inspection_id = i.id and o.superseded_at is null) as checked
+          from inspections i
+          where i.week_ending = ${fridayOnOrAfter(todayIn())}::date and i.lab_id in ${labList}`),
+      )
+    : [];
   return {
+    weeks: Object.fromEntries(weeks.map((row) => [row.lab_id, { status: row.status, checked: Number(row.checked) }])),
     stats: { equipment: countOf("equipment"), tools: countOf("tool"), supplies: countOf("supply"), labs: labs.length, staff },
     activity,
     user: actor,

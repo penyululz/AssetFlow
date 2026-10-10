@@ -212,14 +212,11 @@ export function InventoryScreen() {
           <button type="button" className="button" onClick={() => setBatch(true)} disabled={!canWrite}>
             <Icon name="stack" /> Add multiple assets
           </button>
-          <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="" disabled={!canWrite}>
-            <Icon name="plus" /> Add item
-          </button>
         </div>
       </header>
 
       <form
-        className="filters card"
+        className="filters toolbar"
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
@@ -404,7 +401,8 @@ export function InventoryScreen() {
           {canWrite && selected.size > 0 && (
             <BulkBar items={items.filter((item) => selected.has(item.id))} labs={summary.labs} onClear={() => setSelected(new Set())} onDone={() => { setSelected(new Set()); void load(); }} merge={merge} />
           )}
-          <table className="inventory" data-testid="inventory" data-hidden={hidden.join(" ") || undefined}>
+          {/* With one lab, the Lab column would say the same thing on every row, so it is left out. */}
+          <table className="inventory" data-testid="inventory" data-hidden={[...hidden, ...(summary.labs.length === 1 && !hidden.includes("lab") ? ["lab"] : [])].join(" ") || undefined}>
             <thead>
               <tr>
                 {canWrite && (

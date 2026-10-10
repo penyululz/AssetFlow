@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, getConnection, onConnection, post, read, setSessionGate, type Connection } from "@/lib/client/api";
 import { clearAllDrafts, hasDrafts } from "@/lib/client/drafts";
 import type { Actor, ChangePage, HomeSummary, ItemRow, Kind, LabRef } from "@/lib/client/types";
+import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { AddItemPanel } from "./AddItemPanel";
 import { Icon, type IconName } from "./Icon";
 
@@ -195,30 +196,89 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   );
 
   // `primary` destinations are the ones kept on the phone's bottom bar; everything is in the menu.
-  const nav: { href: string; label: string; icon: IconName; primary?: boolean }[] = [
-    { href: "/", label: "Home", icon: "home", primary: true },
-    { href: "/inventory", label: "Inventory", icon: "box", primary: true },
-    { href: "/actions", label: "Actions", icon: "wrench", primary: true },
-    { href: "/reports", label: "Reports", icon: "check" },
-    { href: "/transfers", label: "Transfers", icon: "move" },
-    { href: "/checkouts", label: "Checkouts", icon: "people" },
-    { href: "/licences", label: "Licences", icon: "stack" },
-    { href: "/purchases", label: "Procurement", icon: "box" },
-    { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask", primary: true },
-    { href: "/places", label: "Places", icon: "home" },
-    { href: "/jobs", label: "Background work", icon: "clock" },
-    ...(user.role === "administrator"
-      ? [
-          { href: "/users", label: "Users", icon: "people" as const },
-          { href: "/checklists", label: "Checklists", icon: "check" as const },
-          { href: "/reference", label: "Reference data", icon: "stack" as const },
-          { href: "/custom-fields", label: "Custom fields", icon: "stack" as const },
-          { href: "/import", label: "Import a workbook", icon: "archive" as const },
-          { href: "/settings", label: "Settings", icon: "wrench" as const },
-        ]
-      : []),
+  // `short` is the name used on the phone's bottom bar, where the full one does not fit.
+  type NavEntry = { href: string; label: string; short?: string; icon: IconName; primary?: boolean };
+  // With one lab, this week's inspection is one click away; with several, the Labs screen lists them.
+  const oneLab = summary.labs.length === 1 ? summary.labs[0]! : null;
+  const weekHref = oneLab ? `/labs/${oneLab.id}/week/${fridayOnOrAfter(todayIn())}` : null;
+  const navGroups: { heading?: string; entries: NavEntry[] }[] = [
+    {
+      entries: [
+        { href: "/", label: "Home", icon: "home", primary: true },
+        { href: "/inventory", label: "Inventory", icon: "box", primary: true },
+        ...(weekHref ? [{ href: weekHref, label: "Weekly inspection", icon: "clipboard" as const }] : []),
+        { href: "/actions", label: "Issues and work orders", short: "Issues", icon: "warning", primary: true },
+      ],
+    },
+    {
+      heading: "Movement",
+      entries: [
+        { href: "/transfers", label: "Transfers", icon: "move" },
+        { href: "/checkouts", label: "Checkouts", icon: "people" },
+        { href: "/purchases", label: "Procurement", icon: "cart" },
+      ],
+    },
+    {
+      heading: "Records",
+      entries: [
+        { href: "/reports", label: "Reports", icon: "file" },
+        { href: "/licences", label: "Licences", icon: "key" },
+        { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask", primary: true },
+        { href: "/places", label: "Places", icon: "pin" },
+        { href: "/jobs", label: "Background work", icon: "clock" },
+      ],
+    },
   ];
-  const isCurrent = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const adminEntries: NavEntry[] =
+    user.role === "administrator"
+      ? [
+          { href: "/users", label: "Users", icon: "people" },
+          { href: "/checklists", label: "Checklists", icon: "check" },
+          { href: "/reference", label: "Reference data", icon: "stack" },
+          { href: "/custom-fields", label: "Custom fields", icon: "pencil" },
+          { href: "/import", label: "Import a workbook", icon: "archive" },
+          { href: "/settings", label: "Settings", icon: "wrench" },
+        ]
+      : [];
+  const nav = [...navGroups.flatMap((group) => group.entries), ...adminEntries];
+  const onWeek = weekHref !== null && pathname.includes("/week/");
+  const isCurrent = (href: string) =>
+    href === "/" ? pathname === "/" : href === weekHref ? onWeek : href === "/labs" ? pathname.startsWith("/labs") && !onWeek : pathname.startsWith(href);
+
+  // ---- the administration screens fold away under one entry; the choice is remembered on this device ----
+  const onAdminPage = adminEntries.some((entry) => pathname.startsWith(entry.href));
+  const [adminOpen, setAdminOpen] = useState(false);
+  useEffect(() => {
+    try {
+      setAdminOpen(window.localStorage.getItem("am-admin-nav") === "open");
+    } catch {
+      // storage unavailable: the group simply starts closed
+    }
+  }, []);
+  const adminShown = adminOpen || onAdminPage;
+  const toggleAdmin = () => {
+    const next = !adminShown;
+    setAdminOpen(next);
+    try {
+      window.localStorage.setItem("am-admin-nav", next ? "open" : "closed");
+    } catch {
+      // not remembered, nothing else is affected
+    }
+  };
+  const navLink = (entry: NavEntry, inDrawer: boolean) => (
+    <li key={entry.href} data-primary={(!inDrawer && entry.primary) || undefined}>
+      <Link
+        href={entry.href}
+        className="nav-link"
+        aria-current={isCurrent(entry.href) ? "page" : undefined}
+        title={!inDrawer && collapsed ? entry.label : undefined}
+        onClick={inDrawer ? () => drawerRef.current?.close() : undefined}
+      >
+        <Icon name={entry.icon} />
+        <span data-short={inDrawer ? undefined : entry.short}>{entry.label}</span>
+      </Link>
+    </li>
+  );
 
   // ---- the sidebar can be folded to icons on a wide screen; the choice is remembered on this device ----
   const [collapsed, setCollapsed] = useState(false);
@@ -267,6 +327,10 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const commands = useMemo(() => {
     const all: { label: string; hint?: string; icon: IconName; run: () => void }[] = [];
     if (summary.canAddItems) all.push({ label: "Add item", icon: "plus", run: () => setAddItemOpen(true) });
+    if (user.role === "administrator") {
+      all.push({ label: "Create a lab", icon: "flask", run: () => router.push("/labs?new=1") });
+      all.push({ label: "Create a staff account", icon: "people", run: () => router.push("/users?new=1") });
+    }
     for (const entry of nav) all.push({ label: `Go to ${entry.label}`, icon: entry.icon, run: () => router.push(entry.href) });
     for (const lab of summary.labs) {
       all.push({ label: `Inventory of ${lab.code} – ${lab.name}`, icon: "box", run: () => router.push(`/inventory?lab=${lab.id}`) });
@@ -313,32 +377,6 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     };
   }, []);
 
-  // ---- top bar: tag lookup and the Create menu ----
-  const [lookup, setLookup] = useState("");
-  const menuRef = useRef<HTMLDetailsElement>(null);
-  const createMenu: { label: string; icon: IconName; run: () => void }[] = [
-    ...(summary.canAddItems ? [{ label: "Item", icon: "box" as const, run: () => setAddItemOpen(true) }] : []),
-    ...(user.role === "administrator"
-      ? [
-          { label: "Lab", icon: "flask" as const, run: () => router.push("/labs?new=1") },
-          { label: "Staff account", icon: "people" as const, run: () => router.push("/users?new=1") },
-        ]
-      : []),
-  ];
-  useEffect(() => {
-    const close = (event: MouseEvent | KeyboardEvent) => {
-      const menu = menuRef.current;
-      if (!menu?.open) return;
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : !menu.contains(event.target as Node)) menu.open = false;
-    };
-    document.addEventListener("click", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("click", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, []);
-
   const runCommand = (index: number) => {
     const command = commands[index];
     if (!command) return;
@@ -357,17 +395,31 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             <span className="tag" aria-hidden="true">
               AM
             </span>
-            <span className="nav-brand-name">Asset Management</span>
+            <span className="visually-hidden">Asset Management</span>
           </div>
           <ul className="nav-list">
-            {nav.map((entry) => (
-              <li key={entry.href} data-primary={entry.primary || undefined}>
-                <Link href={entry.href} className="nav-link" aria-current={isCurrent(entry.href) ? "page" : undefined} title={collapsed ? entry.label : undefined}>
-                  <Icon name={entry.icon} />
-                  <span>{entry.label}</span>
-                </Link>
-              </li>
+            {navGroups.map((group) => (
+              <Fragment key={group.heading ?? "main"}>
+                {group.heading && (
+                  <li className="nav-heading" aria-hidden="true">
+                    <span>{group.heading}</span>
+                  </li>
+                )}
+                {group.entries.map((entry) => navLink(entry, false))}
+              </Fragment>
             ))}
+            {adminEntries.length > 0 && (
+              <>
+                <li className="nav-admin">
+                  <button type="button" className="nav-link" onClick={toggleAdmin} aria-expanded={adminShown} title={collapsed ? "Administration" : undefined}>
+                    <Icon name="sliders" />
+                    <span>Administration</span>
+                    <Icon name={adminShown ? "down" : "chevron"} size={16} />
+                  </button>
+                </li>
+                {adminShown && adminEntries.map((entry) => navLink(entry, false))}
+              </>
+            )}
             <li className="nav-more">
               <button type="button" className="nav-link" onClick={openDrawer} aria-haspopup="dialog" data-testid="nav-menu">
                 <Icon name="stack" />
@@ -376,7 +428,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             </li>
           </ul>
           <button type="button" className="button quiet nav-collapse" onClick={toggleCollapsed} aria-pressed={collapsed} aria-label={collapsed ? "Show the menu names" : "Fold the menu to icons"}>
-            <Icon name={collapsed ? "move" : "back"} size={16} /> <span>{collapsed ? "" : "Fold menu"}</span>
+            <Icon name="panel" /> <span>{collapsed ? "" : "Collapse menu"}</span>
           </button>
           <div className="nav-user">
             <span className="nav-user-name">{user.name}</span>
@@ -395,13 +447,15 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
               </button>
             </div>
             <ul className="nav-list">
-              {nav.map((entry) => (
-                <li key={entry.href}>
-                  <Link href={entry.href} className="nav-link" aria-current={isCurrent(entry.href) ? "page" : undefined} onClick={() => drawerRef.current?.close()}>
-                    <Icon name={entry.icon} />
-                    <span>{entry.label}</span>
-                  </Link>
-                </li>
+              {[...navGroups, ...(adminEntries.length > 0 ? [{ heading: "Administration", entries: adminEntries }] : [])].map((group) => (
+                <Fragment key={group.heading ?? "main"}>
+                  {group.heading && (
+                    <li className="nav-heading" aria-hidden="true">
+                      <span>{group.heading}</span>
+                    </li>
+                  )}
+                  {group.entries.map((entry) => navLink(entry, true))}
+                </Fragment>
               ))}
             </ul>
             <div className="drawer-user">
@@ -415,52 +469,12 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
         </dialog>
         <div className="shell-main">
           <div className="topbar">
-            <form
-              className="lookup"
-              role="search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (lookup.trim()) router.push(`/inventory?q=${encodeURIComponent(lookup.trim())}`);
-              }}
-            >
-              <label className="visually-hidden" htmlFor="lookup">
-                Look up by tag or name
-              </label>
-              <input id="lookup" type="search" value={lookup} onChange={(event) => setLookup(event.target.value)} placeholder="Look up by tag or name" autoComplete="off" />
-              <button type="submit" className="button" aria-label="Search inventory">
-                <Icon name="search" />
-              </button>
-            </form>
-            <Link className="button quiet bell" href="/notifications" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-testid="bell">
-              <Icon name="info" /> <span className="bell-text">Notifications</span>
-              {unread > 0 && <span className="bell-count">{unread}</span>}
-            </Link>
-            <button type="button" className="button quiet jump" onClick={openPalette} aria-keyshortcuts="Control+K">
-              Jump to <kbd aria-hidden="true">Ctrl K</kbd>
+            {/* One field finds an item by tag or name and jumps to any screen; it opens the same list as Ctrl+K. */}
+            <button type="button" className="palette-trigger" onClick={openPalette} aria-keyshortcuts="Control+K">
+              <Icon name="search" />
+              <span>Find a tag, item or screen</span>
+              <kbd aria-hidden="true">Ctrl K</kbd>
             </button>
-            {createMenu.length > 0 && (
-              <details className="menu" ref={menuRef}>
-                <summary className="button primary">
-                  <Icon name="plus" /> Create
-                </summary>
-                <ul>
-                  {createMenu.map((entry) => (
-                    <li key={entry.label}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (menuRef.current) menuRef.current.open = false;
-                          entry.run();
-                        }}
-                      >
-                        <Icon name={entry.icon} /> {entry.label}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-
             <span className="status-note" aria-live="polite">
               {pollFailed && (
                 <span data-testid="poll-status">
@@ -469,6 +483,21 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
                 </span>
               )}
             </span>
+            <Link className="button quiet icon-button bell" href="/notifications" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-testid="bell">
+              <Icon name="bell" size={22} />
+              {unread > 0 && <span className="bell-count">{unread}</span>}
+            </Link>
+            {/* The one way to add an item, on every screen. It is the page's main action only where nothing else is. */}
+            <button
+              type="button"
+              className="button"
+              onClick={() => setAddItemOpen(true)}
+              data-open-add-item=""
+              disabled={!summary.canAddItems}
+              aria-describedby={summary.canAddItems ? undefined : "add-item-why"}
+            >
+              <Icon name="plus" /> Add item
+            </button>
           </div>
           <main id="main" tabIndex={-1}>
             {children}
