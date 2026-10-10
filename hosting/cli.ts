@@ -14,6 +14,9 @@
  *   backup [folder]    a backup of the database and the uploaded files, into a new folder
  *   restore <folder>   restores a backup into a new host set up with --for-restore
  *
+ *   standalone         everything as one program for one person on this computer, with no services (standalone.ts)
+ *   standalone-backup <folder> / standalone-restore <folder>
+ *
  * Nothing here prints a password, and none is ever passed on a command line.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -177,7 +180,8 @@ export function runApp(config = need()): ChildProcess {
   const run = programs();
   return spawn(run.node, [run.next, "start", "-H", "127.0.0.1", "-p", String(config.ports.app)], {
     cwd: run.app,
-    stdio: "inherit",
+    // Its output goes where ours goes. Its input is nobody's: whoever started us may be talking to us on ours.
+    stdio: ["ignore", "inherit", "inherit"],
     windowsHide: true,
     env: { ...process.env, NODE_ENV: "production", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
   });
@@ -384,6 +388,17 @@ async function main(command: string | undefined) {
     if (!existsSync(paths().rootCert)) throw new Error("The certificate authority has not been created yet. It is created the first time the gateway starts.");
     copyFileSync(paths().rootCert, target);
     console.log(`The public certificate of this host's authority is in ${target}. It holds no secret. Give it to the devices that will use this host.`);
+  } else if (command === "standalone") {
+    // One program on one computer: see standalone.ts. (Loaded here, when asked for, because it uses this file.)
+    await (await import("./standalone")).runStandalone();
+  } else if (command === "standalone-backup") {
+    if (!process.argv[3]) throw new Error("Say which new folder the backup should go into.");
+    const made = await (await import("./standalone")).standaloneBackup(process.argv[3]);
+    console.log(`Backup made in ${made.folder}: database ${made.manifest.dump.bytes} bytes, ${made.manifest.files.count} uploaded files.`);
+  } else if (command === "standalone-restore") {
+    if (!process.argv[3]) throw new Error("Say which backup folder to restore.");
+    const done = await (await import("./standalone")).standaloneRestore(process.argv[3]);
+    console.log(`Restored the backup made at ${done.madeAt}.${done.keptDatabase ? ` What was here before is kept as the database ${done.keptDatabase}${done.keptFiles ? ` and the folder ${done.keptFiles}` : ""}.` : ""}`);
   } else if (command === "backup") {
     const config = need();
     const made = await backup(config, loadAdminSecrets(), undefined, process.argv[3]);

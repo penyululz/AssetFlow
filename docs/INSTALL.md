@@ -1,5 +1,35 @@
 # Installing and looking after Asset Management
 
+## Standalone: what the installer gives you
+
+Asset Management is installed as **one program on one computer**. This is the only mode the installer sets up.
+
+1. Run `Asset-Management-Setup-<version>.exe` and click through. Windows asks once for an administrator, to put the programs in Program Files.
+2. Open **Asset Management** from the Start menu or the desktop. A small "Starting" window shows for a minute or two the first time, then the application opens and asks you to create the first administrator.
+3. Close the window to stop it. Nothing keeps running afterwards.
+
+There is nothing else to set up: no Windows services, no firewall rules, no certificates, no network. Using it needs no administrator rights.
+
+| What | Where |
+|---|---|
+| The records (database, uploaded files, logs) | `%LOCALAPPDATA%\AssetManagement`, in your own Windows profile |
+| Backups | Wherever you choose from **File > Back up the records…** (Documents\Asset Management backups by default) |
+| The programs | `C:\Program Files\Asset Management` |
+
+**Sharing with other people.** Nobody connects to it. Other people are given what it exports: the week's report (Excel or PDF, from Reports) and the period report. People who record checks elsewhere fill in the workbook from **Import a workbook > Get a workbook to fill in**, and you import it.
+
+**Backups.** File > Back up the records… makes a folder holding everything. Copy it to a USB drive or another computer. File > Put a backup back… replaces the records with a backup; what was there is kept beside it, not deleted. To move to another computer: install there, start it once, and put your backup back.
+
+**Updating.** Run the newer installer. Your records are not in the installation folder and are not touched; the first start after an update brings them up to date.
+
+**Removing.** Uninstall from Windows Settings. The records in `%LOCALAPPDATA%\AssetManagement` are kept; delete that folder yourself if you really want them gone.
+
+**Coming from the earlier hosted version on the same computer.** Installing this version removes the hosted version's Windows services and firewall rules. Its records, in `C:\ProgramData\AssetManagement`, are left where they are and are not shown by the standalone program. If they hold anything you need, take a backup with the hosted version first and put it back in the standalone one.
+
+---
+
+The rest of this document describes the **hosted mode** (one computer serving others on the network). Its code is still in the project, but the installer no longer sets it up.
+
 Windows 10 or later, 64-bit. About 1.5 GB of disk for the programs, plus your data.
 
 ## 1. Choose the host

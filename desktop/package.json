@@ -2,12 +2,12 @@
   "name": "asset-management-desktop",
   "productName": "Asset Management",
   "version": "3.0.0",
-  "description": "Launcher, host set-up and connection tool for Asset Management",
+  "description": "Asset Management: lab assets, weekly checks and reports, on one computer",
   "author": "Asset Management contributors",
   "license": "MIT",
   "private": true,
   "type": "module",
-  "main": "main.mjs",
+  "main": "standalone.mjs",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis --x64"
@@ -20,8 +20,8 @@
     "appId": "org.assetmanagement.desktop",
     "productName": "Asset Management",
     "directories": { "output": "../dist/installer", "buildResources": "build" },
-    "files": ["main.mjs", "preload.cjs", "lib/**", "ui/**", "package.json"],
-    "extraResources": [{ "from": "../dist/stage", "to": ".", "filter": ["app/**/*"] }, { "from": "../docs/guides", "to": "guides" }],
+    "files": ["standalone.mjs", "ui/starting.html", "package.json"],
+    "extraResources": [{ "from": "../dist/stage", "to": ".", "filter": ["app/**/*"] }],
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {
       "oneClick": false,
@@ -31,7 +31,6 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Asset Management",
-      "include": "build/installer.nsh",
       "artifactName": "Asset-Management-Setup-${version}.exe"
     }
   }

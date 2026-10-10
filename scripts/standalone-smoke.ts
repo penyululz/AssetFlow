@@ -1,0 +1,124 @@
+/**
+ * Runs the standalone program the way its window does, in a throwaway data folder, and checks what a person
+ * relies on: it starts, keeps what was entered, stops cleanly, survives being cut short, and a backup can be
+ * taken and put back.
+ *
+ *   npx tsx scripts/standalone-smoke.ts
+ *   AM_SMOKE_INSTALL=<staged or installed app folder>   to check a packaged copy instead of this project
+ *
+ * Needs the application built (npm run build) and the host program built (npm run build:host).
+ */
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const project = path.resolve(import.meta.dirname, "..");
+const install = process.env.AM_SMOKE_INSTALL ?? project;
+const packaged = existsSync(path.join(install, "runtime", "node", "node.exe"));
+const node = packaged ? path.join(install, "runtime", "node", "node.exe") : path.join(project, ".tools", "node", "node.exe");
+const cli = path.join(install, "host", "cli.mjs");
+const data = mkdtempSync(path.join(os.tmpdir(), "am-standalone-"));
+const env = { ...process.env, AM_DATA_DIR: data, AM_INSTALL_DIR: install };
+const ADMIN = { organisationName: "Smoke Campus", name: "Smoke Admin", login: "smoke@labreport.local", password: "correct horse battery 42" };
+
+let passed = 0;
+let failed = 0;
+function check(what: string, ok: boolean, detail = "") {
+  console.log(`${ok ? "PASSED" : "FAILED"}  ${what}${detail ? `  (${detail})` : ""}`);
+  if (ok) passed++;
+  else failed++;
+}
+
+type Running = { child: ChildProcessWithoutNullStreams; url: string; said: string[]; exited: Promise<number | null> };
+function start(): Promise<Running> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(node, [cli, "standalone"], { env, windowsHide: true });
+    const said: string[] = [];
+    const exited = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
+    let buffer = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString();
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        said.push(line);
+        if (line.startsWith("READY ")) resolve({ child, url: line.slice(6).trim(), said, exited });
+        if (line.startsWith("FAILED ")) reject(new Error(line));
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => said.push(chunk.toString()));
+    void exited.then((code) => reject(new Error(`it ended before it was ready (code ${code}): ${said.slice(-8).join(" | ")}`)));
+  });
+}
+const cliRun = (...args: string[]) => spawnSync(node, [cli, ...args], { env, encoding: "utf8", windowsHide: true });
+const databaseRunning = () => spawnSync(path.join(packaged ? path.join(install, "runtime") : path.join(project, ".tools"), "pgsql", "bin", "pg_ctl.exe"), ["status", "-D", path.join(data, "pgdata")], { stdio: "ignore", windowsHide: true }).status === 0;
+const needsSetup = async (url: string) => ((await (await fetch(`${url}/api/setup`)).json()) as { needsSetup: boolean }).needsSetup;
+
+try {
+  // 1. a first start, from nothing
+  const began = Date.now();
+  let app = await start();
+  check("it starts from nothing and says where it can be opened", /^http:\/\/127\.0\.0\.1:\d+$/.test(app.url), `${Math.round((Date.now() - began) / 1000)} s, ${app.url}`);
+  check("a new one asks to be set up", (await needsSetup(app.url)) === true);
+  const made = await fetch(`${app.url}/api/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(ADMIN) });
+  const cookie = (made.headers.getSetCookie?.() ?? []).map((one) => one.split(";")[0]).join("; ");
+  check("the first administrator is created and signed in", made.status === 200 && cookie.length > 0, `status ${made.status}`);
+  const lab = await fetch(`${app.url}/api/mutate`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ action: "lab.create", requestId: crypto.randomUUID(), payload: { name: "Smoke Lab" } }) });
+  check("a record is saved", lab.status === 200, `status ${lab.status}`);
+  check("it listens on this computer only", new URL(app.url).hostname === "127.0.0.1");
+
+  // 2. a backup while it is open
+  const backupFolder = path.join(data, "my-backup");
+  const backedUp = cliRun("standalone-backup", backupFolder);
+  check("a backup is taken while it is open", backedUp.status === 0 && existsSync(path.join(backupFolder, "manifest.json")), backedUp.stdout.trim() || backedUp.stderr.trim());
+
+  // 3. closing it stops everything
+  app.child.stdin.write("stop\n");
+  check("closing it ends the program", (await app.exited) === 0);
+  check("and stops its database", !databaseRunning());
+
+  // 4. what was entered is still there, also after a newer start has changed ports
+  app = await start();
+  check("opened again, the records are still there", (await needsSetup(app.url)) === false);
+  const second = await fetch(`${app.url}/api/mutate`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ action: "lab.create", requestId: crypto.randomUUID(), payload: { name: "Made after the backup" } }) });
+  check("and the sign-in from before still works", second.status === 200, `status ${second.status}`);
+
+  // 5. the window going away without a word (its input closes) also stops everything
+  app.child.stdin.end();
+  check("if its window disappears, it stops by itself", (await app.exited) === 0 && !databaseRunning());
+
+  // 6. a start that was cut short left a lock behind: the next start is not shut out
+  writeFileSync(path.join(data, "secrets", "maintenance.lock"), JSON.stringify({ pid: 999_999, what: "set-up", since: new Date().toISOString() }));
+  app = await start();
+  check("a lock left by a start that was cut short does not shut the person out", (await needsSetup(app.url)) === false);
+  app.child.stdin.write("stop\n");
+  await app.exited;
+
+  // 7. the backup put back: the lab made after it is gone, the one before it is there, and what was replaced is kept
+  const restored = cliRun("standalone-restore", backupFolder);
+  check("a backup is put back while it is closed", restored.status === 0, (restored.stdout.trim() || restored.stderr.trim()).slice(0, 200));
+  check("what was there before the restore is kept beside it", readdirSync(data).some((name) => name.startsWith("files.before-")) || /kept as the database/.test(restored.stdout));
+  app = await start();
+  const labs = (await (await fetch(`${app.url}/api/labs`, { headers: { cookie } })).json()) as { labs?: { name: string }[] };
+  const names = (labs.labs ?? []).map((one) => one.name);
+  check("the restored records are the backup's", names.includes("Smoke Lab") && !names.includes("Made after the backup"), names.join(", ") || "no labs listed");
+  app.child.stdin.write("stop\n");
+  await app.exited;
+
+  // 8. a damaged backup is refused before anything is touched
+  writeFileSync(path.join(backupFolder, "manifest.json"), "{}");
+  const refused = cliRun("standalone-restore", backupFolder);
+  check("a damaged backup is refused", refused.status !== 0);
+  app = await start();
+  check("and the records are untouched by the refusal", (await needsSetup(app.url)) === false);
+  app.child.stdin.write("stop\n");
+  await app.exited;
+} catch (error) {
+  check("the run completed", false, (error as Error).message);
+} finally {
+  if (databaseRunning()) spawnSync(path.join(packaged ? path.join(install, "runtime") : path.join(project, ".tools"), "pgsql", "bin", "pg_ctl.exe"), ["stop", "-D", path.join(data, "pgdata"), "-m", "fast", "-w"], { stdio: "ignore", windowsHide: true });
+  rmSync(data, { recursive: true, force: true });
+}
+console.log(`\n${passed} passed, ${failed} failed. No service, firewall rule or administrator right was involved.`);
+process.exit(failed ? 1 : 0);
