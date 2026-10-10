@@ -13,13 +13,12 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { maintenanceLock } from "./backup";
-import { DEFAULT_PORTS, paths, programs, readConfig, requireRealFolder, tidyHostName, writeConfig, type HostConfig } from "./config";
+import { DEFAULT_PORTS, paths, programs, readSettings, requireRealFolder, writeSettings, type Settings } from "./config";
 import { APP_ROLE, databaseUrl, ensureRoles, initCluster, prepareDatabase, startServer, stopServer } from "./database";
 import { createSecrets, loadAdminSecrets, loadAppSecrets } from "./secrets";
 
 export type InitOptions = {
-  name?: string;
-  ports?: Partial<HostConfig["ports"]>;
+  ports?: Partial<Settings["ports"]>;
   /** A data folder that will receive a backup: everything is made except the database itself, which the restore creates. */
   forRestore?: boolean;
 };
@@ -29,7 +28,7 @@ export type InitOptions = {
  * the database brought up to date. Everything it creates is new and belongs to this folder alone. Safe to
  * run again: what exists is kept, and a database that is already running is left running.
  */
-export async function init(options: InitOptions = {}): Promise<{ config: HostConfig; created: boolean }> {
+export async function init(options: InitOptions = {}): Promise<{ config: Settings; created: boolean }> {
   const where = paths();
   requireRealFolder(where.root);
   mkdirSync(where.secretsDir, { recursive: true }); // where the lock lives
@@ -37,10 +36,10 @@ export async function init(options: InitOptions = {}): Promise<{ config: HostCon
   const release = maintenanceLock(undefined, "set-up");
   try {
     for (const folder of [where.configDir, where.stateDir, where.pgdata, where.files, where.backups, where.logs]) mkdirSync(folder, { recursive: true });
-    let config = readConfig();
+    let config = readSettings();
     if (!config) {
-      config = { hostId: randomBytes(3).toString("hex"), name: tidyHostName(options.name ?? "assets"), advertisedName: null, ports: { ...DEFAULT_PORTS, ...options.ports }, database: "asset_management", discovery: false };
-      writeConfig(config);
+      config = { id: randomBytes(3).toString("hex"), ports: { ...DEFAULT_PORTS, ...options.ports }, database: "asset_management" };
+      writeSettings(config);
     }
     createSecrets();
     const secrets = { ...loadAdminSecrets(), ...loadAppSecrets() };
@@ -65,7 +64,7 @@ export async function init(options: InitOptions = {}): Promise<{ config: HostCon
 }
 
 /** The application, bound to this computer only, with its one credential taken from the protected store. */
-export function runApp(config: HostConfig): ChildProcess {
+export function runApp(config: Settings): ChildProcess {
   const { appPassword } = loadAppSecrets();
   const run = programs();
   return spawn(run.node, [run.next, "start", "-H", "127.0.0.1", "-p", String(config.ports.app)], {
@@ -73,7 +72,7 @@ export function runApp(config: HostConfig): ChildProcess {
     // Its output goes where ours goes. Its input is nobody's: whoever started us may be talking to us on ours.
     stdio: ["ignore", "inherit", "inherit"],
     windowsHide: true,
-    env: { ...process.env, NODE_ENV: "production", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
+    env: { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
   });
 }
 

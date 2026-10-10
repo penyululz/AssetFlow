@@ -728,3 +728,25 @@ p.saved-note { align-items: center; }
 .attachments img { display: block; width: 100%; height: 140px; object-fit: cover; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bench); }
 .attachments a:focus-visible img { outline: 3px solid var(--blue); outline-offset: 2px; }
 progress { width: 100%; height: 10px; accent-color: var(--blue); }
+
+/* ---- the fold-the-menu button sits in the top row of the menu, beside the name ---- */
+.nav-brand { min-height: 40px; }
+.nav-brand-name { font-size: 16px; line-height: 1.2; }
+.nav-brand .nav-collapse { margin-left: auto; padding: 8px; min-width: 40px; min-height: 40px; justify-content: center; gap: 0; }
+@media (min-width: 1024px) {
+  .shell[data-collapsed] .nav-brand { flex-direction: column; gap: 8px; }
+  .shell[data-collapsed] .nav-brand .nav-collapse { margin: 0; }
+}
+
+/* ---- wide screens (1080p and up): the page uses the width it is given ----
+   At 1920 pixels the work area beside the menu is about 1660 wide. Tables, the weekly list and side-by-side
+   panels use it; running text and single forms keep a comfortable measure. */
+@media (min-width: 1400px) {
+  main#main { max-width: 1840px; padding: 12px 40px 64px; }
+  .topbar { padding-left: 40px; padding-right: 40px; }
+  main#main .page-head p, main#main > .stack-lg > p, main#main .card > p.muted, main#main .notice { max-width: 110ch; }
+  .auth { max-width: 480px; }
+}
+@media (min-width: 2200px) {
+  main#main { margin: 0 auto; }
+}

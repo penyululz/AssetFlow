@@ -9,18 +9,18 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { seedReferenceData } from "../lib/db/seed/reference";
-import { paths, programs, type HostConfig } from "./config";
+import { paths, programs, type Settings } from "./config";
 import type { AdminSecrets, Secrets } from "./secrets";
 
 export const OWNER_ROLE = "labreport_owner";
 export const APP_ROLE = "labreport_app";
 const bin = (name: string) => path.join(programs().pgBin, `${name}.exe`);
 
-export const databaseUrl = (role: "postgres" | typeof OWNER_ROLE | typeof APP_ROLE, password: string, config: HostConfig, database = config.database) =>
+export const databaseUrl = (role: "postgres" | typeof OWNER_ROLE | typeof APP_ROLE, password: string, config: Settings, database = config.database) =>
   `postgres://${role}:${encodeURIComponent(password)}@127.0.0.1:${config.ports.database}/${database}`;
 
 /** The options the server always runs with: this computer only, on the host's port. */
-export const serverOptions = (config: HostConfig) => ["-p", String(config.ports.database), "-c", "listen_addresses=127.0.0.1", "-c", "max_connections=60", "-c", "logging_collector=off"];
+export const serverOptions = (config: Settings) => ["-p", String(config.ports.database), "-c", "listen_addresses=127.0.0.1", "-c", "max_connections=60", "-c", "logging_collector=off"];
 
 /** Creates the database cluster if there is none. Returns true if it was created now. */
 export function initCluster(secrets: AdminSecrets, root?: string): boolean {
@@ -54,7 +54,7 @@ export const isRunning = (root?: string) => spawnSync(bin("pg_ctl"), ["status", 
  * and waits until it accepts connections. Returns true only if THIS call started it: a caller stops the server
  * afterwards only in that case, so set-up run again on a working host never stops its database.
  */
-export function startServer(config: HostConfig, root?: string): boolean {
+export function startServer(config: Settings, root?: string): boolean {
   const where = paths(root);
   mkdirSync(where.logs, { recursive: true });
   if (isRunning(root)) return false; // someone else started it (the service, usually): it is not ours to stop
@@ -66,7 +66,7 @@ export function stopServer(root?: string) {
 }
 
 /** Creates the owner and application roles if they are missing. Needed by every host, including one that will receive a backup. Safe to run again. */
-export async function ensureRoles(config: HostConfig, secrets: Secrets) {
+export async function ensureRoles(config: Settings, secrets: Secrets) {
   const admin = new pg.Client({ connectionString: databaseUrl("postgres", secrets.superPassword, config, "postgres") });
   await admin.connect();
   try {
@@ -81,7 +81,7 @@ export async function ensureRoles(config: HostConfig, secrets: Secrets) {
 }
 
 /** Creates the roles and the database if they are missing, and brings the schema up to date. Safe to run again. */
-export async function prepareDatabase(config: HostConfig, secrets: Secrets) {
+export async function prepareDatabase(config: Settings, secrets: Secrets) {
   if (!/^[a-z][a-z0-9_]{0,50}$/.test(config.database)) throw new Error("Unsafe database name.");
   await ensureRoles(config, secrets);
   const admin = new pg.Client({ connectionString: databaseUrl("postgres", secrets.superPassword, config, "postgres") });

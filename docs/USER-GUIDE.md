@@ -62,6 +62,12 @@ Older weekly-report workbooks (Room, Equipment / item, Fault category, Required 
 
 Nobody else connects to the program. They are given files:
 
-- **The week's report.** Reports, open the submitted week, **Download Excel** or **Download PDF**. The Excel file has a summary, every item with its result, the issues, the work orders, the week's activity, assessments and the checklist.
+- **The week's report.** Reports, open the submitted week, **Download Excel** or **Download PDF**. The Excel file starts with a **Summary**, then an **Asset_Register** tab and a **WEEK** tab laid out exactly like the workbook you fill in (same columns, same words), then the detail: equipment, issues, work orders, the week's activity, assessments and the checklist. Because it is in the workbook's own layout, it can be imported into another copy of Asset Management as it is.
 - **A period report.** Reports, Period: any range of weeks for a lab, as Excel or PDF, with a summary across the weeks.
 - **A backup**, when someone needs everything on another computer: see [installing and backing up](INSTALL.md).
+## The screen
+
+- The menu is on the left. The button at its top, beside the name, folds it to icons and back; the choice is remembered.
+- On a wide screen (1920 × 1080 and up) pages use the full width: tables show more columns without scrolling sideways, and panels sit side by side.
+- **File** menu at the top of the window: back up, put a backup back, open the backups folder, open the records folder.
+- Closing the window stops the program.

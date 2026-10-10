@@ -8,7 +8,7 @@
  *     .next/            the built application
  *     node_modules/     what the application needs at run time, and nothing used only for development
  *     drizzle/          database migrations
- *     host/cli.mjs      the host's command line (set-up, services, backup, restore)
+ *     engine-dist/cli.mjs      the host's command line (set-up, services, backup, restore)
  *     runtime/node      Node
  *     runtime/pgsql     PostgreSQL (server programs only; no pgAdmin, no documentation)
  *     licenses/         the licences of the bundled programs
@@ -33,9 +33,9 @@ if (!process.argv.includes("--skip-build")) {
   console.log("Building the application…");
   run([path.join(root, "node_modules", "next", "dist", "bin", "next"), "build"]);
   console.log("Building the host program…");
-  run([npm, "run", "build:host"]);
+  run([npm, "run", "build:engine"]);
 }
-for (const needed of [path.join(root, ".next", "BUILD_ID"), path.join(root, "host", "cli.mjs"), node, path.join(tools, "pgsql", "bin", "postgres.exe")]) {
+for (const needed of [path.join(root, ".next", "BUILD_ID"), path.join(root, "engine-dist", "cli.mjs"), node, path.join(tools, "pgsql", "bin", "postgres.exe")]) {
   if (!existsSync(needed)) throw new Error(`Missing: ${needed}`);
 }
 
@@ -45,7 +45,7 @@ mkdirSync(stage, { recursive: true });
 // The built application, without the build cache and without anything a development server left behind.
 copy(path.join(root, ".next"), path.join(stage, ".next"), (source) => !/[\\/]\.next[\\/](cache|dev|trace)([\\/]|$)/.test(source));
 copy(path.join(root, "drizzle"), path.join(stage, "drizzle"));
-copy(path.join(root, "host"), path.join(stage, "host"));
+copy(path.join(root, "engine-dist"), path.join(stage, "engine-dist"));
 if (existsSync(path.join(root, "public"))) copy(path.join(root, "public"), path.join(stage, "public"));
 for (const file of ["package.json", "package-lock.json", "next.config.ts", "LICENSE"]) if (existsSync(path.join(root, file))) cpSync(path.join(root, file), path.join(stage, file));
 

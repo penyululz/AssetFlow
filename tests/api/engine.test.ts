@@ -10,11 +10,11 @@ import os from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { backup, maintenanceLock, restore, verifyBackup } from "../../hosting/backup";
-import { init } from "../../hosting/cli";
-import { paths, readConfig, tidyHostName, validateConfig, type HostConfig } from "../../hosting/config";
-import { APP_ROLE, databaseUrl, isRunning, OWNER_ROLE, startServer, stopServer } from "../../hosting/database";
-import { loadAdminSecrets, loadAppSecrets, loadSecrets } from "../../hosting/secrets";
+import { backup, maintenanceLock, restore, verifyBackup } from "../../engine/backup";
+import { init } from "../../engine/cli";
+import { paths, readSettings, validateSettings, type Settings } from "../../engine/config";
+import { APP_ROLE, databaseUrl, isRunning, OWNER_ROLE, startServer, stopServer } from "../../engine/database";
+import { loadAdminSecrets, loadAppSecrets, loadSecrets } from "../../engine/secrets";
 
 // Ports that were free a moment ago, asked of Windows, instead of fixed numbers that every run would share.
 // They are not held until used: another program could take one in between, and the run would then fail at start-up.
@@ -24,17 +24,17 @@ const freePorts = async (count: number) => {
   await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
   return ports;
 };
-const [databasePort, appPort, httpsPort, localPort] = (await freePorts(4)) as [number, number, number, number];
-const PORTS = { database: databasePort, app: appPort, https: httpsPort, local: localPort };
+const [databasePort, appPort, secondDatabase, secondApp, spare] = (await freePorts(5)) as [number, number, number, number, number];
+const PORTS = { database: databasePort, app: appPort };
 const project = path.resolve(import.meta.dirname, "../..");
 let dir: string;
-let config: HostConfig;
+let config: Settings;
 
 beforeAll(async () => {
   dir = mkdtempSync(path.join(os.tmpdir(), "am-engine-"));
   process.env.AM_DATA_DIR = dir;
   process.env.AM_INSTALL_DIR = project;
-  config = (await init({ name: "Lab Assets!", ports: PORTS })).config;
+  config = (await init({ ports: PORTS })).config;
 }, 240_000);
 afterAll(async () => {
   stopServer();
@@ -43,10 +43,9 @@ afterAll(async () => {
 });
 
 test("set-up makes a data folder of its own: validated settings, two protected credential files, a database nobody else shares", async () => {
-  expect(readConfig()).toMatchObject({ name: "lab-assets", database: "asset_management", ports: PORTS, discovery: false });
-  expect(tidyHostName("  ")).toBe("assets");
-  expect(() => validateConfig({ ...config, ports: { ...PORTS, app: PORTS.https } })).toThrow(/two are the same/);
-  expect(() => validateConfig({ ...config, database: "x; drop" })).toThrow(/database/);
+  expect(readSettings()).toEqual({ id: config.id, database: "asset_management", ports: PORTS }); // nothing about a network: two local ports and a name
+  expect(() => validateSettings({ ...config, ports: { ...PORTS, app: PORTS.database } })).toThrow(/the two are the same/);
+  expect(() => validateSettings({ ...config, database: "x; drop" })).toThrow(/database/);
   const secrets = loadSecrets();
   for (const file of [paths().adminSecrets, paths().appSecrets]) {
     const raw = readFileSync(file);
@@ -72,7 +71,7 @@ test("J10: set-up run again changes nothing and does not stop a database that wa
   expect(startServer(config)).toBe(false); // already running: not ours
   expect(isRunning()).toBe(true);
   const secrets = loadSecrets();
-  const again = await init({ ports: { https: 9999 } });
+  const again = await init({ ports: { app: spare } }); // settings that exist are kept as they are
   expect(again.created).toBe(false);
   expect(again.config).toEqual(config);
   expect(loadSecrets()).toEqual(secrets);
@@ -259,7 +258,7 @@ test("L02: a brand-new host set up to receive a backup has the roles the restore
   const second = mkdtempSync(path.join(os.tmpdir(), "am-second-"));
   process.env.AM_DATA_DIR = second;
   try {
-    const made = await init({ name: "second-host", ports: { database: 54431, app: 3231, https: 8663, local: 8664 }, forRestore: true });
+    const made = await init({ ports: { database: secondDatabase, app: secondApp }, forRestore: true });
     expect(made.created).toBe(true);
     const theirs = loadSecrets();
     expect(theirs.ownerPassword).not.toBe(secrets.ownerPassword);

@@ -23,7 +23,7 @@ import path from "node:path";
 import pg from "pg";
 import { backup, restore, verifyBackup } from "./backup";
 import { init, runApp } from "./cli";
-import { DEFAULT_PORTS, paths, readConfig, writeConfig, type HostConfig } from "./config";
+import { paths, readSettings, writeSettings, type Settings } from "./config";
 import { databaseUrl, isRunning, startServer, stopServer } from "./database";
 import { appReady } from "./readiness";
 import { loadAdminSecrets } from "./secrets";
@@ -83,7 +83,7 @@ export function clearLeftoverLock() {
   rmSync(file, { force: true });
 }
 
-export async function prepare(): Promise<HostConfig> {
+export async function prepare(): Promise<Settings> {
   useStandaloneFolder();
   clearLeftoverLock();
   // A database left running by a start that was cut short (a power cut, the program killed) is stopped first,
@@ -91,11 +91,11 @@ export async function prepare(): Promise<HostConfig> {
   if (existsSync(path.join(paths().pgdata, "PG_VERSION")) && isRunning()) stopServer();
   // The ports used last time are used again if they are still free, so the application keeps its address from
   // one day to the next (the window remembers unsaved work by it). Otherwise, ones that are free now.
-  const existing = readConfig();
+  const existing = readSettings();
   const keep = async (port: number | undefined) => (port && (await isFree(port)) ? port : freePort());
-  const ports = { ...DEFAULT_PORTS, database: await keep(existing?.name === "standalone" ? existing.ports.database : undefined), app: await keep(existing?.name === "standalone" ? existing.ports.app : undefined) };
-  if (existing) writeConfig({ ...existing, ports: { ...existing.ports, ...ports }, discovery: false });
-  const { config } = await init({ name: "standalone", ports });
+  const ports = { database: await keep(existing?.ports.database), app: await keep(existing?.ports.app) };
+  if (existing) writeSettings({ ...existing, ports });
+  const { config } = await init({ ports });
   return config;
 }
 
@@ -144,9 +144,9 @@ export async function runStandalone() {
   say(`READY http://127.0.0.1:${config.ports.app}`);
 }
 
-const need = (): HostConfig => {
+const need = (): Settings => {
   useStandaloneFolder();
-  const config = readConfig();
+  const config = readSettings();
   if (!config) throw new Error("Asset Management has not been started on this computer yet, so there is nothing here.");
   return config;
 };

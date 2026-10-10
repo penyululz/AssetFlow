@@ -22,7 +22,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, cpSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { paths, programs, writeJson, type HostConfig } from "./config";
+import { paths, programs, writeJson, type Settings } from "./config";
 import { APP_ROLE, databaseUrl, OWNER_ROLE } from "./database";
 import type { AdminSecrets } from "./secrets";
 
@@ -110,7 +110,7 @@ export function maintenanceLock(root: string | undefined, what: string, handedOv
   return () => rmSync(file, { force: true });
 }
 /** Takes a backup into a NEW folder: `<data>/backups/<time>-<random>` or, if given, `target`, which must not exist. */
-export async function backup(config: HostConfig, secrets: AdminSecrets, root?: string, target?: string): Promise<{ folder: string; manifest: Manifest }> {
+export async function backup(config: Settings, secrets: AdminSecrets, root?: string, target?: string): Promise<{ folder: string; manifest: Manifest }> {
   const where = paths(root);
   const release = maintenanceLock(root, "a backup");
   let partial: string | null = null;
@@ -180,7 +180,7 @@ export async function verifyBackup(folder: string): Promise<Manifest> {
  * Restores a backup into a host that has no database and no uploaded files. See the top of this file.
  * `afterDatabase` is for tests: it runs once the staging database is restored, before the files are copied.
  */
-export async function restore(folder: string, config: HostConfig, secrets: AdminSecrets, root?: string, hooks: { afterDatabase?: () => void } = {}): Promise<Manifest> {
+export async function restore(folder: string, config: Settings, secrets: AdminSecrets, root?: string, hooks: { afterDatabase?: () => void } = {}): Promise<Manifest> {
   const where = paths(root);
   const release = maintenanceLock(root, "a restore");
   // Names nobody else has: this restore removes what it made under them, and nothing it merely found.

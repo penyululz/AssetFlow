@@ -22,7 +22,7 @@ async function checkOrigin(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin) return; // non-browser client: it has no ambient cookies to abuse
   const head = await headers();
-  const host = head.get("x-forwarded-host") ?? head.get("host");
+  const host = head.get("host");
   let originHost: string | null = null;
   try {
     originHost = new URL(origin).host;
@@ -79,11 +79,10 @@ export async function readJson(request: Request): Promise<Record<string, unknown
 }
 
 export async function setSessionCookie(response: NextResponse, token: string) {
-  const head = await headers();
-  const secure = (head.get("x-forwarded-proto") ?? "http") === "https";
+  // The application is reached only from this computer's own window, over 127.0.0.1. The cookie never travels on a network.
   response.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure,
+    secure: false,
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_ABSOLUTE_DAYS * 24 * 60 * 60,
@@ -91,8 +90,7 @@ export async function setSessionCookie(response: NextResponse, token: string) {
 }
 
 export async function clientIp(): Promise<string> {
-  const head = await headers();
-  return head.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  return "local"; // every request comes from this computer
 }
 
 export type UploadLimits = { maxBodyBytes: number; maxFileBytes: number; maxFiles: number; maxFields: number; maxFieldBytes: number };

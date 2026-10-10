@@ -1,12 +1,12 @@
 /**
- * "Started" is not "working" (hosting/readiness.ts). Stand-in servers play a broken application, some other
+ * "Started" is not "working" (engine/readiness.ts). Stand-in servers play a broken application, some other
  * program on the port, and a database that is not one.
  */
 import http from "node:http";
 import net from "node:net";
 import { afterEach, expect, test } from "vitest";
-import type { HostConfig } from "../../hosting/config";
-import { appReady, databaseReady } from "../../hosting/readiness";
+import type { Settings } from "../../engine/config";
+import { appReady, databaseReady } from "../../engine/readiness";
 
 const open: (http.Server | net.Server)[] = [];
 afterEach(async () => {
@@ -33,6 +33,6 @@ test("S01: an application that answers with an error, or something else on its p
 
 test("S01: a port that accepts connections is not a database", async () => {
   const port = await listen(net.createServer((socket) => socket.on("data", () => socket.end("hello"))));
-  const config = { ports: { database: port, app: 0, https: 0, local: 0 }, database: "asset_management" } as unknown as HostConfig;
+  const config = { ports: { database: port, app: 0, https: 0, local: 0 }, database: "asset_management" } as unknown as Settings;
   expect(await databaseReady(config, "not-the-password")).toBe(false);
 });

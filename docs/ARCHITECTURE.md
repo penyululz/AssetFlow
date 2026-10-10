@@ -5,22 +5,20 @@ Asset Management is a Windows desktop program. Its screens are built with web te
 ```
 desktop/standalone.mjs      the window (Electron): splash, main window, File menu
         │  starts "engine standalone", reads READY <address>, writes "stop" to end it
-hosting/standalone.ts       the engine: prepares the data folder, starts and stops the two below
+engine/standalone.ts       the engine: prepares the data folder, starts and stops the two below
         ├── PostgreSQL 17    its own cluster in the data folder, 127.0.0.1, a free port
         └── the application  Next.js (app/, components/, lib/), 127.0.0.1, a free port
 ```
-
-(The folder is called `hosting/` for historical reasons; it is the local engine.)
 
 ## The window (`desktop/`)
 
 - One instance only. Opening the program again brings the existing window forward.
 - Starts the engine as a child process and shows `ui/starting.html` until the engine prints `READY`.
-- The main window loads the engine's address and stays on it; any other link opens in the person's own browser.
+- The main window loads the engine's address and stays on it. Every request that is not to this computer (`127.0.0.1`) or one of the program's own files is cancelled before it leaves, and the browser engine's own background network features are switched off.
 - Closing the window writes `stop` to the engine and waits for it to finish, so the database is always shut down properly.
 - File menu: back up, put a backup back, open the backups and records folders.
 
-## The engine (`hosting/`)
+## The engine (`engine/`)
 
 | File | What it does |
 |---|---|
@@ -32,7 +30,7 @@ hosting/standalone.ts       the engine: prepares the data folder, starts and sto
 | `backup.ts` | Backup into a new folder with a manifest of SHA-256 checksums; verification; restore through a staging database so a failed restore leaves nothing half-done; the maintenance lock. |
 | `readiness.ts` | "Started" is not "working": the application must answer a real question before the window opens. |
 
-`npm run build:host` bundles the engine into `host/cli.mjs`, which is what the installed program runs.
+`npm run build:engine` bundles the engine into `engine-dist/cli.mjs`, which is what the installed program runs.
 
 On every start the engine: removes a lock left by a run that was cut short, stops a database left running, reuses last time's ports if they are free, runs `init` (which applies any new migrations), starts PostgreSQL and the application, and waits until the application answers.
 

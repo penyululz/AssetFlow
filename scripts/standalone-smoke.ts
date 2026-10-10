@@ -6,7 +6,7 @@
  *   npx tsx scripts/standalone-smoke.ts
  *   AM_SMOKE_INSTALL=<staged or installed app folder>   to check a packaged copy instead of this project
  *
- * Needs the application built (npm run build) and the host program built (npm run build:host).
+ * Needs the application built (npm run build) and the host program built (npm run build:engine).
  */
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -17,7 +17,7 @@ const project = path.resolve(import.meta.dirname, "..");
 const install = process.env.AM_SMOKE_INSTALL ?? project;
 const packaged = existsSync(path.join(install, "runtime", "node", "node.exe"));
 const node = packaged ? path.join(install, "runtime", "node", "node.exe") : path.join(project, ".tools", "node", "node.exe");
-const cli = path.join(install, "host", "cli.mjs");
+const cli = path.join(install, "engine-dist", "cli.mjs");
 const data = mkdtempSync(path.join(os.tmpdir(), "am-standalone-"));
 const env = { ...process.env, AM_DATA_DIR: data, AM_INSTALL_DIR: install };
 const ADMIN = { organisationName: "Smoke Campus", name: "Smoke Admin", login: "smoke@labreport.local", password: "correct horse battery 42" };

@@ -8,15 +8,20 @@
  * The records are in %LOCALAPPDATA%\AssetManagement. Backups go where the person chooses (Documents by
  * default) from the File menu.
  */
-import { app, BrowserWindow, dialog, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
+// Nothing in this program uses a network. The browser engine underneath is told not to either: no update
+// checks, no reporting, no look-ups of its own.
+for (const off of ["disable-background-networking", "disable-component-update", "disable-domain-reliability", "disable-sync", "no-pings", "disable-breakpad"]) app.commandLine.appendSwitch(off);
+app.commandLine.appendSwitch("disable-features", "MediaRouter,OptimizationHints,Translate,AutofillServerCommunication,CertificateTransparencyComponentUpdater");
+
 const development = !app.isPackaged;
 const install = development ? path.resolve(import.meta.dirname, "..") : path.join(process.resourcesPath, "app");
 const node = existsSync(path.join(install, "runtime", "node", "node.exe")) ? path.join(install, "runtime", "node", "node.exe") : path.join(install, ".tools", "node", "node.exe");
-const cli = path.join(install, "host", "cli.mjs");
+const cli = path.join(install, "engine-dist", "cli.mjs");
 const dataDir = process.env.AM_DATA_DIR ?? path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath("home"), "AppData", "Local"), "AssetManagement");
 const env = { ...process.env, AM_DATA_DIR: dataDir, AM_INSTALL_DIR: install };
 
@@ -114,7 +119,6 @@ const status = (text) => {
 
 function showMain() {
   main = new BrowserWindow({ width: 1320, height: 880, minWidth: 360, minHeight: 480, title: "Asset Management", autoHideMenuBar: false, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
-  // The window stays on the application. A link to anywhere else opens in the person's own browser.
   const stay = (target) => {
     try {
       return new URL(target).origin === origin;
@@ -122,17 +126,12 @@ function showMain() {
       return false;
     }
   };
+  // The window shows the application and nothing else. A link to anywhere else goes nowhere: there is no
+  // "anywhere else" for an offline program.
   main.webContents.on("will-navigate", (event, target) => {
-    if (!stay(target)) {
-      event.preventDefault();
-      if (/^https?:/i.test(target)) void shell.openExternal(target);
-    }
+    if (!stay(target)) event.preventDefault();
   });
-  main.webContents.setWindowOpenHandler(({ url }) => {
-    if (stay(url)) return { action: "allow" };
-    if (/^https?:/i.test(url)) void shell.openExternal(url);
-    return { action: "deny" };
-  });
+  main.webContents.setWindowOpenHandler(({ url }) => (stay(url) ? { action: "allow" } : { action: "deny" }));
   main.once("ready-to-show", () => {
     main.show();
     if (splash && !splash.isDestroyed()) splash.destroy();
@@ -208,7 +207,7 @@ function setMenu() {
         ],
       },
       { label: "View", submenu: [{ role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
-      { label: "Help", submenu: [{ label: `Asset Management ${app.getVersion()}`, enabled: false }, { label: "One program on this computer. Other people are given its Excel and PDF reports.", enabled: false }] },
+      { label: "Help", submenu: [{ label: `Asset Management ${app.getVersion()}`, enabled: false }, { label: "Works offline: nothing is sent to or fetched from any network.", enabled: false }] },
     ]),
   );
 }
@@ -226,6 +225,21 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("window-all-closed", () => undefined); // closing is decided by quit(), which stops the engine first
   void app.whenReady().then(async () => {
+    // The one rule that makes "offline" a fact and not a habit: this program's windows may load pages of this
+    // program (its own files, and the application on this computer) and nothing else. A request to any other
+    // address is cancelled before it leaves.
+    session.defaultSession.webRequest.onBeforeRequest((details, respond) => {
+      let allowed = false;
+      try {
+        const target = new URL(details.url);
+        allowed = ["file:", "data:", "blob:", "devtools:", "chrome:", "about:"].includes(target.protocol) || ((target.protocol === "http:" || target.protocol === "ws:") && target.hostname === "127.0.0.1");
+      } catch {
+        allowed = false;
+      }
+      respond({ cancel: !allowed });
+    });
+    session.defaultSession.setSpellCheckerEnabled(false); // it would otherwise fetch dictionaries
+    session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
     setMenu();
     showSplash();
     try {

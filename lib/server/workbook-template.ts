@@ -221,3 +221,69 @@ export async function templateFor(tx: Tx, actor: Actor, query: { labId: string |
   });
   return { bytes, name: `${lab ? lab.code : "Asset-Management"}-week-${query.week}.xlsx`.replace(/[^A-Za-z0-9._-]/g, "_") };
 }
+
+// ---- the same two tabs, filled in: what an export looks like -------------------------------------------------
+
+export type FilledWeekRow = {
+  lab: string; item: string; tag: string; quantity: number;
+  /** As the import reads them: Available, Missing, Loaned, Under repair; Working, Needs repair, Not working, Not tested, Incomplete, Missing. Empty: not checked. */
+  availability: string; condition: string;
+  dateChecked: string | null;
+  issueType: string; action: string; priority: string; owner: string; due: string | null; status: string; remarks: string;
+};
+
+/** Text typed by people is written as text: a cell that begins with = + - or @ would otherwise be run as a formula. */
+const asText = (value: string | number | null | undefined): string | number => (typeof value === "number" ? value : /^[=+\-@\t\r]/.test(value ?? "") ? `'${value}` : (value ?? ""));
+const day = (date: string | null) => (date ? new Date(`${date.slice(0, 10)}T00:00:00Z`) : null);
+
+/**
+ * Adds an Asset_Register tab and a WEEK <Friday> tab to a workbook, in exactly the layout of the workbook
+ * people fill in, with what was recorded. A report exported this way reads the same as one filled in by hand,
+ * and can be imported into another copy of Asset Management as it is.
+ */
+export function addTemplateTabs(book: ExcelJS.Workbook, data: { week: string; preparedBy: string | null; assets: TemplateAsset[]; rows: FilledWeekRow[] }) {
+  const head = (sheet: ExcelJS.Worksheet, rowNumber: number) => {
+    const row = sheet.getRow(rowNumber);
+    row.height = 32;
+    row.eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: INK } };
+      cell.alignment = { vertical: "middle", wrapText: true };
+    });
+  };
+  const register = book.addWorksheet("Asset_Register", { views: [{ state: "frozen", ySplit: 1, xSplit: 3 }], pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  register.columns = [16, 34, 18, 12, 24, 24, 20, 10, 20, 14, 9, 16, 12, 14, 18, 16, 20, 36].map((width) => ({ width }));
+  register.getRow(1).values = REGISTER_COLUMNS;
+  head(register, 1);
+  data.assets.forEach((asset, index) => {
+    register.getRow(2 + index).values = [asset.lab, asText(asset.item), asText(asset.tag), asset.kind === "tool" ? "Tool" : "Equipment", asText(asset.type), asText(asset.model), asText(asset.serial), asset.quantity, asText(asset.location), day(asset.since), "Yes"];
+    register.getCell(2 + index, 10).numFmt = "dd/mm/yyyy";
+  });
+  if (data.assets.length) register.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REGISTER_COLUMNS.length } };
+  register.pageSetup.printTitlesRow = "1:1";
+
+  const week = book.addWorksheet(`WEEK ${data.week}`, { views: [{ state: "frozen", ySplit: 4, xSplit: 3 }], pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  week.columns = [16, 34, 18, 10, 14, 15, 14, 22, 26, 12, 20, 14, 14, 40].map((width) => ({ width }));
+  week.getCell("A1").value = "Week ending";
+  week.getCell("B1").value = day(data.week);
+  week.getCell("B1").numFmt = "dd/mm/yyyy";
+  week.getCell("B1").alignment = { horizontal: "left" };
+  week.getCell("A2").value = "Prepared by";
+  week.getCell("B2").value = asText(data.preparedBy);
+  for (const cell of ["A1", "A2"]) week.getCell(cell).font = { bold: true };
+  week.getRow(4).values = WEEK_COLUMNS;
+  head(week, 4);
+  data.rows.forEach((row, index) => {
+    const at = 5 + index;
+    week.getRow(at).values = [row.lab, asText(row.item), asText(row.tag), row.quantity, row.availability, row.condition, day(row.dateChecked), asText(row.issueType), asText(row.action), row.priority, asText(row.owner), day(row.due), row.status, asText(row.remarks)];
+    week.getCell(at, 7).numFmt = "dd/mm/yyyy";
+    week.getCell(at, 12).numFmt = "dd/mm/yyyy";
+    week.getRow(at).alignment = { vertical: "top", wrapText: true };
+  });
+  if (data.rows.length) {
+    week.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: WEEK_COLUMNS.length } };
+    const tint = (text: string, colour: string, priority: number) => ({ type: "containsText" as const, operator: "containsText" as const, text, priority, style: { fill: { type: "pattern" as const, pattern: "solid" as const, bgColor: { argb: colour } } } });
+    week.addConditionalFormatting({ ref: `F5:F${4 + data.rows.length}`, rules: [tint("Not working", "FFF8D4D4", 1), tint("Missing", "FFF8D4D4", 1), tint("Needs repair", "FFFDECC8", 2), tint("Incomplete", "FFFDECC8", 2), tint("Not tested", "FFE6E9EE", 3), tint("Working", "FFD9F2E3", 4)] });
+  }
+  week.pageSetup.printTitlesRow = "4:4";
+}

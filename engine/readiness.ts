@@ -6,7 +6,7 @@
  *                    the database. A page of errors, or some other program on the port, is not it.
  */
 import pg from "pg";
-import type { HostConfig } from "./config";
+import type { Settings } from "./config";
 import { APP_ROLE, databaseUrl } from "./database";
 
 const QUESTION = "/api/setup";
@@ -19,7 +19,7 @@ const answered = (status: number, body: string) => {
   }
 };
 
-export async function databaseReady(config: HostConfig, appPassword: string): Promise<boolean> {
+export async function databaseReady(config: Settings, appPassword: string): Promise<boolean> {
   const client = new pg.Client({ connectionString: databaseUrl(APP_ROLE, appPassword, config), connectionTimeoutMillis: 4000, query_timeout: 4000, statement_timeout: 4000 });
   try {
     await client.connect();

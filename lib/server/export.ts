@@ -7,6 +7,7 @@
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import type { RevisionMeta, WeekReport } from "./reports";
+import { addTemplateTabs, type FilledWeekRow } from "./workbook-template";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** 09-Oct-2026 from a plain date or an instant, in Malaysia time. */
@@ -46,6 +47,33 @@ function findings(report: WeekReport) {
         }))
       : [{ tag: row.item.tag, name: row.item.name, registered: row.item.quantity, units: 0, presence: "", condition: "Not checked this week", note: "", checked: "", by: "" }],
   );
+}
+
+/** As the import workbook words them. */
+const AVAILABILITY: Record<string, string> = { present: "Available", missing: "Missing", loaned: "Loaned", under_repair: "Under repair" };
+
+/** The report as rows of the import workbook: one register row per record, one weekly row per finding. */
+function templateRows(report: WeekReport) {
+  const lab = report.lab.code;
+  const assets = report.rows.map((row) => ({ lab, item: row.item.name, tag: row.item.tag, kind: row.item.kind, type: null, model: row.item.model, serial: null, quantity: row.item.quantity, location: row.item.location, since: null }));
+  const rows = report.rows.flatMap((row): FilledWeekRow[] => {
+    // What is open against the record is written once, on the finding it most plainly belongs to: the first that is not simply working.
+    const issue = report.issues.find((one) => one.tag === row.item.tag);
+    const work = report.workOrders.find((one) => one.tag === row.item.tag);
+    const base = { lab, item: row.item.name, tag: row.item.tag, issueType: "", action: "", priority: "", owner: "", due: null as string | null, status: "" };
+    if (!row.current) return [{ ...base, quantity: row.item.quantity, availability: "", condition: "", dateChecked: null, remarks: "Not checked this week." }];
+    const carrier = Math.max(0, row.current.groups.findIndex((group) => group.presence !== "present" || group.condition !== "working"));
+    return row.current.groups.map((group, index) => ({
+      ...base,
+      quantity: group.quantity,
+      availability: AVAILABILITY[group.presence] ?? "",
+      condition: group.presence === "missing" ? "Missing" : (CONDITION[group.condition] ?? ""),
+      dateChecked: row.current!.checkedAt,
+      ...(index === carrier ? { issueType: issue?.types[0] ?? "", action: work?.title ?? "", priority: work?.priority ?? "", owner: work?.owner ?? "", due: work?.dueDate ?? null, status: work?.status ?? (issue ? "Open" : "") } : {}),
+      remarks: [group.note, row.departed ? `This item ${row.departed} after it was checked; not counted in the figures.` : null].filter(Boolean).join(" "),
+    }));
+  });
+  return { assets, rows };
 }
 
 const reviewLine = (meta: RevisionMeta) =>
@@ -114,6 +142,10 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
   for (const [label, value] of facts) summary.addRow([label, safeCell(value)]);
   summary.getColumn(1).font = { bold: true };
   summary.eachRow((row) => (row.alignment = { vertical: "top", wrapText: true }));
+
+  // The register and the week in the layout of the workbook people fill in and import: the same columns, the
+  // same words. Someone who knows the template can read the export, and it can be imported elsewhere as it is.
+  addTemplateTabs(book, { week: meta.weekEnding, preparedBy: meta.submittedBy, ...templateRows(report) });
 
   sheet(
     "Equipment",

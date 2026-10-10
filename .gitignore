@@ -15,6 +15,6 @@ release/
 .verify-result.txt
 .verify-output.txt
 .files/
-host/
+engine-dist/
 dist/
 desktop/node_modules/

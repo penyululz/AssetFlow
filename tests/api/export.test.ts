@@ -31,11 +31,24 @@ beforeAll(async () => {
 afterAll(async () => t.close());
 
 describe("scenario Y: exports come from the stored report and agree with it", () => {
+  test("the Excel file carries the register and the week in the layout of the import workbook, and reads back as one", async () => {
+    const { readWorkbook } = await import("@/lib/server/workbook");
+    const { meta, report } = await getRevision(t.db, t.admin, inspectionId);
+    const read = await readWorkbook(await reportToExcel(meta, report));
+    expect(read.weeks.map((week) => [week.sheet, week.weekEnding, week.preparedBy])).toEqual([[`WEEK ${W}`, W, meta.submittedBy]]);
+    expect(read.rooms).toEqual([report.lab.code]);
+    // one register row per record, each with its asset ID
+    expect(read.register.map((row) => row.assetId).sort()).toEqual(report.rows.map((row) => row.item.tag).sort());
+    // every unit that was checked comes back with the condition it was given
+    const checked = report.rows.flatMap((row) => row.current?.groups ?? []);
+    expect(read.weeks[0]!.rows.reduce((sum, row) => sum + row.quantity, 0)).toBe(checked.reduce((sum, group) => sum + group.quantity, 0));
+    expect(read.weeks[0]!.rows.every((row) => row.explicitId)).toBe(true);
+  });
   test("the Excel file has the same totals as the report and treats typed text as text, never as a formula", async () => {
     const { meta, report } = await getRevision(t.db, t.admin, inspectionId);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((await reportToExcel(meta, report)) as unknown as ArrayBuffer);
-    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Equipment", "Issues", "Work orders", "Activity", "Assessments", "Checklist"]);
+    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Asset_Register", `WEEK ${W}`, "Equipment", "Issues", "Work orders", "Activity", "Assessments", "Checklist"]);
 
     const summary = Object.fromEntries(book.getWorksheet("Summary")!.getSheetValues().slice(1).map((row) => [(row as unknown[])[1], (row as unknown[])[2]]));
     expect(summary["Availability (%)"]).toBe(report.availability.percent);

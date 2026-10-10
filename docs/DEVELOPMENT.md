@@ -56,7 +56,7 @@ The engine and the desktop program:
 
 ```powershell
 npx vitest run tests/api/engine.test.ts tests/api/readiness.test.ts   # data folder, passwords, database, backup, restore
-npm run build; npm run build:host; npx tsx scripts/standalone-smoke.ts # the whole program, start to finish, in a throwaway folder
+npm run build; npm run build:engine; npx tsx scripts/standalone-smoke.ts # the whole program, start to finish, in a throwaway folder
 cd desktop; npm ci; $env:AM_DATA_DIR = "$env:TEMP\am-try"; npx electron .   # the real window, against a throwaway folder
 ```
 

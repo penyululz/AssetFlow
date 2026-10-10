@@ -11,7 +11,7 @@ Other people do not connect to it. They are given what it produces: the week's r
 - **Issues and work orders**: problems found and the work to deal with them, with priority, owner, due date and status, and their history as it was on any past date.
 - **Assessments**: dated condition assessments with photos or PDFs as evidence.
 - **Reports**: the weekly report and any-period report on screen, as Excel and as PDF.
-- **Excel in and out**: the program makes a workbook for a lab and a week, listing what the lab has; someone fills it in away from the computer; importing it records the results and raises the issues and work orders its rows report. Older weekly-report workbooks are read too.
+- **Excel in and out, in one format**: the program makes a workbook for a lab and a week, listing what the lab has; someone fills it in away from the computer; importing it records the results and raises the issues and work orders its rows report. The week's Excel report is written in that same layout (an `Asset_Register` tab and a `WEEK` tab, followed by the summaries), so a report reads like the workbook and can be imported elsewhere. Older weekly-report workbooks are read too.
 - **Stock** of supplies by movement, **transfers** between labs, **check-outs**, **licences**, **purchase requests**, **saved views**, **bulk actions**.
 - **Backup and restore** from the File menu, to any folder or USB drive.
 
@@ -25,7 +25,7 @@ Unknown is never shown as healthy: an item that has not been checked is reported
 
 That is all. There is nothing to configure, and using it needs no administrator rights. Closing the window stops it completely.
 
-Everything works offline. The installer contains everything the program needs.
+Everything works offline, and stays offline: the program never contacts another computer, and its window refuses any request that is not to the computer it is running on. The installer contains everything it needs.
 
 More: [installing, updating, backing up, moving to another computer](docs/INSTALL.md).
 

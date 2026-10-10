@@ -395,7 +395,11 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             <span className="tag" aria-hidden="true">
               AM
             </span>
-            <span className="visually-hidden">Asset Management</span>
+            <span className="nav-brand-name">Asset Management</span>
+            {/* At the top, beside the name: where a person looks for it, and always in view however long the menu is. */}
+            <button type="button" className="button quiet nav-collapse" onClick={toggleCollapsed} aria-pressed={collapsed} aria-label={collapsed ? "Show the menu names" : "Fold the menu to icons"} title={collapsed ? "Show the menu names" : "Fold the menu to icons"}>
+              <Icon name="panel" />
+            </button>
           </div>
           <ul className="nav-list">
             {navGroups.map((group) => (
@@ -427,9 +431,6 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
               </button>
             </li>
           </ul>
-          <button type="button" className="button quiet nav-collapse" onClick={toggleCollapsed} aria-pressed={collapsed} aria-label={collapsed ? "Show the menu names" : "Fold the menu to icons"}>
-            <Icon name="panel" /> <span>{collapsed ? "" : "Collapse menu"}</span>
-          </button>
           <div className="nav-user">
             <span className="nav-user-name">{user.name}</span>
             <span className="nav-user-role">{user.role}</span>

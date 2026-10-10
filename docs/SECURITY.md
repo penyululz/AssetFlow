@@ -2,7 +2,14 @@
 
 ## What the program exposes
 
-Nothing on the network. The application and its database listen on `127.0.0.1` only, on ports chosen when the program starts. No Windows service is installed and no firewall rule is made. When the window is closed, nothing is running.
+Nothing on the network. The program never sends anything to, or fetches anything from, any other computer:
+
+- The application and its database listen on `127.0.0.1` only (the computer talking to itself), on two ports chosen when the program starts.
+- The window cancels every request that is not to `127.0.0.1` or one of the program's own files, and the browser engine's background network features (update checks, reporting, look-ups, spell-check downloads) are switched off.
+- The screens load no fonts, scripts or images from outside; there is no telemetry and no update check.
+- No Windows service is installed and no firewall rule is made. When the window is closed, nothing is running.
+
+It works the same with the network cable unplugged.
 
 ## Who can get at the records
 
