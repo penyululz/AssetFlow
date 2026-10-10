@@ -1,5 +1,6 @@
 /** Assessment extras: evidence attached to an assessment, one finding for many items, and the assessment in the weekly report. */
 import { mkdtempSync, rmSync } from "node:fs";
+import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -147,9 +148,9 @@ test("the weekly report shows the assessment that applied at the end of that wee
   expect(later.assessments!.find((line) => line.itemName === "Report PC")!.groups[0]).toMatchObject({ functional: "Working" });
 
   // it is part of what a preview shows, so a new assessment changes the preview's identity
-  const before = (await buildWeekReport(t.db, t.admin, lab, "2026-10-09")).token;
+  const before = (await buildWeekReport(t.db, t.admin, lab, weekOf_(today_()))).token;
   await mutate(t.db, tech, "assessment.create", { itemId: unassessed.item.id, groups: working(1) });
-  expect((await buildWeekReport(t.db, t.admin, lab, "2026-10-09")).token).not.toBe(before);
+  expect((await buildWeekReport(t.db, t.admin, lab, weekOf_(today_()))).token).not.toBe(before);
 
   // and it is in the Excel export, as its own sheet, with "not recorded" spelt out
   const ExcelJS = (await import("exceljs")).default;

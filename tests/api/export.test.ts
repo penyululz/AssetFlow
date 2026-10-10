@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
 import { reportToExcel, reportToPdf, safeCell } from "@/lib/server/export";
 import { buildWeekReport, getRevision } from "@/lib/server/reports";
 import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
@@ -8,7 +9,8 @@ type One = { item: { id: string } };
 let t: TestDb;
 let lab: string;
 let inspectionId: string;
-const W = "2026-10-09";
+// The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
+const W = weekOf_(today_());
 
 beforeAll(async () => {
   t = await openTestDb("lr3_export");

@@ -3,6 +3,7 @@
  * The save-lifecycle findings (B01, B02, A03, A05, A06) are in the browser's code and are not covered here.
  */
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
 import type { Actor } from "@/lib/server/auth";
 import { snapshot } from "@/lib/server/db";
 import { AppError } from "@/lib/server/errors";
@@ -21,7 +22,8 @@ let admin: Actor;
 let tech: Actor;
 const opt: Record<string, string> = {};
 const SEP = "2026-09-11";
-const NOW = "2026-10-09";
+// The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
+const NOW = weekOf_(today_());
 
 async function failure(promise: Promise<unknown>): Promise<AppError> {
   try {

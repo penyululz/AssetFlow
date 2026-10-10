@@ -3,6 +3,7 @@
  * Races are made deterministic by holding a row lock from a second connection while the request runs.
  */
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
 import { changePassword, hashPassword, signIn, type Actor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
 import { issueSummary, listIssues, page } from "@/lib/server/issues";
@@ -18,7 +19,8 @@ let labB: string;
 let tech: Actor;
 let tech2: Actor;
 let bench: string;
-const W = "2026-10-09";
+// The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
+const W = weekOf_(today_());
 
 async function failure(promise: Promise<unknown>): Promise<AppError> {
   try {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppError } from "@/lib/server/errors";
+import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
 import { buildWeekReport, getRevision, reportHistory, reviewQueue } from "@/lib/server/reports";
 import { listReference } from "@/lib/server/reference";
 import type { Actor } from "@/lib/server/auth";
@@ -14,8 +15,9 @@ let tech: Actor;
 let approver: Actor;
 let pc: string;
 let inspectionId: string;
-const W = "2026-10-09";
-const NEXT = "2026-10-16";
+// The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
+const W = weekOf_(today_());
+const NEXT = weekAfter_(W);
 
 beforeAll(async () => {
   t = await openTestDb("lr3_flow");
@@ -56,14 +58,14 @@ describe("preview and submission use the same checks", () => {
   test("a failed check needs a note; an honest report with an open problem can still be submitted", async () => {
     await mutate(t.db, tech, "inspection.observe", { inspectionId, itemId: pc, groups: [{ quantity: 1, presence: "present", condition: "not_working", note: "No power" }] });
     const types = await listReference(t.db, t.admin, { field: "issue_types" });
-    await mutate(t.db, tech, "issue.create", { itemId: pc, summary: "Does not power on", issueTypeIds: [types.find((o) => o.seedKey === "issue_types.power_issue")!.id], affectedQuantity: 1, firstIdentified: "2026-10-07" });
+    await mutate(t.db, tech, "issue.create", { itemId: pc, summary: "Does not power on", issueTypeIds: [types.find((o) => o.seedKey === "issue_types.power_issue")!.id], affectedQuantity: 1, firstIdentified: today_() });
     await mutate(t.db, tech, "inspection.answer", { inspectionId, itemKey: "c1", result: "pass" });
     expect((await failure(mutate(t.db, tech, "inspection.answer", { inspectionId, itemKey: "c2", result: "fail" }))).issues[0]?.path).toBe("note");
     await mutate(t.db, tech, "inspection.answer", { inspectionId, itemKey: "c2", result: "fail", note: "Bench 3 covered in boxes" });
     expect((await failure(mutate(t.db, tech, "inspection.answer", { inspectionId, itemKey: "c9", result: "pass" }))).status).toBe(400);
     const preview = await report();
     expect(preview.blockers).toEqual([]); // the open issue is reported, not hidden, and does not block
-    expect(preview.issues[0]).toMatchObject({ summary: "Does not power on", ageDays: 2 });
+    expect(preview.issues[0]).toMatchObject({ summary: "Does not power on", ageDays: Math.round((Date.parse(W) - Date.parse(today_())) / 86_400_000) }); // from the day it was noticed to the end of the week
     expect(preview.availability).toMatchObject({ percent: 0, workingUnits: 0, checkedUnits: 1 });
     expect(preview.summary.status).toBe("CRITICAL");
     expect(preview.checklist!.items.map((item) => item.result)).toEqual(["pass", "fail", null]);
@@ -130,7 +132,7 @@ describe("scenarios Q and S: a stored report never changes", () => {
     const stored = await getRevision(t.db, approver, inspectionId, 2);
     expect(JSON.stringify(stored.report)).toBe(before);
     expect(stored.report.rows[0]!.item.name).toBe("Flow PC");
-    expect(stored.report.issues[0]).toMatchObject({ summary: "Does not power on", ageDays: 2 });
+    expect(stored.report.issues[0]).toMatchObject({ summary: "Does not power on", ageDays: Math.round((Date.parse(W) - Date.parse(today_())) / 86_400_000) });
     expect(stored.report.checklist).toMatchObject({ version: 1 });
     expect(stored.report.checklist!.items.map((item) => item.text)).toEqual(["Fire extinguisher in date", "Benches clear", "Spare fuses stocked"]);
     // the new week uses the new checklist and sees the repaired state
