@@ -2,6 +2,8 @@ import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { actorFromToken, SESSION_ABSOLUTE_DAYS, type Actor } from "./auth";
 import { getDb, type Db } from "./db";
+import { deviceSession, type DeviceSession } from "./devices";
+import { accountsRequired, localWorkspaceActor, workspaceMode } from "./local-workspace";
 import { AppError, errorResponse, forbidden, sessionExpired } from "./errors";
 
 export const SESSION_COOKIE = "lr3_session";
@@ -29,10 +31,26 @@ async function checkOrigin(request: Request) {
   } catch {
     originHost = null;
   }
-  if (!host || originHost !== host) throw forbidden("This request did not come from the Asset Management page.", "BAD_ORIGIN");
+  if (!host || originHost !== host) throw forbidden("This request did not come from the AssetFlow page.", "BAD_ORIGIN");
+}
+
+/** The token a paired device sends in place of a session cookie. */
+async function bearer(): Promise<string | undefined> {
+  const sent = (await headers()).get("authorization");
+  return sent && /^Bearer\s+\S+$/i.test(sent) ? sent.replace(/^Bearer\s+/i, "") : undefined;
+}
+
+/** The paired device this request comes from, with its lease, or null when it comes from a browser. */
+export async function currentDevice(db: Db = getDb()): Promise<DeviceSession | null> {
+  if (!accountsRequired()) return null;
+  return deviceSession(db, await bearer());
 }
 
 export async function currentActor(db: Db = getDb()): Promise<Actor | null> {
+  if (!accountsRequired()) return localWorkspaceActor(db);
+  // A device signs in with its own token. A token that is wrong or revoked is refused: it never falls back to a cookie.
+  const deviceToken = await bearer();
+  if (deviceToken) return (await deviceSession(db, deviceToken))?.actor ?? null;
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   return actorFromToken(db, token);
 }
@@ -52,13 +70,18 @@ export async function publicRoute(request: Request, run: (context: PublicContext
 export async function route(
   request: Request,
   run: (context: Context) => Promise<NextResponse | unknown>,
-  options: { allowPasswordChangePending?: boolean } = {},
+  /**
+   * `requester: true` marks a route as part of ticketing or of a person's own messages. Every other route refuses a
+   * requester's account outright, so a route added later is closed to requesters until someone opens it on purpose.
+   */
+  options: { allowPasswordChangePending?: boolean; requester?: boolean } = {},
 ) {
   try {
     await checkOrigin(request);
     const db = getDb();
     const actor = await currentActor(db);
     if (!actor) throw sessionExpired();
+    if (actor.role === "requester" && !options.requester) throw forbidden("Your account is for tickets. This part of AssetFlow is not open to it.", "REQUESTER");
     if (actor.mustChangePassword && !options.allowPasswordChangePending && request.method !== "GET") {
       throw new AppError(403, "PASSWORD_CHANGE_REQUIRED", "Choose your own password before making changes.");
     }
@@ -68,6 +91,9 @@ export async function route(
     return fail(error);
   }
 }
+
+/** A route any signed-in person may call, a requester included: ticketing, their own messages, their own password. */
+export const memberRoute: typeof route = (request, run, options = {}) => route(request, run, { ...options, requester: true });
 
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
   try {
@@ -82,7 +108,8 @@ export async function setSessionCookie(response: NextResponse, token: string) {
   // The application is reached only from this computer's own window, over 127.0.0.1. The cookie never travels on a network.
   response.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: false,
+    // A shared workspace is reached over the internet and only ever over HTTPS: its cookie is never sent in the clear.
+    secure: workspaceMode() === "cloud",
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_ABSOLUTE_DAYS * 24 * 60 * 60,

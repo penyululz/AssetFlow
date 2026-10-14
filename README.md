@@ -1,6 +1,6 @@
-# Asset Management
+# AssetFlow
 
-A Windows desktop program for keeping track of lab equipment: what each lab has, what condition it is in, what was checked this week, what is wrong and who is dealing with it. It runs entirely on one computer. No Internet, no server, no account anywhere else.
+A Windows desktop program for keeping track of lab equipment: what each lab has, what condition it is in, what was checked this week, what is wrong and who is dealing with it. It runs entirely on one computer. No Internet, no server, no email or password.
 
 Other people do not connect to it. They are given what it produces: the week's report and period reports as Excel or PDF.
 
@@ -19,9 +19,9 @@ Unknown is never shown as healthy: an item that has not been checked is reported
 
 ## Install (Windows 10 or later, 64-bit)
 
-1. Download `Asset-Management-Setup-<version>.exe` from the Releases page and run it. Windows asks once for an administrator, to put the program in Program Files.
-2. Open **Asset Management** from the Start menu or the desktop. The first start takes a minute or two.
-3. Create the first administrator account, add your labs, and start.
+1. Download `AssetFlow-Setup-<version>.exe` from the Releases page and run it. Windows asks once for an administrator, to put the program in Program Files.
+2. Open **AssetFlow** from the Start menu or the desktop. The first start takes a minute or two.
+3. The workspace opens directly. Choose **Add item**, create your first lab, and start.
 
 That is all. There is nothing to configure, and using it needs no administrator rights. Closing the window stops it completely.
 
@@ -35,12 +35,12 @@ More: [installing, updating, backing up, moving to another computer](docs/INSTAL
 |---|---|
 | Your records (database, uploaded files, logs) | `%LOCALAPPDATA%\AssetManagement`, in your own Windows profile |
 | Backups | Where you choose from **File > Back up the records…** |
-| The program | `C:\Program Files\Asset Management` |
+| The program | `C:\Program Files\AssetFlow` |
 
 ## Limits you should know about
 
 - One computer, one set of records. Two computers have two separate sets; records move between them by backup, or by Excel workbook.
-- Several people can have their own sign-in, but they use it on the same computer, one at a time.
+- The desktop uses one local workspace. Anyone using the same Windows profile can open its records without an application password.
 - English only. The time zone is fixed to Asia/Kuala_Lumpur and reporting weeks end on Friday.
 - The installer is not code-signed, so Windows SmartScreen may ask you to confirm before running it.
 
@@ -57,7 +57,7 @@ More: [installing, updating, backing up, moving to another computer](docs/INSTAL
 It is a desktop program with a local engine inside it:
 
 ```
-Asset Management window (Electron)
+AssetFlow window (Electron)
         │ starts and stops
 Engine (Node.js)  ──  the application (Next.js, React)   127.0.0.1 only
         │

@@ -1,10 +1,10 @@
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { fileBytes, requireFileRead } from "@/lib/server/files";
-import { route } from "@/lib/server/http";
+import { memberRoute } from "@/lib/server/http";
 
 /** GET /api/files/:id : the file, after checking that this person may see what it belongs to. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return route(request, async ({ db, actor }) => {
+  return memberRoute(request, async ({ db, actor }) => {
     const file = await requireFileRead(db, actor, (await params).id);
     const bytes = await fileBytes(file);
     const inline = file.mime.startsWith("image/") && new URL(request.url).searchParams.get("view") === "1";

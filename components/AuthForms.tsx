@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ApiError, post, type Issue } from "@/lib/client/api";
 import { clearAllDrafts } from "@/lib/client/drafts";
 
-const failureText = (error: unknown) => (error instanceof ApiError ? error.message : "Asset Management did not answer. Try again.");
+const failureText = (error: unknown) => (error instanceof ApiError ? error.message : "AssetFlow did not answer. Try again.");
 
 function PasswordField({ id, label, name, hint, error, autoComplete }: { id: string; label: string; name: string; hint?: string; error?: string; autoComplete: string }) {
   const [shown, setShown] = useState(false);

@@ -81,7 +81,7 @@ export const onRoster = (labId: string, moment: SQL) => sql`
 export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: string): Promise<WeekView> {
   if (!isDate(weekEnding) || !isFriday(weekEnding)) throw validation([{ path: "weekEnding", message: "Reporting weeks end on a Friday." }]);
   const lab = rows<LabRef>(await db.execute(sql`select id, code, name from labs where id = ${labId}`))[0];
-  if (!lab) throw notFound("That lab no longer exists.");
+  if (!lab) throw notFound("That site no longer exists.");
   await requireLabRead(db, actor, labId);
 
   // Fixed once, so every query below looks at the same moment.

@@ -117,7 +117,7 @@ const CONDITION: Record<string, Condition> = { working: "working", "needs repair
 type Columns = Record<string, number>;
 type Row = Map<number, CellValue>;
 /**
- * Headings of the workbook Asset Management makes itself, as the names the labs' older workbooks use for the
+ * Headings of the workbook AssetFlow makes itself, as the names the labs' older workbooks use for the
  * same columns. Either wording is read.
  */
 const SHARED_HEADINGS: Record<string, string> = { lab: "room", item: "equipment item", "item name": "equipment item", "asset tag": "asset id" };

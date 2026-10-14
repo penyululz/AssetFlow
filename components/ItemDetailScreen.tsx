@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
-import type { ItemDetail } from "@/lib/client/types";
+import type { ItemDetail, TicketOptions } from "@/lib/client/types";
+import { NewTicketPanel } from "./TicketsScreen";
 import type { Movement } from "@/lib/server/stock";
 import { ActionsScreen } from "./ActionsScreen";
 import { AssessmentsPanel } from "./AssessmentsPanel";
@@ -43,8 +44,8 @@ const HISTORY_LABEL: Record<string, string> = {
   "stock.dispose": "Stock disposed of",
   "stock.transfer_out": "Stock sent on a transfer",
   "stock.transfer_in": "Stock received from a transfer",
-  "item.transfer": "Moved to this lab",
-  "item.transferOut": "Moved to another lab",
+  "item.transfer": "Moved to this site",
+  "item.transferOut": "Moved to another site",
   "stock.receive": "Stock received",
   "stock.use": "Stock used",
   "stock.adjust": "Count corrected",
@@ -57,6 +58,12 @@ export function ItemDetailScreen({ id }: { id: string }) {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [ticketing, setTicketing] = useState(false);
+  const [ticketOptions, setTicketOptions] = useState<TicketOptions | null>(null);
+  useEffect(() => {
+    if (!ticketing || ticketOptions) return;
+    read<TicketOptions>("/api/tickets/options", { timeoutMs: 8_000 }).then(setTicketOptions).catch(() => undefined);
+  }, [ticketing, ticketOptions]);
   const [tab, setTab] = useState<"details" | "history" | "stock" | "work" | "assess" | "custody">("details");
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get("tab");
@@ -79,7 +86,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
       setItem(await read<ItemDetail>(`/api/items/${id}`));
       setError(null);
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "Asset Management did not answer.");
+      setError(failure instanceof ApiError ? failure.message : "AssetFlow did not answer.");
     }
   }, [id]);
   useEffect(() => void load(), [load]);
@@ -104,7 +111,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
   if (!item) return <div className="skeleton" role="status" aria-busy="true" aria-label="Loading item" />;
 
   const facts: [string, string | null][] = [
-    ["Lab", `${item.labCode} – ${item.labName}`],
+    ["Site", `${item.labCode} – ${item.labName}`],
     ["Kind", KIND_LABEL[item.kind]],
     ["Product classification", item.productType ? [item.productGroup, item.productCategory, item.productType].filter(Boolean).join(" › ") : null],
     ["Quantity", quantityText(item)],
@@ -137,8 +144,16 @@ export function ItemDetailScreen({ id }: { id: string }) {
             </span>
           )}
         </div>
+        <div className="actions">
+          {/* A ticket about this asset: the conversation and the triage. It changes nothing on the asset itself. */}
+          <button type="button" className="button" onClick={() => setTicketing(true)} aria-expanded={ticketing} data-testid="asset-new-ticket">
+            <Icon name="ticket" /> New ticket
+          </button>
+          <Link className="button quiet" href={`/tickets?view=all&item=${item.id}`}>
+            Tickets about this asset
+          </Link>
         {summary.canAddItems && !item.archived && (
-          <div className="actions">
+          <>
             <button type="button" className="button" onClick={() => setEditing(true)}>
               <Icon name="pencil" /> Edit
             </button>
@@ -153,8 +168,9 @@ export function ItemDetailScreen({ id }: { id: string }) {
                 </button>
               )
             )}
-          </div>
+          </>
         )}
+        </div>
       </header>
 
       {item.lifecycle !== "active" && (
@@ -165,7 +181,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
       )}
       {item.inTransit && (
         <p className="notice plain">
-          <Icon name="move" /> In transit on a transfer. It stays on this lab's records until the other lab receives it.
+          <Icon name="move" /> In transit on a transfer. It stays on this site's records until the other site receives it.
         </p>
       )}
       {retiring && (
@@ -326,6 +342,17 @@ export function ItemDetailScreen({ id }: { id: string }) {
       )}
 
       {editing && <ItemEditPanel itemId={item.id} onClose={() => setEditing(false)} onSaved={() => void load()} />}
+      {ticketing && (
+        <NewTicketPanel
+          options={ticketOptions}
+          asset={{ id: item.id, label: `${item.tag} ${item.name}, ${item.labCode} – ${item.labName}` }}
+          onClose={() => setTicketing(false)}
+          onSaved={(ticket) => {
+            setTicketing(false);
+            shell.toast({ message: `Submitted ${ticket.ref} about ${item.tag}.`, actionLabel: "Open", onAction: () => window.location.assign(`/tickets/${ticket.id}`) });
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -347,7 +374,7 @@ function RetireForm({ item, onDone }: { item: ItemDetail; onDone: () => void }) 
       shell.toast({ message: restoring ? `${item.name} ${item.tag} is back in use.` : `${item.name} ${item.tag} is now ${lifecycle === "retired" ? "retired" : "disposed of"}.` });
       onDone();
     } catch (failure) {
-      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Asset Management did not answer. Nothing was changed.");
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "AssetFlow did not answer. Nothing was changed.");
       setBusy(false);
     }
   }

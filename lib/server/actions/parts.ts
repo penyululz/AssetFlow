@@ -88,7 +88,7 @@ export async function runAttach(tx: Tx, actor: Actor, input: AttachInput) {
   await requireLabWrite(tx, actor, item.lab_id);
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
   if (!parent || parent.lab_id !== item.lab_id || !parent.usable || parent.kind === "supply" || parent.tracking !== "individual") {
-    throw validation([{ path: "parentId", message: "Choose one individual piece of equipment that is in use in the same lab." }]);
+    throw validation([{ path: "parentId", message: "Choose one individual piece of equipment that is in use in the same site." }]);
   }
   if (item.kind === "supply") throw validation([{ path: "id", message: "Supplies are used up, not fitted. Record a stock movement instead." }]);
   if (!item.usable) throw conflict("NOT_ACTIVE", `${item.tag} is archived or no longer in service.`);

@@ -70,13 +70,13 @@ export function ReportView({ report }: { report: WeekReport }) {
             <dd>{a.unknownUnits} units</dd>
           </div>
         </dl>
-        <p className="hint">Availability counts units checked this week and found present and working, out of all equipment and tools in the lab. Supplies are not counted, and unchecked units are not assumed to work.</p>
+        <p className="hint">Availability counts units checked this week and found present and working, out of all equipment and tools at the site. Supplies are not counted, and unchecked units are not assumed to work.</p>
       </section>
 
       <section className="card stack" aria-labelledby="equipment-title">
         <h2 id="equipment-title">Equipment and tools</h2>
         {report.rows.length === 0 ? (
-          <p className="muted">Nothing to inspect in this lab.</p>
+          <p className="muted">Nothing to inspect in this site.</p>
         ) : (
           <table className="plain-table">
             <thead>
@@ -272,7 +272,7 @@ export function ReportView({ report }: { report: WeekReport }) {
       <section className="card stack" aria-labelledby="checklist-title">
         <h2 id="checklist-title">Checklist</h2>
         {!report.checklist ? (
-          <p className="muted">No checklist is set up for this lab.</p>
+          <p className="muted">No checklist is set up for this site.</p>
         ) : (
           <>
             <p className="muted">
@@ -352,7 +352,7 @@ export function ReportsScreen() {
           {entry.revision > 1 ? `, revision ${entry.revision}` : ""}
         </Link>
       </td>
-      <td data-label="Lab">{entry.lab}</td>
+      <td data-label="Site">{entry.lab}</td>
       <td data-label="Week ending">{formatDate(entry.weekEnding)}</td>
       <td data-label="Submitted">
         {entry.submittedBy}, {formatDateTime(entry.submittedAt)}
@@ -374,7 +374,7 @@ export function ReportsScreen() {
     <thead>
       <tr>
         <th scope="col">Report</th>
-        <th scope="col">Lab</th>
+        <th scope="col">Site</th>
         <th scope="col">Week ending</th>
         <th scope="col">Submitted</th>
         <th scope="col">Decision</th>
@@ -415,13 +415,13 @@ export function ReportsScreen() {
           </section>
           <section className="card stack" aria-labelledby="period-title">
             <h2 id="period-title">Report for a month or another period</h2>
-            <p className="muted">Brings a lab&apos;s weekly reports together and reconciles its issues and work orders from the first day to the last.</p>
+            <p className="muted">Brings a site&apos;s weekly reports together and reconciles its issues and work orders from the first day to the last.</p>
             <PeriodForm />
           </section>
           <section className="card stack" aria-labelledby="history-title">
             <h2 id="history-title">Submitted reports</h2>
             {data.history.length === 0 ? (
-              <p className="muted">No report has been submitted yet. Weekly reports are submitted from a lab&apos;s weekly inspection.</p>
+              <p className="muted">No report has been submitted yet. Weekly reports are submitted from a site&apos;s weekly inspection.</p>
             ) : (
               <table className="plain-table" data-testid="report-history">
                 {head}
@@ -489,7 +489,7 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
   const { meta, report } = data;
   const waiting = meta.decision === null && meta.inspectionStatus === "submitted";
   const mayReview = shell.user.role !== "technician";
-  const own = meta.submittedById === shell.user.id;
+  const own = meta.submittedById === shell.user.id && !shell.user.localWorkspace;
 
   return (
     <div className="stack-lg">

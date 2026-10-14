@@ -189,7 +189,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
         });
         if (error.issues.some((issue) => !BASIC_PATHS.includes(issue.path)) && detailsRef.current) detailsRef.current.open = true;
       } else if (error instanceof NetworkError) {
-        setFailure({ message: "Asset Management did not answer. Your item is not lost.", issues: [], refId: null, retry: true });
+        setFailure({ message: "AssetFlow did not answer. Your item is not lost.", issues: [], refId: null, retry: true });
       } else {
         setFailure({ message: "Something went wrong in this page. Your entries are kept. Try again.", issues: [], refId: null, retry: true });
       }
@@ -208,7 +208,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
       setSaved({ ...saved, undone: true });
       setSavedCount((count) => Math.max(0, count - 1));
     } catch (error) {
-      shell.toast({ message: error instanceof ApiError ? error.message : "Asset Management did not answer. The item is still saved." });
+      shell.toast({ message: error instanceof ApiError ? error.message : "AssetFlow did not answer. The item is still saved." });
     } finally {
       setUndoBusy(false);
     }
@@ -377,7 +377,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
 
                     <div className="field">
                       <label className="label" htmlFor={fieldId("labId")}>
-                        Lab
+                        Site
                       </label>
                       {labs.length === 1 ? (
                         <p id={fieldId("labId")} tabIndex={-1} className="readonly-value">
@@ -385,7 +385,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                         </p>
                       ) : (
                         <select id={fieldId("labId")} value={draft.labId} onChange={(event) => update({ labId: event.target.value })} aria-invalid={Boolean(issueFor("labId"))} aria-describedby={errorId("labId")}>
-                          <option value="">Choose a lab</option>
+                          <option value="">Choose a site</option>
                           {labs.map((entry) => (
                             <option key={entry.id} value={entry.id}>
                               {entry.code} – {entry.name}
@@ -489,7 +489,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                         fieldId={fieldId}
                         issueFor={issueFor}
                         suggestSpecs={draft.kind === "equipment" && looksLikeComputer(draft.name)}
-                        tagHint={lab ? `Leave blank to get the next ${lab.code} tag.` : "Leave blank to get the next tag for this lab."}
+                        tagHint={lab ? `Leave blank to get the next ${lab.code} tag.` : "Leave blank to get the next tag for this site."}
                       />
                     </details>
                   </>
@@ -529,7 +529,7 @@ function BlockedNotice() {
       <Icon name="info" />
       {summary.addItemBlock === "approver-read-only"
         ? `Inventory is read-only for your role. ${admins} can add items.`
-        : `You have no lab assigned. ${admins} can assign you.`}
+        : `You have no site assigned. ${admins} can assign you.`}
     </p>
   );
 }
@@ -555,7 +555,7 @@ function FirstLab({ onCreated }: { onCreated: (lab: LabRef) => void }) {
       shell.addLab(result.lab);
       onCreated(result.lab);
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : "Asset Management did not answer. Your lab is not lost. Try again.");
+      setError(failure instanceof ApiError ? failure.message : "AssetFlow did not answer. Your site is not lost. Try again.");
     } finally {
       setBusy(false);
     }
@@ -564,15 +564,15 @@ function FirstLab({ onCreated }: { onCreated: (lab: LabRef) => void }) {
   return (
     <form onSubmit={submit} className="panel-form" noValidate>
       <div className="panel-body stack">
-        <h3>Create your first lab</h3>
-        <p className="muted">Items live in a lab. Name it now; you can add the rest later.</p>
+        <h3>Create your first site</h3>
+        <p className="muted">Items live in a site. Name it now; you can add the rest later.</p>
         <div className="field">
           <label className="label" htmlFor={`${id}-name`}>
-            Lab name
+            Site name
           </label>
           <input id={`${id}-name`} type="text" value={name} onChange={(event) => setName(event.target.value)} data-autofocus="" aria-required="true" aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-error` : `${id}-hint`} />
           <span className="hint" id={`${id}-hint`}>
-            For example Electronics Lab. It gets the code L1.
+            For example Main workshop. It gets the code L1.
           </span>
           {error && (
             <span className="field-error" id={`${id}-error`} role="alert">
@@ -590,7 +590,7 @@ function FirstLab({ onCreated }: { onCreated: (lab: LabRef) => void }) {
       </div>
       <footer className="panel-foot">
         <button type="submit" className="button primary" disabled={busy}>
-          {busy ? "Creating…" : "Create lab and continue"}
+          {busy ? "Creating…" : "Create site and continue"}
         </button>
       </footer>
     </form>

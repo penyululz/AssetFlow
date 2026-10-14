@@ -19,3 +19,4 @@ export type { Checkout, CheckoutRequest } from "@/lib/server/checkouts";
 export type { Licence, Seat } from "@/lib/server/licences";
 export type { Purchase } from "@/lib/server/purchases";
 export type { PeriodReport, PeriodWeek } from "@/lib/server/period";
+export type { Ticket, TicketComment, TicketEvent, TicketFile, TicketLink, TicketOptions, TicketStatus, TicketView } from "@/lib/server/tickets";

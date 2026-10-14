@@ -130,7 +130,7 @@ test("a job that fails says why, and a failure inside the host is not shown raw"
   expect(await getJob(t.db, tech, refused.id)).toMatchObject({ status: "failed", error: "The workbook has changed since it was read." });
   const shown = await getJob(t.db, tech, broken.id);
   expect(shown.status).toBe("failed");
-  expect(shown.error).toMatch(/^Something went wrong in Asset Management \(ERR-[A-Z0-9]+\)/);
+  expect(shown.error).toMatch(/^Something went wrong in AssetFlow \(ERR-[A-Z0-9]+\)/);
   expect(shown.error).not.toContain("secret");
 });
 

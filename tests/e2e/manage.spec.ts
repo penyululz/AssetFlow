@@ -169,9 +169,9 @@ test("an administrator creates, edits and archives a lab, and manages a staff ac
   await page.goto("/labs");
 
   const labName = unique("Physics Lab");
-  await page.getByRole("button", { name: "Add lab" }).click();
-  await page.getByLabel("Lab name").fill(labName);
-  await page.getByRole("button", { name: "Create lab" }).click();
+  await page.getByRole("button", { name: "Add site" }).click();
+  await page.getByLabel("Site name").fill(labName);
+  await page.getByRole("button", { name: "Create site" }).click();
   const card = page.getByTestId("labs").locator("li", { hasText: labName });
   await expect(card).toBeVisible();
 

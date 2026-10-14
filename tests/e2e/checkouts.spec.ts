@@ -14,7 +14,7 @@ test("units are handed out in parts, a recipient confirms receipt, and returns f
 
   await signIn(page, tech.login, tech.password);
   await page.goto(`/inventory/${kits.item.id}?tab=custody`);
-  await expect(page.getByTestId("custody-summary")).toContainText("All 6 units are in the lab.");
+  await expect(page.getByTestId("custody-summary")).toContainText("All 6 units are at the site.");
 
   // Four go to a class that has no account.
   await page.getByRole("button", { name: "Hand out" }).click();

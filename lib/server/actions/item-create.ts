@@ -179,7 +179,7 @@ export async function allocateTag(tx: Tx, labId: string, labCode: string, kind: 
     const candidate = formatTag(labCode, kind, next);
     if (!(await tagOwner(tx, candidate))) return candidate;
   }
-  throw new Error(`No free tag found for lab ${labCode} ${kind}`);
+  throw new Error(`No free tag found for site ${labCode} ${kind}`);
 }
 
 export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput): Promise<{ item: ItemRow }> {
@@ -193,7 +193,7 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
   const productTypeId = await resolveProductType(tx, input.productTypeId, null);
   if (input.inLabSince) {
     // It changes what earlier weeks are taken to have had to cover, so only an administrator may state it.
-    if (actor.role !== "administrator") throw validation([{ path: "inLabSince", message: "Only an administrator can record that the lab already had an item on an earlier date." }]);
+    if (actor.role !== "administrator") throw validation([{ path: "inLabSince", message: "Only an administrator can record that the site already had an item on an earlier date." }]);
     const today = rows<{ ok: boolean }>(await tx.execute(sql`select ${input.inLabSince}::date <= (now() at time zone 'Asia/Kuala_Lumpur')::date as ok`))[0]!;
     if (!today.ok) throw validation([{ path: "inLabSince", message: "That date is in the future." }]);
   }

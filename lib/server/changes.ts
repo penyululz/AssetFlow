@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { visibleLabs } from "./access";
+import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db } from "./db";
 
@@ -18,8 +18,11 @@ export async function changesSince(db: Db, actor: Actor, since: number): Promise
   const latest = Number(rows<{ c: string }>(await db.execute(sql`select coalesce(max(id), 0) as c from changes`))[0]?.c ?? 0);
   if (latest <= from) return { cursor: Math.max(from, latest), changes: [], reload: false };
 
+  // A requester's account is told that something changed, so its ticket screens refresh, and nothing about what.
   let scope = sql``;
-  if (actor.role === "technician") {
+  if (actor.role === "requester") {
+    scope = sql`and entity = 'ticket' and entity_id in (select id::text from tickets where requester_id = ${actor.id})`;
+  } else if (!seesAllSites(actor)) {
     const labIds = (await visibleLabs(db, actor)).map((lab) => lab.id);
     if (labIds.length === 0) return { cursor: latest, changes: [], reload: false };
     scope = sql`and lab_id in (${sql.join(labIds.map((id) => sql`${id}::uuid`), sql`, `)})`;

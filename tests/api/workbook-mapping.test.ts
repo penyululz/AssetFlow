@@ -1,5 +1,5 @@
 /**
- * Importing a workbook made to match Asset Management: asset IDs that identify records (given, or issued
+ * Importing a workbook made to match AssetFlow: asset IDs that identify records (given, or issued
  * automatically, and changeable afterwards), and the fault and action columns raised as issues and work
  * orders, once.
  */
@@ -30,7 +30,7 @@ type Check = [item: string, assetId: string | null, quantity: number, condition:
 
 async function workbook(register: (string | number | Date | null)[][], weeks: { ending: string; rows: Check[] }[]) {
   const book = new ExcelJS.Workbook();
-  book.addWorksheet("How to use").addRow(["Asset Management workbook"]);
+  book.addWorksheet("How to use").addRow(["AssetFlow workbook"]);
   const assets = book.addWorksheet("Asset_Register");
   assets.getRow(1).values = REGISTER;
   register.forEach((row, index) => (assets.getRow(2 + index).values = row as never));
@@ -135,7 +135,7 @@ test("an asset ID is one label with a digit in it; several, or a description, ar
   expect(["Office desktop No. 60", "TTC001, TTC002", "spare", "A1", "", null].map(assetIdOf)).toEqual([null, null, null, null, null, null]);
 });
 
-test("the workbook Asset Management makes is read by its own headings, and its Lists and Template tabs are not weeks", async () => {
+test("the workbook AssetFlow makes is read by its own headings, and its Lists and Template tabs are not weeks", async () => {
   const book = await readWorkbook(await workbook(ASSETS, [{ ending: "2026-09-25", rows: FIRST }]));
   expect(book.problems).toEqual([]);
   expect(book.weeks.map((week) => [week.sheet, week.weekEnding, week.preparedBy, week.rows.length])).toEqual([["WEEK 2026-09-25", "2026-09-25", "Faris", FIRST.length]]);

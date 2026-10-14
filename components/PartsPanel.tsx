@@ -172,7 +172,7 @@ function FitForm({ item, onCancel, onSaved, onStale }: { item: Target; onCancel:
       {form.value.parentId && <p>Chosen: {form.value.parentLabel}</p>}
       {found &&
         (found.length === 0 ? (
-          <p className="muted">No single piece of equipment in this lab matches.</p>
+          <p className="muted">No single piece of equipment in this site matches.</p>
         ) : (
           <ul className="chips" aria-label="Matching equipment">
             {found.slice(0, 12).map((entry) => (

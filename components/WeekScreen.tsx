@@ -79,7 +79,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
       setError(null);
     } catch (failure) {
       if (mine !== loads.current) return;
-      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Asset Management did not answer.");
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "AssetFlow did not answer.");
     }
   }, [labId, friday]);
   useEffect(() => void load(), [load]);
@@ -125,7 +125,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
             Try again
           </button>
         </p>
-        <Link href="/labs">Back to Labs</Link>
+        <Link href="/labs">Back to Sites</Link>
       </div>
     );
   }
@@ -141,7 +141,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
     <div className="stack-lg">
       <nav aria-label="Breadcrumb">
         <Link href="/labs" className="back-link">
-          <Icon name="back" size={16} /> Labs
+          <Icon name="back" size={16} /> Sites
         </Link>
       </nav>
       <header className="page-head">
@@ -233,7 +233,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
       {week.rows.length === 0 ? (
         <div className="empty">
           <Icon name="box" size={32} />
-          <p>This lab has no equipment or tools to inspect yet.</p>
+          <p>This site has no equipment or tools to inspect yet.</p>
           <Link className="button" href={`/inventory?lab=${labId}`}>
             Open its inventory
           </Link>

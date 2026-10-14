@@ -64,5 +64,5 @@ export async function requireNoSeats(tx: Tx, itemId: string) {
       select i.tag, c.name as licence from licence_seats s join items i on i.id = s.item_id join licences c on c.id = s.licence_id
       where s.item_id in (${sql.join((await subtreeIds(tx, itemId)).map((id) => sql`${id}::uuid`), sql`, `)}) and s.released_at is null limit 1`),
   )[0];
-  if (held) throw conflict("LICENCE_SEATS_IN_USE", `${held.tag} has a seat of ${held.licence} installed, and a seat stays with its lab. Release the seat before it changes lab.`);
+  if (held) throw conflict("LICENCE_SEATS_IN_USE", `${held.tag} has a seat of ${held.licence} installed, and a seat stays with its site. Release the seat before it changes site.`);
 }

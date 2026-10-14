@@ -45,9 +45,14 @@ import {
 } from "./actions/workflow";
 import { parseDispatch, parseFinish, parseReceive, parseResolve, runCancel, runClose, runDispatch, runReceive as runTransferReceive, runResolve } from "./actions/transfers";
 import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
+import {
+  parseTicketAssign, parseTicketComment, parseTicketCreate, parseTicketEnd, parseTicketLink, parseTicketTransition, parseTicketUpdate,
+  runTicketAssign, runTicketClose, runTicketComment, runTicketCreate, runTicketLink, runTicketReopen, runTicketTransition, runTicketUpdate,
+} from "./actions/tickets";
 import type { Actor } from "./auth";
+import { parseDeviceApprove, parseDeviceRevoke, runDeviceApprove, runDeviceRevoke } from "./devices";
 import { rows, type Db, type Tx } from "./db";
-import { AppError, conflict, pgCode, validation } from "./errors";
+import { AppError, conflict, forbidden, pgCode, validation } from "./errors";
 
 type Handler<I> = {
   parse: (payload: unknown) => I;
@@ -135,6 +140,16 @@ const handlers: Record<string, Handler<unknown>> = {
   "transfer.close": define({ parse: parseFinish, run: runClose }),
   "transfer.cancel": define({ parse: parseFinish, run: runCancel }),
   "transfer.resolve": define({ parse: parseResolve, run: runResolve }),
+  "ticket.create": define({ parse: parseTicketCreate, run: runTicketCreate }),
+  "ticket.update": define({ parse: parseTicketUpdate, run: runTicketUpdate }),
+  "ticket.assign": define({ parse: parseTicketAssign, run: runTicketAssign }),
+  "ticket.transition": define({ parse: parseTicketTransition, run: runTicketTransition }),
+  "ticket.close": define({ parse: parseTicketEnd, run: runTicketClose }),
+  "ticket.reopen": define({ parse: parseTicketEnd, run: runTicketReopen }),
+  "ticket.comment": define({ parse: parseTicketComment, run: runTicketComment }),
+  "ticket.link": define({ parse: parseTicketLink, run: runTicketLink }),
+  "device.approve": define({ parse: parseDeviceApprove, run: runDeviceApprove }),
+  "device.revoke": define({ parse: parseDeviceRevoke, run: runDeviceRevoke }),
   "lab.create": define({ parse: parseLabCreate, run: runLabCreate }),
   "lab.update": define({ parse: parseLabUpdate, run: runLabUpdate }),
   "lab.archive": define({ parse: parseId, run: runLabArchive }),
@@ -144,6 +159,12 @@ const handlers: Record<string, Handler<unknown>> = {
   "user.create": define({ parse: parseUserCreate, run: runUserCreate }),
   "assignment.set": define({ parse: parseAssignmentSet, run: runAssignmentSet }),
 };
+
+/**
+ * The writes a requester's account may send. Each one checks again, inside itself, that the ticket is the
+ * person's own. Any action not named here is refused for a requester before it is even read.
+ */
+const REQUESTER_ACTIONS = new Set(["ticket.create", "ticket.comment", "ticket.close", "ticket.reopen", "notification.read", "device.approve", "device.revoke"]);
 
 export type MutationRequest = { action: string; requestId: string; payload: unknown };
 
@@ -167,6 +188,7 @@ export async function executeMutation(db: Db, actor: Actor, request: MutationReq
   const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
   if (!handler) throw validation([{ path: "action", message: "This kind of save is not supported." }]);
   if (!UUID.test(requestId)) throw validation([{ path: "requestId", message: "The save was sent without a request ID." }]);
+  if (actor.role === "requester" && !REQUESTER_ACTIONS.has(action)) throw forbidden("Your account is for tickets. It cannot make this change.", "REQUESTER");
 
   const print = fingerprint(action, request.payload);
   const input = handler.parse(request.payload);

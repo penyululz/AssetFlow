@@ -113,7 +113,7 @@ export function addSheet(book: ExcelJS.Workbook, name: string, columns: SheetCol
 
 export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Promise<Buffer> {
   const book = new ExcelJS.Workbook();
-  book.creator = "Asset Management";
+  book.creator = "AssetFlow";
   book.created = new Date(meta.submittedAt);
 
   const sheet = (name: string, columns: SheetColumn[], data: SheetRow[]) => addSheet(book, name, columns, data);
@@ -219,7 +219,7 @@ export type PdfTools = {
 /** An A4 document with shared heading, line and table helpers, and a footer with the page number on every page. */
 export function pdfDocument(title: string, footer: string, body: (tools: PdfTools) => void): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: title, Author: "Asset Management" } });
+    const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: title, Author: "AssetFlow" } });
     const chunks: Buffer[] = [];
     doc.on("data", (chunk: Buffer) => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));

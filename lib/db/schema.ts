@@ -1,4 +1,4 @@
-﻿import { sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -45,7 +45,8 @@ export const users = pgTable(
   },
   (t) => [
     uniqueIndex("users_login_lower_uq").on(sql`lower(${t.login})`),
-    check("users_role_ck", sql`${t.role} in ('administrator','technician','approver')`),
+    // A requester submits and follows their own tickets and has no inventory access.
+    check("users_role_ck", sql`${t.role} in ('administrator','technician','approver','requester')`),
   ],
 );
 
@@ -1209,4 +1210,205 @@ export const jobs = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
   },
   (t) => [index("jobs_status_idx").on(t.status, t.createdAt), index("jobs_owner_idx").on(t.createdBy, t.createdAt), check("jobs_status_ck", sql`${t.status} in ('queued','running','done','failed','cancelled')`)],
+);
+
+// ---- tickets ----------------------------------------------------------------
+// A request for help: about an asset, or about anything else. A ticket is the conversation and the triage;
+// it never stands in for an issue or a work order, and closing one changes nothing on an asset.
+export const tickets = pgTable(
+  "tickets",
+  {
+    id: id(),
+    // Shown as TKT-000123. Given by this database when the ticket is saved.
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    subject: text("subject").notNull(),
+    description: text("description").notNull(),
+    requesterId: uuid("requester_id")
+      .notNull()
+      .references(() => users.id),
+    // The person it was raised for, when someone at the desk entered it on their behalf.
+    contactName: text("contact_name"),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => refOptions.id),
+    priorityId: uuid("priority_id")
+      .notNull()
+      .references(() => refOptions.id),
+    status: text("status").notNull().default("new"),
+    assigneeId: uuid("assignee_id").references(() => users.id),
+    // Both optional: a request must work when nothing has been registered. An asset's ticket takes the asset's site.
+    labId: uuid("lab_id").references(() => labs.id),
+    itemId: uuid("item_id").references(() => items.id),
+    dueDate: date("due_date"),
+    waitingReason: text("waiting_reason"),
+    resolution: text("resolution"),
+    closedReason: text("closed_reason"),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    // The moment of the last reply, note or change: what the queues are ordered by.
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("tickets_number_uq").on(t.number),
+    index("tickets_requester_idx").on(t.requesterId, t.lastActivityAt),
+    index("tickets_queue_idx").on(t.status, t.lastActivityAt),
+    index("tickets_assignee_idx").on(t.assigneeId, t.status),
+    index("tickets_lab_idx").on(t.labId, t.status),
+    index("tickets_item_idx").on(t.itemId),
+    index("tickets_due_idx").on(t.dueDate),
+    check("tickets_status_ck", sql`${t.status} in ('new','triaged','in_progress','waiting','resolved','closed')`),
+  ],
+);
+
+// What was said on a ticket. A reply is for the requester; an internal note is for support staff only.
+// Nothing here is ever edited or removed.
+export const ticketComments = pgTable(
+  "ticket_comments",
+  {
+    id: id(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => tickets.id),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => users.id),
+    body: text("body").notNull(),
+    internal: boolean("internal").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [index("ticket_comments_ticket_idx").on(t.ticketId, t.createdAt, t.id)],
+);
+
+// A file on a ticket. It is as visible as what it came with: a file on an internal note is internal.
+export const ticketAttachments = pgTable(
+  "ticket_attachments",
+  {
+    id: id(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => tickets.id),
+    commentId: uuid("comment_id").references(() => ticketComments.id),
+    fileId: uuid("file_id")
+      .notNull()
+      .references(() => files.id),
+    internal: boolean("internal").notNull().default(false),
+    addedBy: uuid("added_by")
+      .notNull()
+      .references(() => users.id),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ticket_attachments_ticket_idx").on(t.ticketId, t.addedAt), index("ticket_attachments_file_idx").on(t.fileId)],
+);
+
+// The asset problems and the work a ticket is connected to. Several work orders may belong to one ticket.
+export const ticketLinks = pgTable(
+  "ticket_links",
+  {
+    id: id(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => tickets.id),
+    issueId: uuid("issue_id").references(() => issues.id),
+    workOrderId: uuid("work_order_id").references(() => workOrders.id),
+    addedBy: uuid("added_by")
+      .notNull()
+      .references(() => users.id),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("ticket_links_ticket_idx").on(t.ticketId),
+    index("ticket_links_issue_idx").on(t.issueId),
+    index("ticket_links_work_idx").on(t.workOrderId),
+    check("ticket_links_one_ck", sql`(${t.issueId} is null) <> (${t.workOrderId} is null)`),
+  ],
+);
+
+// Everything that happened to a ticket, in order. Kept apart from an asset's own history.
+export const ticketEvents = pgTable(
+  "ticket_events",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => tickets.id),
+    kind: text("kind").notNull(),
+    detail: jsonb("detail"),
+    note: text("note"),
+    // An event only support staff may see (an internal note was added, for example).
+    internal: boolean("internal").notNull().default(false),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [index("ticket_events_ticket_idx").on(t.ticketId, t.id)],
+);
+
+// Messages waiting to be sent by email from a shared (cloud) workspace. Written after the change they report,
+// once per event and person. A local workspace never writes here.
+export const emailOutbox = pgTable(
+  "email_outbox",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    eventKey: text("event_key").notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    href: text("href").notNull(),
+    status: text("status").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("email_outbox_event_uq").on(t.userId, t.eventKey),
+    index("email_outbox_status_idx").on(t.status, t.createdAt),
+    check("email_outbox_status_ck", sql`${t.status} in ('queued','sent','failed')`),
+  ],
+);
+
+// ---- devices of a shared workspace -------------------------------------------
+// A Windows copy of AssetFlow that has been paired with one staff member. It signs in with its own token,
+// never with the person's password, and can be switched off without touching the person's account.
+export const devices = pgTable(
+  "devices",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    pairedAt: timestamp("paired_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    // Until when the device may go on working offline. Moved forward each time it reaches the workspace.
+    leaseUntil: timestamp("lease_until", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id),
+  },
+  (t) => [uniqueIndex("devices_token_uq").on(t.tokenHash), index("devices_user_idx").on(t.userId, t.revokedAt)],
+);
+
+// A pairing in progress: the device shows a short code, the person approves it in a browser where they are
+// signed in, and the device then collects its token once. Codes expire after a few minutes.
+export const devicePairings = pgTable(
+  "device_pairings",
+  {
+    id: id(),
+    codeHash: text("code_hash").notNull(),
+    deviceName: text("device_name").notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    approvedBy: uuid("approved_by").references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    deviceId: uuid("device_id").references(() => devices.id),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("device_pairings_code_uq").on(t.codeHash), index("device_pairings_expiry_idx").on(t.expiresAt)],
 );

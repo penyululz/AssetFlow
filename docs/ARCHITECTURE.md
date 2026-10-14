@@ -1,6 +1,6 @@
 # Architecture
 
-Asset Management is a Windows desktop program. Its screens are built with web technology, but there is no server to run and nothing to reach over a network: the window starts a private engine on the same computer and talks only to it.
+AssetFlow is a Windows desktop program. Its screens are built with web technology, but there is no server to run and nothing to reach over a network: the window starts a private engine on the same computer and talks only to it.
 
 ```
 desktop/standalone.mjs      the window (Electron): splash, main window, File menu
@@ -36,6 +36,8 @@ On every start the engine: removes a lock left by a run that was cut short, stop
 
 ## The application (`app/`, `components/`, `lib/`)
 
+The default project and the desktop open without accounts. `lib/server/local-workspace.ts` creates one internal administrator identity atomically, along with a default organisation if none exists. The identity supplies stable foreign keys for history, ownership and background jobs; the user never chooses credentials. Existing records and users are preserved. The desktop always sets `AM_REQUIRE_LOGIN=0`. An explicitly configured source server may set `AM_REQUIRE_LOGIN=1` to exercise the legacy staff-account workflow. Single-workspace report and purchase approvals can be performed by the same operator.
+
 - **One way to write.** Every change goes through `POST /api/mutate` with an action name, a request identity and a payload, to `lib/server/mutations.ts`. Each action has a `parse` and a `run` in `lib/server/actions/`. A repeated request identity returns the first result, so a retry never does the work twice.
 - **Two database roles.** Migrations run as the owner. The application runs as `labreport_app`, which cannot change the schema.
 - **Nothing is overwritten silently.** Rows carry a version; a save against an older version is refused and says so. Ledgers (stock movements, events, audit) are append-only.
@@ -50,4 +52,4 @@ On every start the engine: removes a lock left by a run that was cut short, stop
 
 ## Packaging
 
-`scripts/package.ts` stages the built application, the engine, production `node_modules`, and portable copies of Node.js and PostgreSQL into `dist/stage/app`, refusing anything that looks private. `electron-builder` wraps that and the window into one NSIS installer. The installed program needs nothing else from the computer and nothing from the Internet.
+`scripts/package.ts` stages Next's standalone server, its traced runtime files, the engine and its traced external imports, the Excel worker's dependencies, and portable copies of Node.js and PostgreSQL into `dist/stage/app`. It excludes development files and refuses private files or build/test packages. `electron-builder` wraps that and the window into one NSIS installer. The installed program needs nothing else from the computer and nothing from the Internet.

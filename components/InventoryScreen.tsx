@@ -23,7 +23,7 @@ export const quantityText = (item: ItemRow) =>
   item.tracking === "individual" ? "1" : item.tracking === "stock" ? `${item.quantity} ${item.stockUnit ?? ""}`.trim() : `${item.quantity} in group`;
 
 const COLUMNS = [
-  { key: "lab", label: "Lab" },
+  { key: "lab", label: "Site" },
   { key: "kind", label: "Kind, model and location" },
   { key: "condition", label: "Condition" },
 ];
@@ -195,7 +195,7 @@ export function InventoryScreen() {
           : { message: `Restored ${item.name} ${item.tag}.` },
       );
     } catch (error) {
-      shell.toast({ message: error instanceof ApiError ? error.message : "Asset Management did not answer. Nothing was changed." });
+      shell.toast({ message: error instanceof ApiError ? error.message : "AssetFlow did not answer. Nothing was changed." });
     }
   }
 
@@ -206,7 +206,7 @@ export function InventoryScreen() {
       <header className="page-head">
         <div>
           <h1>Inventory</h1>
-          <p className="muted">Equipment, tools and supplies in {summary.labs.length === 1 ? summary.labs[0]!.name : "your labs"}.</p>
+          <p className="muted">Equipment, tools and supplies in {summary.labs.length === 1 ? summary.labs[0]!.name : "your sites"}.</p>
         </div>
         <div className="actions">
           <button type="button" className="button" onClick={() => setBatch(true)} disabled={!canWrite}>
@@ -215,14 +215,16 @@ export function InventoryScreen() {
         </div>
       </header>
 
+      <div className="card workspace-tools">
       <form
-        className="filters toolbar"
+        className="toolbar"
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
           setFilter({ q: search.trim() });
         }}
       >
+        <div className="tool-group">
         <div className="field grow">
           <label className="label" htmlFor="inventory-search">
             Search
@@ -237,10 +239,10 @@ export function InventoryScreen() {
         {summary.labs.length > 1 && (
           <div className="field">
             <label className="label" htmlFor="inventory-lab">
-              Lab
+              Site
             </label>
             <select id="inventory-lab" value={filter.lab} onChange={(event) => setFilter({ lab: event.target.value })}>
-              <option value="">All labs</option>
+              <option value="">All sites</option>
               {summary.labs.map((entry) => (
                 <option key={entry.id} value={entry.id}>
                   {entry.code} – {entry.name}
@@ -260,6 +262,22 @@ export function InventoryScreen() {
             <option value="supply">Supplies</option>
           </select>
         </div>
+        <div className="field">
+          <label className="label" htmlFor="inventory-sort">
+            Sort by
+          </label>
+          <select id="inventory-sort" value={filter.sort} onChange={(event) => setFilter({ sort: event.target.value })}>
+            <option value="">Newest first</option>
+            <option value="tag">Tag</option>
+            <option value="name">Name</option>
+            <option value="updated">Last updated</option>
+          </select>
+        </div>
+        </div>
+        <div className="tool-group" role="group" aria-labelledby="inventory-narrow">
+        <p className="tool-title" id="inventory-narrow">
+          Narrow by classification, condition and status
+        </p>
         {reference && (
           <>
             <div className="field">
@@ -316,17 +334,6 @@ export function InventoryScreen() {
             <MultiFilter id="inventory-action" label="Action needed" value={filter.action} onChange={(action) => setFilter({ action })} choices={findings.actions.map((option) => ({ value: option.id, label: option.label }))} />
           </>
         )}
-        <div className="field">
-          <label className="label" htmlFor="inventory-sort">
-            Sort by
-          </label>
-          <select id="inventory-sort" value={filter.sort} onChange={(event) => setFilter({ sort: event.target.value })}>
-            <option value="">Newest first</option>
-            <option value="tag">Tag</option>
-            <option value="name">Name</option>
-            <option value="updated">Last updated</option>
-          </select>
-        </div>
         {findings && (filter.cond || filter.issue || filter.action) && (
           <p className="hint" id="inventory-cond-hint">
             Condition, issue type and action all look at each item&apos;s latest assessment, the same one for all three.
@@ -336,9 +343,23 @@ export function InventoryScreen() {
           <input type="checkbox" checked={showArchived} onChange={(event) => setFilter({ archived: event.target.checked ? "1" : "" })} />
           Show archived and retired
         </label>
+        {filtered && (
+          <button
+            type="button"
+            className="button quiet"
+            data-testid="clear-filters"
+            onClick={() => {
+              setSearch("");
+              router.replace(pathname);
+            }}
+          >
+            <Icon name="close" size={16} /> Reset all filters
+          </button>
+        )}
+        </div>
       </form>
 
-      <div className="list-tools card">
+      <div className="list-tools">
         <SavedViews
           screen="inventory"
           query={FILTERS.filter((key) => filter[key]).map((key) => `${key}=${encodeURIComponent(filter[key])}`).join("&")}
@@ -350,6 +371,7 @@ export function InventoryScreen() {
           }}
         />
         <ColumnChooser columns={COLUMNS} hidden={hidden} onChange={setHidden} />
+      </div>
       </div>
 
       {loadError && (
@@ -366,9 +388,9 @@ export function InventoryScreen() {
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading inventory" />
       ) : items.length === 0 ? (
         <div className="empty">
-          <Icon name="box" size={32} />
           {filtered ? (
             <>
+              <Icon name="box" size={32} />
               <p>No items match these filters.</p>
               <button
                 type="button"
@@ -383,25 +405,33 @@ export function InventoryScreen() {
             </>
           ) : (
             <>
+              {/* Decorative: the words and the action beside it say the same thing. Shown only when the inventory is empty. */}
+              <img className="empty-art" src="/branding/assetflow-v1/empty-inventory-360.png" alt="" width={150} height={150} />
               <p>No items yet.</p>
               {canWrite && (
                 <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="">
                   Add your first item
                 </button>
               )}
+              {shell.user.role === "administrator" && <Link href="/import">Or import a workbook</Link>}
             </>
           )}
         </div>
       ) : (
         <>
-          <p className="muted" aria-live="polite" data-testid="result-count">
-            {Math.max(total, items.length)} {Math.max(total, items.length) === 1 ? "item" : "items"}
-            {items.length < total ? `, showing ${items.length}` : ""}
-          </p>
+          <div className="list-status">
+            <p className="muted" aria-live="polite" data-testid="result-count">
+              {Math.max(total, items.length)} {Math.max(total, items.length) === 1 ? "item" : "items"}
+              {items.length < total ? `, showing ${items.length}` : ""}
+            </p>
+            {canWrite && selected.size === 0 && <p className="muted">Tick rows to archive, send or assess several at once.</p>}
+          </div>
           {canWrite && selected.size > 0 && (
             <BulkBar items={items.filter((item) => selected.has(item.id))} labs={summary.labs} onClear={() => setSelected(new Set())} onDone={() => { setSelected(new Set()); void load(); }} merge={merge} />
           )}
-          {/* With one lab, the Lab column would say the same thing on every row, so it is left out. */}
+          {/* With one site, the Site column would say the same thing on every row, so it is left out. */}
+          {/* Only this region scrolls sideways when the columns need more room than the window has. */}
+          <div className="table-wrap">
           <table className="inventory" data-testid="inventory" data-hidden={[...hidden, ...(summary.labs.length === 1 && !hidden.includes("lab") ? ["lab"] : [])].join(" ") || undefined}>
             <thead>
               <tr>
@@ -415,9 +445,18 @@ export function InventoryScreen() {
                     />
                   </th>
                 )}
-                <th scope="col">Tag</th>
-                <th scope="col">Name</th>
-                <th scope="col" data-col="lab">Lab</th>
+                {/* The two headers the list can be ordered by do what "Sort by" does; pressing the active one goes back to newest first. */}
+                <th scope="col" aria-sort={filter.sort === "tag" ? "ascending" : undefined}>
+                  <button type="button" className="th-sort" title={filter.sort === "tag" ? "Sorted by tag. Press for newest first" : "Sort by tag"} onClick={() => setFilter({ sort: filter.sort === "tag" ? "" : "tag" })}>
+                    Tag <Icon name={filter.sort === "tag" ? "down" : "sort"} size={14} />
+                  </button>
+                </th>
+                <th scope="col" aria-sort={filter.sort === "name" ? "ascending" : undefined}>
+                  <button type="button" className="th-sort" title={filter.sort === "name" ? "Sorted by name. Press for newest first" : "Sort by name"} onClick={() => setFilter({ sort: filter.sort === "name" ? "" : "name" })}>
+                    Name <Icon name={filter.sort === "name" ? "down" : "sort"} size={14} />
+                  </button>
+                </th>
+                <th scope="col" data-col="lab">Site</th>
                 <th scope="col" data-col="kind">Kind, model and location</th>
                 <th scope="col" data-col="condition">Condition</th>
                 <th scope="col" className="num">
@@ -428,7 +467,7 @@ export function InventoryScreen() {
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item.id} data-fresh={fresh.has(item.id) || undefined} data-archived={item.archived || undefined}>
+                <tr key={item.id} data-fresh={fresh.has(item.id) || undefined} data-archived={item.archived || undefined} data-selected={selected.has(item.id) || undefined}>
                   {canWrite && (
                     <td className="select-cell">
                       <input
@@ -466,11 +505,11 @@ export function InventoryScreen() {
                       </span>
                     )}
                   </th>
-                  <td data-label="Lab">
+                  <td data-label="Site" data-col="lab">
                     {item.labCode} – {item.labName}
                   </td>
-                  <td data-label="Kind, model and location">{[KIND_LABEL[item.kind], item.model, item.place?.path, item.location].filter(Boolean).join(", ")}</td>
-                  <td data-label="Condition">
+                  <td data-label="Kind, model and location" data-col="kind">{[KIND_LABEL[item.kind], item.model, item.place?.path, item.location].filter(Boolean).join(", ")}</td>
+                  <td data-label="Condition" data-col="condition">
                     {item.tracking === "stock" ? (
                       <span className="muted">Not applicable</span>
                     ) : item.assessment ? (
@@ -523,6 +562,7 @@ export function InventoryScreen() {
               ))}
             </tbody>
           </table>
+          </div>
           {nextCursor && (
             <button type="button" className="button" onClick={loadMore} disabled={loadingMore}>
               {loadingMore ? "Loading…" : "Show more items"}

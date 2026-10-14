@@ -1,7 +1,7 @@
 import { customValues, type CustomValue } from "./custom-fields";
 import { sql, type SQL } from "drizzle-orm";
 import type { Kind } from "@/lib/domain/tags";
-import { visibleLabs } from "./access";
+import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 import { forbidden, notFound } from "./errors";
@@ -145,7 +145,7 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery)
   const labs = await visibleLabs(db, actor);
   const labIds = labs.map((lab) => lab.id);
   if (query.labId && !labIds.includes(query.labId)) {
-    throw forbidden("You are not assigned to that lab.", "NOT_ASSIGNED");
+    throw forbidden("You are not assigned to that site.", "NOT_ASSIGNED");
   }
   const changeCursor = Number(rows<{ c: string }>(await db.execute(sql`select coalesce(max(id), 0) as c from changes`))[0]?.c ?? 0);
   const scope = query.labId ? [query.labId] : labIds;
@@ -239,9 +239,9 @@ export type ItemDetail = ItemRow & {
 
 /** Throws unless the user may see this lab's records. */
 export async function requireLabRead(tx: Tx, actor: Actor, labId: string): Promise<void> {
-  if (actor.role !== "technician") return;
+  if (seesAllSites(actor)) return;
   const assigned = rows(await tx.execute(sql`select 1 from lab_assignments where user_id = ${actor.id} and lab_id = ${labId}`));
-  if (assigned.length === 0) throw forbidden("You are not assigned to that lab.", "NOT_ASSIGNED");
+  if (assigned.length === 0) throw forbidden("You are not assigned to that site.", "NOT_ASSIGNED");
 }
 
 export async function getItemDetail(db: Db, actor: Actor, id: string): Promise<ItemDetail> {

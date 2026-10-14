@@ -80,7 +80,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
   function next(event: React.FormEvent) {
     event.preventDefault();
     const problems: Issue[] = [];
-    if (!draft.labId) problems.push({ path: "labId", message: "Choose a lab." });
+    if (!draft.labId) problems.push({ path: "labId", message: "Choose a site." });
     if (!draft.name.trim()) problems.push({ path: "name", message: "Enter the item name." });
     setIssues(problems);
     setMessage(null);
@@ -114,7 +114,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         setMessage(rowIssues.length ? `${new Set(rowIssues.map((issue) => issue.row)).size} rows need attention. Nothing was saved.` : error.message);
         if (error.issues.some((issue) => issue.row === undefined && ["labId", "name", "kind", "model", "location"].includes(issue.path))) update({ step: 1 });
       } else {
-        setMessage(error instanceof NetworkError ? "Asset Management did not answer. Your rows are kept. Try again." : "Something went wrong in this page. Your rows are kept. Try again.");
+        setMessage(error instanceof NetworkError ? "AssetFlow did not answer. Your rows are kept. Try again." : "Something went wrong in this page. Your rows are kept. Try again.");
       }
       requestAnimationFrame(() => document.getElementById(`${uid}-errors`)?.focus());
     } finally {
@@ -153,10 +153,10 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
             {labs.length > 1 && (
               <div className="field">
                 <label className="label" htmlFor={`${uid}-lab`}>
-                  Lab
+                  Site
                 </label>
                 <select id={`${uid}-lab`} value={draft.labId} onChange={(event) => update({ labId: event.target.value })} aria-invalid={Boolean(issueFor("labId"))}>
-                  <option value="">Choose a lab</option>
+                  <option value="">Choose a site</option>
                   {labs.map((lab) => (
                     <option key={lab.id} value={lab.id}>
                       {lab.code} – {lab.name}

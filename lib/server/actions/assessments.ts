@@ -165,7 +165,7 @@ export async function runAssessmentCreate(tx: Tx, actor: Actor, input: Assessmen
   const item = await lockItem(tx, actor, input.itemId);
   if (input.inspectionId) {
     const week = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from inspections where id = ${input.inspectionId}`))[0];
-    if (!week || week.lab_id !== item.lab_id) throw validation([{ path: "inspectionId", message: "That weekly inspection is not for this item's lab." }]);
+    if (!week || week.lab_id !== item.lab_id) throw validation([{ path: "inspectionId", message: "That weekly inspection is not for this item's site." }]);
   }
   // An assessment dated in the past is evidence about the units the record held then, not the ones it holds now.
   let stamp: Stamp = { quantity: item.quantity, poolRevision: item.pool_revision };

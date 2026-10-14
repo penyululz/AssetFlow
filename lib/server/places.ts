@@ -5,7 +5,7 @@
  */
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
-import { requireLabWrite, visibleLabs } from "./access";
+import { requireLabWrite, visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict, notFound, pgCode, validation, type Issue } from "./errors";
@@ -37,7 +37,7 @@ const blank = (value: unknown) => value == null || value === "";
 /** Every place of the labs a person may see, with its full path, ordered so a place comes before what is inside it. */
 export async function listPlaces(tx: Tx, actor: Actor, query: { labId?: string; archived?: boolean } = {}): Promise<Place[]> {
   const labs = query.labId ? [query.labId] : (await visibleLabs(tx, actor)).map((lab) => lab.id);
-  if (query.labId && actor.role === "technician" && !(await visibleLabs(tx, actor)).some((lab) => lab.id === query.labId)) return [];
+  if (query.labId && !seesAllSites(actor) && !(await visibleLabs(tx, actor)).some((lab) => lab.id === query.labId)) return [];
   if (labs.length === 0) return [];
   return rows<Place>(
     await tx.execute(sql`
@@ -74,7 +74,7 @@ async function check(tx: Tx, labId: string, fields: Fields, self?: string) {
     if (fields.parentId === self) throw validation([{ path: "parentId", message: "A place cannot be inside itself." }]);
     // Held to the end of the transaction, so it cannot be archived between this check and the write.
     const parent = rows<{ lab_id: string; archived: boolean }>(await tx.execute(sql`select lab_id, archived_at is not null as archived from places where id = ${fields.parentId} for share`))[0];
-    if (!parent || parent.lab_id !== labId || parent.archived) throw validation([{ path: "parentId", message: "Choose a place of the same lab that is in use." }]);
+    if (!parent || parent.lab_id !== labId || parent.archived) throw validation([{ path: "parentId", message: "Choose a place of the same site that is in use." }]);
     if (self) {
       const loop = rows<{ id: string }>(
         await tx.execute(sql`
@@ -94,7 +94,7 @@ export type PlaceCreateInput = Fields & { labId: string };
 export function parsePlaceCreate(payload: unknown): PlaceCreateInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: Issue[] = [];
-  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose the lab." });
+  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose the site." });
   const fields = parseFields(source, issues);
   if (issues.length) throw validation(issues);
   return { labId: source.labId as string, ...fields };
@@ -195,7 +195,7 @@ export async function runItemPlace(tx: Tx, actor: Actor, input: ItemPlaceInput) 
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
   if (input.placeId) {
     const place = rows<{ lab_id: string; archived: boolean }>(await tx.execute(sql`select lab_id, archived_at is not null as archived from places where id = ${input.placeId} for share`))[0];
-    if (!place || place.lab_id !== item.lab_id || place.archived) throw validation([{ path: "placeId", message: "Choose a place of this item's lab that is in use." }]);
+    if (!place || place.lab_id !== item.lab_id || place.archived) throw validation([{ path: "placeId", message: "Choose a place of this item's site that is in use." }]);
   }
   await tx.execute(sql`update items set place_id = ${input.placeId} where id = ${item.id}`);
   await tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail) values (${actor.id}, 'item.place', 'item', ${item.id}, ${item.lab_id}, ${JSON.stringify({ from: item.place_id, to: input.placeId })}::jsonb)`);

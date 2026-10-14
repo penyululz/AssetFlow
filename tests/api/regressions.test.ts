@@ -86,7 +86,7 @@ describe("R8: unexpected server errors", () => {
     expect(response.status).toBe(500);
     expect(response.body.code).toBe("INTERNAL");
     expect(response.body.refId).toMatch(/^ERR-[0-9A-F]{6}$/);
-    expect(response.body.error).toBe("Something went wrong in Asset Management. Your entries are kept. Try again.");
+    expect(response.body.error).toBe("Something went wrong in AssetFlow. Your entries are kept. Try again.");
     const text = JSON.stringify(response.body);
     expect(text).not.toMatch(/permission denied|insert into|items|stack|\.ts/i);
     expect(logged.some((line) => line.includes(response.body.refId!) && /permission denied/i.test(line))).toBe(true);

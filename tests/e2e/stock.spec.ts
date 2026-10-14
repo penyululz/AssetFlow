@@ -119,7 +119,7 @@ test("transfer: an item moves to another lab and keeps its tag", async ({ page, 
   await page.goto("/inventory");
 
   await row(page, name).getByRole("button", { name: /^Transfer/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Move to another lab" });
+  const dialog = page.getByRole("dialog", { name: "Move to another site" });
   await dialog.getByLabel("Move to").selectOption(to.id);
   await dialog.getByLabel("Reason (optional)").fill("Needed for Year 2");
   await dialog.getByRole("button", { name: "Move item" }).click();
@@ -147,12 +147,12 @@ test("accessibility: the Stock panel, Add multiple grid and Transfer dialog have
   await scan("stock panel");
   await page.keyboard.press("Escape");
   await row(page, supply).getByRole("button", { name: /^Transfer/ }).click();
-  await expect(page.getByRole("dialog", { name: "Move to another lab" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Move to another site" })).toBeVisible();
   await scan("transfer dialog");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Add multiple assets" }).click();
   const panel = page.getByRole("dialog", { name: "Add multiple assets" });
-  await panel.getByLabel("Lab").selectOption(lab.id);
+  await panel.getByLabel("Site").selectOption(lab.id);
   await panel.getByLabel("Item name").fill("Axe Monitor");
   await scan("add multiple, step 1");
   await panel.getByRole("button", { name: "Next: tags and serials" }).click();

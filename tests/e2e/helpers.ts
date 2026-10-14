@@ -57,10 +57,10 @@ export async function createStaff(
   requests: Requests,
   baseURL: string,
   admin: APIRequestContext,
-  role: "technician" | "approver",
+  role: "technician" | "approver" | "requester",
   labIds: string[] = [],
 ) {
-  const name = unique(role === "technician" ? "Tariq Tech" : "Aaron Approver");
+  const name = unique(role === "technician" ? "Tariq Tech" : role === "requester" ? "Rina Requester" : "Aaron Approver");
   const login = `${name.toLowerCase().replace(/\s+/g, ".")}@labreport.local`;
   const created = await mutate<{ user: { id: string } }>(admin, "user.create", { name, login, role, temporaryPassword: TEMP_PASSWORD });
   if (labIds.length) await mutate(admin, "assignment.set", { userId: created.user.id, labIds });

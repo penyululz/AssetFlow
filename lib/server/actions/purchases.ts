@@ -46,7 +46,7 @@ export function parsePurchaseRequest(payload: unknown): PurchaseRequestInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: FieldIssue[] = [];
   const description = text(source.description, 300);
-  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose the lab it is for." });
+  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose the site it is for." });
   if (!description) issues.push({ path: "description", message: "Say what is needed." });
   if (!Number.isInteger(source.quantity) || (source.quantity as number) < 1 || (source.quantity as number) > 1_000_000) issues.push({ path: "quantity", message: "Enter how many are needed, 1 or more." });
   for (const field of ["itemId", "issueId", "workOrderId"] as const) {
@@ -64,21 +64,21 @@ export function parsePurchaseRequest(payload: unknown): PurchaseRequestInput {
 export async function runPurchaseRequest(tx: Tx, actor: Actor, input: PurchaseRequestInput) {
   await requireLabWrite(tx, actor, input.labId);
   const lab = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${input.labId}`))[0];
-  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a lab that is in use." }]);
+  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a site that is in use." }]);
   let unit = input.unit;
   if (input.itemId) {
     const item = rows<{ lab_id: string; tracking: string; stock_unit: string | null; usable: boolean }>(
       await tx.execute(sql`select lab_id, tracking, stock_unit, (archived_at is null and lifecycle = 'active') as usable from items where id = ${input.itemId} for share`),
     )[0];
     // Deliveries can only be added automatically to a supply, which is counted by stock movements.
-    if (!item || item.lab_id !== input.labId || item.tracking !== "stock" || !item.usable) throw validation([{ path: "itemId", message: "Choose a supply that is in use in this lab." }]);
+    if (!item || item.lab_id !== input.labId || item.tracking !== "stock" || !item.usable) throw validation([{ path: "itemId", message: "Choose a supply that is in use in this site." }]);
     unit ??= item.stock_unit;
   }
   // An issue or a work order can be named only if it belongs to the same lab.
   for (const [field, table, id] of [["issueId", sql`issues`, input.issueId], ["workOrderId", sql`work_orders`, input.workOrderId]] as const) {
     if (!id) continue;
     const linked = rows<{ lab_id: string }>(await tx.execute(sql`select i.lab_id from ${table} x join items i on i.id = x.item_id where x.id = ${id}`))[0];
-    if (!linked || linked.lab_id !== input.labId) throw validation([{ path: field, message: "Choose one that belongs to this lab." }]);
+    if (!linked || linked.lab_id !== input.labId) throw validation([{ path: field, message: "Choose one that belongs to this site." }]);
   }
   const created = rows<{ id: string }>(
     await tx.execute(sql`
@@ -110,7 +110,7 @@ export async function runPurchaseDecide(tx: Tx, actor: Actor, input: DecideInput
   if (actor.role !== "approver" && actor.role !== "administrator") throw forbidden("Only an approver or an administrator can decide a purchase request.");
   const request = await lockRequest(tx, input.id, input.expectedVersion);
   if (request.status !== "requested") throw conflict("ALREADY_DECIDED", "This request has already been decided.");
-  if (request.requester_id === actor.id) throw forbidden("You made this request, so someone else must decide it.", "OWN_REQUEST");
+  if (request.requester_id === actor.id && !actor.localWorkspace) throw forbidden("You made this request, so someone else must decide it.", "OWN_REQUEST");
   const approved = input.decision === "approved" ? (input.approvedQuantity ?? request.quantity) : null;
   if (approved !== null && approved > request.quantity) throw validation([{ path: "approvedQuantity", message: `Only ${request.quantity} were asked for.` }]);
   if (approved !== null && approved < request.quantity && !input.note) throw validation([{ path: "note", message: "Say why fewer than requested are approved." }]);
@@ -197,7 +197,7 @@ export async function runPurchaseReceive(tx: Tx, actor: Actor, input: ReceiveInp
     // The request is for one lab. If the supply it names has since moved to another, the delivery is not quietly
     // added to that other lab's stock: someone must decide where it goes.
     if (supply.lab_id !== request.lab_id) {
-      throw conflict("SUPPLY_MOVED", "The supply this request names is now in another lab, so the delivery cannot be added to its stock. Cancel this request and raise one for the lab that should receive it, or move the supply back.");
+      throw conflict("SUPPLY_MOVED", "The supply this request names is now in another site, so the delivery cannot be added to its stock. Cancel this request and raise one for the site that should receive it, or move the supply back.");
     }
     await recordMovement(tx, actor, request.item_id, request.lab_id, "receive", input.quantity, supply.quantity + input.quantity, `Delivery on purchase request${input.note ? `: ${input.note}` : ""}`);
     addedToStock = true;

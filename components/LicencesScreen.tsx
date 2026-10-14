@@ -113,7 +113,7 @@ export function LicencesScreen() {
       <header className="page-head">
         <div>
           <h1>Licences</h1>
-          <p className="muted">Software licences held by each lab, and who or what has each seat.</p>
+          <p className="muted">Software licences held by each site, and who or what has each seat.</p>
         </div>
         {canWrite && lists && !open && (
           <button type="button" className="button primary" onClick={() => setOpen({ kind: "new" })}>
@@ -147,10 +147,10 @@ export function LicencesScreen() {
         {labs.length > 1 && (
           <div className="field">
             <label className="label" htmlFor="licence-lab">
-              Lab
+              Site
             </label>
             <select id="licence-lab" value={filter.lab} onChange={(event) => setFilter({ ...filter, lab: event.target.value })}>
-              <option value="">All labs</option>
+              <option value="">All sites</option>
               {labs.map((lab) => (
                 <option key={lab.id} value={lab.id}>
                   {lab.code} – {lab.name}
@@ -360,7 +360,7 @@ function KeyButton({ licence }: { licence: Licence }) {
             setKey((await post<{ key: string | null }>(`/api/licences/${licence.id}/key`, {})).key ?? "");
             setError(null);
           } catch (failure) {
-            setError(failure instanceof ApiError ? failure.message : "Asset Management did not answer.");
+            setError(failure instanceof ApiError ? failure.message : "AssetFlow did not answer.");
           }
         }}
       >
@@ -440,7 +440,7 @@ function LicenceForm({ lists, labs, licence, defaultCurrency, onCancel, onSaved,
         {!licence && (
           <div className="field">
             <label className="label" htmlFor={`${id}-lab`}>
-              Lab that holds it
+              Site that holds it
             </label>
             <select id={`${id}-lab`} value={value.labId} onChange={(event) => set({ labId: event.target.value })}>
               {labs.map((lab) => (
@@ -625,7 +625,7 @@ function SeatForm({ licence, onCancel, onSaved, onStale }: { licence: Licence; o
         <legend className="label">Who or what is the seat for?</legend>
         {(
           [
-            ["item", "Equipment in this lab"],
+            ["item", "Equipment in this site"],
             ["user", "A staff member"],
             ["person", "Someone else"],
           ] as const
@@ -651,7 +651,7 @@ function SeatForm({ licence, onCancel, onSaved, onStale }: { licence: Licence; o
           </div>
           {value.itemId && <p>Chosen: {value.itemLabel}</p>}
           {found && (found.length === 0 ? (
-            <p className="muted">No equipment in this lab matches.</p>
+            <p className="muted">No equipment in this site matches.</p>
           ) : (
             <ul className="chips" aria-label="Matching equipment">
               {found.slice(0, 12).map((item) => (

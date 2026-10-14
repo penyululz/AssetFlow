@@ -26,7 +26,7 @@ export function parseOpen(payload: unknown): OpenInput {
 export async function runOpen(tx: Tx, actor: Actor, input: OpenInput) {
   await requireLabWrite(tx, actor, input.labId);
   const lab = rows<{ code: string; archived: boolean }>(await tx.execute(sql`select code, archived_at is not null as archived from labs where id = ${input.labId}`))[0];
-  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a lab that is in use." }]);
+  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a site that is in use." }]);
   const created = rows<{ id: string }>(
     await tx.execute(sql`
       insert into inspections (lab_id, week_ending, created_by) values (${input.labId}, ${input.weekEnding}, ${actor.id})
@@ -78,7 +78,7 @@ async function lockItem(tx: Tx, itemId: string, inspection: InspectionState): Pr
           order by h.valid_from desc limit 1`),
       )[0]
     : undefined;
-  if (!item) throw validation([{ path: "itemId", message: "This item was not part of this lab's inspection that week." }]);
+  if (!item) throw validation([{ path: "itemId", message: "This item was not part of this site's inspection that week." }]);
   return item;
 }
 

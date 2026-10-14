@@ -183,6 +183,20 @@
       "when": 1791468911002,
       "tag": "0025_job_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1791854752039,
+      "tag": "0026_tickets",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1791937505294,
+      "tag": "0027_devices",
+      "breakpoints": true
     }
   ]
 }

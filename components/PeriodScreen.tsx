@@ -41,20 +41,20 @@ export function PeriodForm({ lab, from, to }: { lab?: string; from?: string; to?
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!form.lab) return setError("Choose a lab.");
+    if (!form.lab) return setError("Choose a site.");
     if (!form.from || !form.to) return setError("Enter the first and the last day of the period.");
     if (form.to < form.from) return setError("The last day cannot be before the first day.");
     setError(null);
     router.push(`/reports/period?lab=${form.lab}&from=${form.from}&to=${form.to}`);
   }
 
-  if (labs.length === 0) return <p className="muted">You have no lab to report on yet.</p>;
+  if (labs.length === 0) return <p className="muted">You have no site to report on yet.</p>;
   return (
     <form onSubmit={submit} className="stack" noValidate data-testid="period-form">
       <div className="form-grid">
         <div className="field">
           <label className="label" htmlFor="period-lab">
-            Lab
+            Site
           </label>
           <select id="period-lab" value={form.lab} onChange={(event) => setForm({ ...form, lab: event.target.value })}>
             {labs.map((entry) => (
@@ -118,7 +118,7 @@ export function PeriodScreen({ lab, from, to }: { lab?: string; from?: string; t
       setReport((await read<{ report: PeriodReport }>(`/api/reports/period?${query}`)).report);
       setError(null);
     } catch (failure) {
-      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Asset Management did not answer.");
+      setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "AssetFlow did not answer.");
     }
   }, [query]);
   useEffect(() => void load(), [load]);
@@ -161,7 +161,7 @@ export function PeriodScreen({ lab, from, to }: { lab?: string; from?: string; t
       </header>
 
       <details className="card stack no-print">
-        <summary>Change the lab or the period</summary>
+        <summary>Change the site or the period</summary>
         <PeriodForm key={query} lab={lab} from={from} to={to} />
       </details>
 
@@ -260,7 +260,7 @@ function PeriodView({ report }: { report: PeriodReport }) {
         <p data-testid="issue-balance">
           Open at the start <strong>{issues.opening}</strong> + reported <strong>{issues.raised}</strong> + reopened <strong>{issues.reopened}</strong> + moved in <strong>{issues.transferredIn}</strong> − resolved <strong>{issues.resolved}</strong> − moved out <strong>{issues.transferredOut}</strong> = open at the end <strong>{issues.closing}</strong>
         </p>
-        <p className="hint">Moved in and moved out are open issues on equipment that came into this lab, or left it, during the period. Everything is counted for the lab the equipment was in when it happened.</p>
+        <p className="hint">Moved in and moved out are open issues on equipment that came into this site, or left it, during the period. Everything is counted for the site the equipment was in when it happened.</p>
         {!issues.balanced && (
           <p className="notice" role="alert">
             <Icon name="warning" /> These figures do not add up. Tell an administrator: the issue history needs checking.
@@ -432,7 +432,7 @@ function BackgroundExport({ labId, from, to }: { labId: string; from: string; to
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void form.save("job.start", { kind: "export.period", payload: { labId, from, to, format: "xlsx" } }, () => shell.toast({ message: "Asset Management is preparing the Excel file. It will be on the Background work page.", actionLabel: "Open it", onAction: () => window.location.assign("/jobs") }), () => undefined);
+        void form.save("job.start", { kind: "export.period", payload: { labId, from, to, format: "xlsx" } }, () => shell.toast({ message: "AssetFlow is preparing the Excel file. It will be on the Background work page.", actionLabel: "Open it", onAction: () => window.location.assign("/jobs") }), () => undefined);
       }}
     >
       <button type="submit" className="button quiet" disabled={form.busy}>

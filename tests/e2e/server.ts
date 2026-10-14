@@ -21,7 +21,7 @@ writeFileSync(STATE_FILE, JSON.stringify({ name, ownerUrl: urls.ownerUrl }));
 const log = createWriteStream(SERVER_LOG);
 const child = spawn(process.execPath, [path.join(root, "node_modules/next/dist/bin/next"), "start", "-p", port, "-H", "127.0.0.1"], {
   cwd: root,
-  env: { ...process.env, DATABASE_URL: urls.appUrl, NODE_ENV: "production" },
+  env: { ...process.env, AM_REQUIRE_LOGIN: "1", DATABASE_URL: urls.appUrl, NODE_ENV: "production" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 child.stdout.pipe(log);

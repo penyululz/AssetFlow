@@ -1,5 +1,5 @@
 /**
- * Makes the blank Asset Management workbook that is kept with the documentation, with the lists the system
+ * Makes the blank AssetFlow workbook that is kept with the documentation, with the lists the system
  * starts with. A running system makes its own, with its lists as they are now and a lab's assets filled in:
  * Import a workbook > Get a workbook to fill in.
  *

@@ -20,7 +20,6 @@ const node = packaged ? path.join(install, "runtime", "node", "node.exe") : path
 const cli = path.join(install, "engine-dist", "cli.mjs");
 const data = mkdtempSync(path.join(os.tmpdir(), "am-standalone-"));
 const env = { ...process.env, AM_DATA_DIR: data, AM_INSTALL_DIR: install };
-const ADMIN = { organisationName: "Smoke Campus", name: "Smoke Admin", login: "smoke@labreport.local", password: "correct horse battery 42" };
 
 let passed = 0;
 let failed = 0;
@@ -60,13 +59,45 @@ try {
   const began = Date.now();
   let app = await start();
   check("it starts from nothing and says where it can be opened", /^http:\/\/127\.0\.0\.1:\d+$/.test(app.url), `${Math.round((Date.now() - began) / 1000)} s, ${app.url}`);
-  check("a new one asks to be set up", (await needsSetup(app.url)) === true);
-  const made = await fetch(`${app.url}/api/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(ADMIN) });
-  const cookie = (made.headers.getSetCookie?.() ?? []).map((one) => one.split(";")[0]).join("; ");
-  check("the first administrator is created and signed in", made.status === 200 && cookie.length > 0, `status ${made.status}`);
+  check("a new installation opens without account setup", (await needsSetup(app.url)) === false);
+  const cookie = "";
+  const home = await fetch(app.url);
+  check("the home page opens without signing in", home.ok && (await home.text()).includes("Your workspace"));
   const lab = await fetch(`${app.url}/api/mutate`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ action: "lab.create", requestId: crypto.randomUUID(), payload: { name: "Smoke Lab" } }) });
   check("a record is saved", lab.status === 200, `status ${lab.status}`);
+  const saved = await lab.json() as { lab?: { id: string } };
+  const labId = saved.lab?.id;
+  if (!labId) throw new Error("The test lab was not returned.");
   check("it listens on this computer only", new URL(app.url).hostname === "127.0.0.1");
+
+  // Exercise dynamic report/worker dependencies below from
+  // the actual package: a server that merely starts can still be missing these files.
+  for (const format of ["xlsx", "pdf"] as const) {
+    const report = await fetch(`${app.url}/api/reports/period/export?lab=${labId}&from=2026-09-01&to=2026-09-30&format=${format}`, { headers: { cookie } });
+    const bytes = Buffer.from(await report.arrayBuffer());
+    check(`${format.toUpperCase()} reports work in the package`, report.ok && bytes.subarray(0, format === "pdf" ? 5 : 2).toString() === (format === "pdf" ? "%PDF-" : "PK"), `status ${report.status}, ${bytes.length} bytes`);
+  }
+  const template = await fetch(`${app.url}/api/workbook-template?week=2026-09-18&lab=${labId}`, { headers: { cookie } });
+  if (!template.ok) throw new Error(`Workbook template failed: ${template.status}`);
+  const upload = new FormData();
+  upload.set("file", new Blob([await template.arrayBuffer()]), "smoke.xlsx");
+  upload.set("purpose", "import");
+  const uploaded = await fetch(`${app.url}/api/files`, { method: "POST", headers: { cookie }, body: upload });
+  const stored = await uploaded.json() as { file?: { id: string } };
+  if (!stored.file?.id) throw new Error(`Workbook upload failed: ${uploaded.status}`);
+  const jobResponse = await fetch(`${app.url}/api/mutate`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ action: "job.start", requestId: crypto.randomUUID(), payload: { kind: "workbook.read", payload: { fileId: stored.file.id } } }) });
+  const startedJob = await jobResponse.json() as { job?: { id: string } };
+  if (!startedJob.job?.id) throw new Error(`Workbook reader failed to start: ${jobResponse.status}`);
+  let job: { status?: string; error?: unknown } = {};
+  const jobDeadline = Date.now() + 60_000;
+  do {
+    const result = await fetch(`${app.url}/api/jobs/${startedJob.job.id}`, { headers: { cookie } });
+    const body = await result.json() as { job: typeof job };
+    job = body.job;
+    if (["done", "failed", "cancelled"].includes(job.status ?? "")) break;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  } while (Date.now() < jobDeadline);
+  check("uploaded Excel workbooks are read by the packaged worker", job.status === "done", JSON.stringify(job.error ?? job.status));
 
   // 2. a backup while it is open
   const backupFolder = path.join(data, "my-backup");
@@ -82,7 +113,7 @@ try {
   app = await start();
   check("opened again, the records are still there", (await needsSetup(app.url)) === false);
   const second = await fetch(`${app.url}/api/mutate`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ action: "lab.create", requestId: crypto.randomUUID(), payload: { name: "Made after the backup" } }) });
-  check("and the sign-in from before still works", second.status === 200, `status ${second.status}`);
+  check("and changes still work without signing in", second.status === 200, `status ${second.status}`);
 
   // 5. the window going away without a word (its input closes) also stops everything
   app.child.stdin.end();

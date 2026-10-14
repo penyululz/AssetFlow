@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
+  // Ship only the files used by the production server, not the build/test toolchain.
+  output: "standalone",
   poweredByHeader: false,
   // Native and server-only packages stay out of the bundle.
   serverExternalPackages: ["pg", "@node-rs/argon2", "exceljs", "pdfkit"],

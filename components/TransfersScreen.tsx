@@ -29,8 +29,8 @@ const STATUS: Record<TransferOrder["status"], { label: string; icon: IconName; t
 const amount = (quantity: number, unit: string | null) => (unit ? `${quantity} ${unit}` : String(quantity));
 
 const RESOLUTION_LABEL: Record<TransferOrder["resolutions"][number]["kind"], { choice: string; done: string; help: string }> = {
-  returned_to_sender: { choice: "Returned to the sending lab", done: "returned to the sending lab", help: "They are physically back. They go back on the sending lab's records." },
-  never_dispatched: { choice: "Never left the sending lab", done: "never dispatched", help: "They were never sent. This corrects the dispatch; it is not a return." },
+  returned_to_sender: { choice: "Returned to the sending site", done: "returned to the sending site", help: "They are physically back. They go back on the sending site's records." },
+  never_dispatched: { choice: "Never left the sending site", done: "never dispatched", help: "They were never sent. This corrects the dispatch; it is not a return." },
   reported_lost: { choice: "Report as lost", done: "reported lost", help: "Records the report. The units stay held until an administrator decides." },
   written_off: { choice: "Write off as a confirmed loss", done: "written off as lost", help: "Removes the units from the organisation's records for good. Administrators only." },
 };
@@ -87,7 +87,7 @@ export function TransfersScreen() {
       <header className="page-head">
         <div>
           <h1>Transfers</h1>
-          <p className="muted">Send items to another lab. They count for the destination only once someone there receives them.</p>
+          <p className="muted">Send items to another site. They count for the destination only once someone there receives them.</p>
         </div>
         <button type="button" className="button primary" onClick={() => setCreating(true)} disabled={!canWrite}>
           <Icon name="plus" /> New transfer
@@ -178,8 +178,8 @@ export function TransfersScreen() {
                   <p className={closed ? "notice" : "notice plain"} data-testid="unresolved-note">
                     <Icon name={closed ? "warning" : "move"} />
                     {closed
-                      ? `${unresolvedTotal} ${unresolvedTotal === 1 ? "unit is" : "units are"} unaccounted for. They are held: not available to either lab until someone records what happened.`
-                      : `${unresolvedTotal} ${unresolvedTotal === 1 ? "unit is" : "units are"} on the way and not available to either lab yet.`}
+                      ? `${unresolvedTotal} ${unresolvedTotal === 1 ? "unit is" : "units are"} unaccounted for. They are held: not available to either site until someone records what happened.`
+                      : `${unresolvedTotal} ${unresolvedTotal === 1 ? "unit is" : "units are"} on the way and not available to either site yet.`}
                   </p>
                 )}
                 {order.legacyRestored && (
@@ -347,8 +347,8 @@ function FinishForm({ order, mode, onDone, onCancel, onStale }: { order: Transfe
       <h3>{mode === "close" ? "Close this transfer" : "Cancel: nothing was sent"}</h3>
       <p className="muted">
         {mode === "close"
-          ? "Closing does not change any stock. Whatever has not arrived stays unaccounted for and is held, not available to either lab, until someone records what happened to it."
-          : "Use this only if the items never left. Everything on the transfer goes back on the sending lab's records as never dispatched."}
+          ? "Closing does not change any stock. Whatever has not arrived stays unaccounted for and is held, not available to either site, until someone records what happened to it."
+          : "Use this only if the items never left. Everything on the transfer goes back on the sending site's records as never dispatched."}
       </p>
       <div className="field">
         <label className="label" htmlFor={id}>
@@ -550,7 +550,7 @@ function NewTransferPanel({ destinations, onClose, onSent }: { destinations: Lab
                 aria-invalid={Boolean(issue("fromLabId"))}
                 autoFocus
               >
-                <option value="">Choose a lab</option>
+                <option value="">Choose a site</option>
                 {labs.map((lab) => (
                   <option key={lab.id} value={lab.id}>
                     {lab.code} – {lab.name}
@@ -564,7 +564,7 @@ function NewTransferPanel({ destinations, onClose, onSent }: { destinations: Lab
                 To
               </label>
               <select id="transfer-to" value={toLabId} onChange={(event) => setToLabId(event.target.value)} aria-invalid={Boolean(issue("toLabId"))}>
-                <option value="">Choose a lab</option>
+                <option value="">Choose a site</option>
                 {destinations
                   .filter((lab) => lab.id !== fromLabId)
                   .map((lab) => (
@@ -615,7 +615,7 @@ function NewTransferPanel({ destinations, onClose, onSent }: { destinations: Lab
           {fromLabId && (
             <div className="field">
               <label className="label" htmlFor="transfer-find">
-                Find items in the sending lab
+                Find items in the sending site
               </label>
               <input id="transfer-find" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, tag or serial" autoComplete="off" />
               <ul className="pick-results" aria-label="Items you can add">

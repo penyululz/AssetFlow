@@ -126,7 +126,7 @@ export const runItemRestore = (tx: Tx, actor: Actor, input: ItemIdInput) => setA
 const transferShape = z.object({
   id: z.uuid("That item no longer exists."),
   expectedVersion: z.number("The page is out of date. Reload and try again.").int(),
-  toLabId: z.uuid("Choose the lab to move it to."),
+  toLabId: z.uuid("Choose the site to move it to."),
   note: z.preprocess((value) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") || undefined : (value ?? undefined)), z.string().max(300, "Use 300 characters or fewer.").optional()),
 });
 export type ItemTransferInput = z.infer<typeof transferShape>;
@@ -141,9 +141,9 @@ export async function runItemTransfer(tx: Tx, actor: Actor, input: ItemTransferI
   await partsGuard(tx);
   const current = await lockItem(tx, input.id);
   await requireLabWrite(tx, actor, current.lab_id);
-  if (current.lab_id === input.toLabId) throw validation([{ path: "toLabId", message: "The item is already in that lab." }]);
+  if (current.lab_id === input.toLabId) throw validation([{ path: "toLabId", message: "The item is already in that site." }]);
   const target = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${input.toLabId}`))[0];
-  if (!target || target.archived) throw validation([{ path: "toLabId", message: "Choose a lab that is in use." }]);
+  if (!target || target.archived) throw validation([{ path: "toLabId", message: "Choose a site that is in use." }]);
   await requireLabWrite(tx, actor, input.toLabId);
   if (current.version !== input.expectedVersion) throw versionConflict("item");
   if (current.archived) throw conflict("ARCHIVED", "This item is archived. Restore it before moving it.");

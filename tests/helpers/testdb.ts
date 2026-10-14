@@ -130,7 +130,7 @@ export async function addLab(t: TestDb, name: string) {
   return mutate<{ lab: { id: string; code: string; name: string } }>(t.db, t.admin, "lab.create", { name });
 }
 
-export async function addUser(t: TestDb, role: "technician" | "approver" | "administrator", name: string, labIds: string[] = []) {
+export async function addUser(t: TestDb, role: "technician" | "approver" | "administrator" | "requester", name: string, labIds: string[] = []) {
   const login = `${name.toLowerCase().replace(/\s+/g, ".")}@labreport.local`;
   const created = await mutate<{ user: { id: string } }>(t.db, t.admin, "user.create", {
     name,

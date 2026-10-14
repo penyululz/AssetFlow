@@ -9,10 +9,11 @@
 import { sql, type SQL } from "drizzle-orm";
 import { TERMINAL } from "@/lib/domain/work-status";
 import { todayIn } from "@/lib/domain/weeks";
-import { visibleLabs } from "./access";
+import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { getSettings } from "./settings";
+import { ticketCounts } from "./tickets";
 
 export type AttentionLine = {
   key: string;
@@ -27,8 +28,30 @@ export type AttentionLine = {
 
 /** Everything in the person's labs that is waiting for someone, with a link to the list that shows it. Only non-zero lines. */
 export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
+  // Tickets first, for everyone, counted the same way the ticket queues count them.
+  const tickets = await ticketLines(tx, actor);
+  // A requester's account is told about its tickets and nothing about inventory, work or stock.
+  if (actor.role === "requester") return tickets;
+  return [...tickets, ...(await assetAttention(tx, actor))];
+}
+
+async function ticketLines(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
+  const counts = await ticketCounts(tx, actor);
+  const lines: AttentionLine[] = [];
+  const add = (key: string, count: number, label: string, href: string, tone: AttentionLine["tone"]) => count > 0 && lines.push({ key, count, label, href, tone });
+  if (counts.support) {
+    add("tickets_overdue", counts.overdue, "open tickets past their due date", "/tickets?view=overdue", "bad");
+    add("tickets_unassigned", counts.unassigned, "open tickets not yet given to anyone", "/tickets?view=unassigned", "warn");
+    add("tickets_assigned", counts.assigned, "open tickets assigned to you", "/tickets?view=assigned", "info");
+  }
+  const toConfirm = Number(rows<{ n: number }>(await tx.execute(sql`select count(*)::int as n from tickets where requester_id = ${actor.id} and status = 'resolved'`))[0]?.n ?? 0);
+  add("tickets_confirm", toConfirm, "of your tickets resolved and waiting for you to confirm", "/tickets?view=mine&status=resolved", "info");
+  return lines;
+}
+
+async function assetAttention(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
   const labs = (await visibleLabs(tx, actor)).map((lab) => lab.id);
-  const all = actor.role !== "technician";
+  const all = seesAllSites(actor);
   if (!all && labs.length === 0) return mine(tx, actor);
   const inLabs = (column: string): SQL => (all ? sql`true` : sql`${sql.raw(column)} in (${sql.join(labs.map((id) => sql`${id}::uuid`), sql`, `)})`);
   const today = todayIn();

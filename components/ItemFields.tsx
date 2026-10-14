@@ -164,14 +164,14 @@ export function OptionalFields({
       <ClassificationFields productTypeId={values.productTypeId} onChange={(productTypeId) => onChange({ productTypeId })} fieldId={fieldId} error={issueFor("productTypeId")} />
       <CustomFieldInputs productTypeId={values.productTypeId} values={values.custom} onChange={(custom) => onChange({ custom })} fieldId={fieldId} issueFor={issueFor} />
       <TextField id={fieldId("tag")} label="Tag" hint={tagHint} mono value={values.tag} onChange={(tag) => onChange({ tag })} error={issueFor("tag")} />
-      <TextField id={fieldId("location")} label="Location" hint="Where in the lab, for example Row A or the store cupboard." value={values.location} onChange={(location) => onChange({ location })} error={issueFor("location")} />
+      <TextField id={fieldId("location")} label="Location" hint="Where at the site, for example Row A or the store cupboard." value={values.location} onChange={(location) => onChange({ location })} error={issueFor("location")} />
       <TextField id={fieldId("model")} label="Model" value={values.model} onChange={(model) => onChange({ model })} error={issueFor("model")} />
       <TextField id={fieldId("serial")} label="Serial number" value={values.serial} onChange={(next) => onChange({ serial: next })} error={issueFor("serial")} notice={notice("serial")} />
       <TextField id={fieldId("purchaseDate")} label="Purchase date" type="date" value={values.purchaseDate} onChange={(purchaseDate) => onChange({ purchaseDate })} error={issueFor("purchaseDate")} />
       <TextField id={fieldId("ipAddress")} label="IP address" hint="IPv4 or IPv6, for example 10.1.2.30." value={values.ipAddress} onChange={(next) => onChange({ ipAddress: next })} error={issueFor("ipAddress")} notice={notice("ipAddress")} />
       <TextField id={fieldId("anydeskId")} label="AnyDesk ID" hint="The number shown in AnyDesk on that computer." value={values.anydeskId} onChange={(next) => onChange({ anydeskId: next })} error={issueFor("anydeskId")} notice={notice("anydeskId")} />
-      <TextField id={fieldId("teachingUse")} label="Teaching use" hint="For example Year 2 networking practicals." value={values.teachingUse} onChange={(teachingUse) => onChange({ teachingUse })} error={issueFor("teachingUse")} />
-      <TextField id={fieldId("coreRole")} label="Core-system role" hint="For example network switch, UPS or instructor PC." value={values.coreRole} onChange={(coreRole) => onChange({ coreRole })} error={issueFor("coreRole")} />
+      <TextField id={fieldId("teachingUse")} label="Teaching use" hint="For example staff training sessions." value={values.teachingUse} onChange={(teachingUse) => onChange({ teachingUse })} error={issueFor("teachingUse")} />
+      <TextField id={fieldId("coreRole")} label="Core-system role" hint="For example network switch, UPS or file server." value={values.coreRole} onChange={(coreRole) => onChange({ coreRole })} error={issueFor("coreRole")} />
       {showSpecs ? (
         <fieldset className="field">
           <legend className="label">Computer specifications</legend>

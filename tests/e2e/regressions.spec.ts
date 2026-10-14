@@ -118,7 +118,7 @@ test("R4: when even the follow-up check fails, Retry resends the same request an
   await page.getByLabel("Item name").fill(name);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
 
-  await expect(page.getByTestId("error-summary")).toContainText("Asset Management did not answer. Your item is not lost.");
+  await expect(page.getByTestId("error-summary")).toContainText("AssetFlow did not answer. Your item is not lost.");
   await expect(page.getByTestId("saved-note")).toHaveCount(0);
   await expect(page.getByLabel("Item name")).toHaveValue(name);
   expect(await itemCount(name)).toBe(1); // it was in fact saved; the page must not create a second one
@@ -194,20 +194,20 @@ test("R7: a technician with no labs is told who can fix it, and the administrato
 
   await signIn(page, tech.login, tech.password);
   await expect(page.getByRole("button", { name: "Add item", exact: true })).toBeDisabled();
-  await expect(page.getByTestId("add-item-why")).toHaveText(`You have no lab assigned. ${ADMIN.name} can assign you.`);
+  await expect(page.getByTestId("add-item-why")).toHaveText(`You have no site assigned. ${ADMIN.name} can assign you.`);
 
   const adminContext = await browser.newContext({ baseURL, viewport: page.viewportSize() });
   const adminPage = await adminContext.newPage();
   await signIn(adminPage, ADMIN.login, ADMIN.password);
   await expect(adminPage.getByTestId("no-labs-flag")).toContainText(tech.name);
-  await adminPage.getByTestId("no-labs-flag").getByRole("link", { name: "Assign labs" }).click();
+  await adminPage.getByTestId("no-labs-flag").getByRole("link", { name: "Assign sites" }).click();
   const card = adminPage.getByTestId("users").locator("li", { hasText: tech.name });
-  await expect(card.getByTestId("needs-labs")).toContainText("Technician has no labs");
+  await expect(card.getByTestId("needs-labs")).toContainText("Technician has no sites");
 
   // One click opens the assignment, one tick and one save fix it.
-  await card.getByRole("button", { name: "Assign labs" }).click();
+  await card.getByRole("button", { name: "Assign sites" }).click();
   await card.getByLabel(new RegExp(lab.name)).check();
-  await card.getByRole("button", { name: "Save labs" }).click();
+  await card.getByRole("button", { name: "Save sites" }).click();
   await expect(card.getByTestId("needs-labs")).toHaveCount(0);
   await adminContext.close();
 
@@ -241,7 +241,7 @@ test("R8: an unexpected server error is HTTP 500 with a plain message and a refe
   const raw = await response.text();
   const body = JSON.parse(raw) as { error: string; code: string; refId: string; issues: unknown[] };
   expect(body.code).toBe("INTERNAL");
-  expect(body.error).toBe("Something went wrong in Asset Management. Your entries are kept. Try again.");
+  expect(body.error).toBe("Something went wrong in AssetFlow. Your entries are kept. Try again.");
   expect(body.refId).toMatch(/^ERR-[0-9A-F]{6}$/);
   expect(raw).not.toMatch(/permission denied|insert into|select |\bat \w+ \(|node_modules|\.ts:|\.js:/i);
 

@@ -78,7 +78,7 @@ export function ReferenceScreen() {
       <header className="page-head">
         <div>
           <h1>Reference data</h1>
-          <p className="muted">The lists of choices used across Asset Management. Renaming or archiving a choice never breaks the records that use it.</p>
+          <p className="muted">The lists of choices used across AssetFlow. Renaming or archiving a choice never breaks the records that use it.</p>
         </div>
         <button type="button" className="button primary" onClick={() => setAdding(true)} aria-expanded={adding}>
           <Icon name="plus" /> Add a choice

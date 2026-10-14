@@ -14,7 +14,7 @@ export type HomeSummary = {
   labItemCounts: Record<string, number>;
   canAddItems: boolean;
   /** Why Add item is unavailable, when it is. */
-  addItemBlock: null | "technician-no-labs" | "approver-read-only";
+  addItemBlock: null | "technician-no-labs" | "approver-read-only" | "requester";
   administrators: string[];
   /** Administrators only: technicians who cannot work yet because no lab is assigned. */
   techniciansWithoutLabs: { id: string; name: string }[];
@@ -36,7 +36,7 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
   const labs = await visibleLabs(db, actor);
   const administrators = await administratorNames(db);
   const techniciansWithoutLabs =
-    actor.role === "administrator"
+    actor.role === "administrator" && !actor.localWorkspace
       ? rows<{ id: string; name: string }>(
           await db.execute(sql`
             select u.id, u.name from users u
@@ -46,8 +46,15 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
         )
       : [];
   const addItemBlock =
-    actor.role === "approver" ? "approver-read-only" : actor.role === "technician" && labs.length === 0 ? "technician-no-labs" : null;
-  const page = await listInventory(db, actor, { limit: 5 });
+    actor.role === "requester" ? "requester" : actor.role === "approver" ? "approver-read-only" : actor.role === "technician" && labs.length === 0 ? "technician-no-labs" : null;
+  // A requester's account reads no inventory at all: the sites it may report against are named, nothing in them is listed.
+  const page = actor.role === "requester" ? { items: [], changeCursor: 0 } : await listInventory(db, actor, { limit: 5 });
+  if (actor.role === "requester") {
+    return {
+      weeks: {}, stats: { equipment: 0, tools: 0, supplies: 0, labs: labs.length, staff: null }, activity: [], user: actor, labs, labItemCounts: {},
+      canAddItems: false, addItemBlock, administrators, techniciansWithoutLabs: [], recentItems: [], lastUsed: null, changeCursor: 0, settings: await getSettings(db),
+    };
+  }
   const counts = labs.length
     ? rows<{ lab_id: string; n: string }>(
         await db.execute(sql`select lab_id, count(*) as n from items where archived_at is null and lifecycle = 'active' and lab_id in (${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)}) group by lab_id`),
@@ -62,7 +69,7 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
     : [];
   const countOf = (kind: Kind) => Number(kinds.find((row) => row.kind === kind)?.n ?? 0);
   const staff =
-    actor.role === "administrator" ? Number(rows<{ n: string }>(await db.execute(sql`select count(*) as n from users where active`))[0]?.n ?? 0) : null;
+    actor.role === "administrator" && !actor.localWorkspace ? Number(rows<{ n: string }>(await db.execute(sql`select count(*) as n from users where active`))[0]?.n ?? 0) : null;
   const activity = labList
     ? rows<HomeSummary["activity"][number]>(
         await db.execute(sql`

@@ -84,7 +84,7 @@ export function ChecklistsScreen() {
                   <Icon name="pencil" size={16} /> Edit as a new version
                 </button>
               </div>
-              <p className="muted">{template.lab ? `Used by ${template.lab}` : "Used by every lab that has no checklist of its own"}</p>
+              <p className="muted">{template.lab ? `Used by ${template.lab}` : "Used by every site that has no checklist of its own"}</p>
               <ol className="bullets numbered">
                 {template.items.map((item) => (
                   <li key={item.key}>
@@ -104,7 +104,7 @@ function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: st
   const shell = useShell();
   const key = `checklist:${from?.id ?? "new"}`;
   const kept = useKept(shell.user.id, key, {
-    name: from?.name ?? "Weekly lab checklist",
+    name: from?.name ?? "Weekly site checklist",
     lab: labId,
     lines: (from ? from.items.map((item) => ({ text: item.text, required: item.required })) : [{ text: "", required: true }]) as Line[],
   });
@@ -144,7 +144,7 @@ function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: st
             Used by
           </label>
           <select id="checklist-lab" value={lab} onChange={(event) => setLab(event.target.value)} disabled={Boolean(from)}>
-            <option value="">Every lab without its own checklist</option>
+            <option value="">Every site without its own checklist</option>
             {labs.map((entry) => (
               <option key={entry.id} value={entry.id}>
                 {entry.code} – {entry.name}

@@ -3,8 +3,13 @@ import { tidyName } from "@/lib/domain/names";
 import { hashPassword, passwordIssue } from "./auth";
 import { rows, type Db } from "./db";
 import { conflict, validation, type Issue } from "./errors";
+import { accountsRequired, localWorkspaceActor } from "./local-workspace";
 
 export async function needsSetup(db: Db): Promise<boolean> {
+  if (!accountsRequired()) {
+    await localWorkspaceActor(db);
+    return false;
+  }
   const found = rows<{ n: string }>(await db.execute(sql`select count(*) as n from users`))[0];
   return Number(found?.n ?? 0) === 0;
 }

@@ -9,7 +9,7 @@ $env:Path = "$PWD\.tools\node;$env:Path"
 npm ci
 npx tsx scripts/package.ts                      # builds the application and the engine, stages them with their runtimes
 cd desktop; npm ci; npx electron-builder --win nsis --x64; cd ..
-# the installer is dist\installer\Asset-Management-Setup-<version>.exe
+# the installer is dist\installer\AssetFlow-Setup-<version>.exe
 ```
 
 ## Tools
@@ -41,12 +41,15 @@ npm run dev        # http://localhost:3000
 
 The development cluster listens on `127.0.0.1` with generated passwords and never touches another PostgreSQL installation.
 
+The project opens directly into a local workspace by default. Development and production start scripts bind to `127.0.0.1`. To exercise the optional legacy staff-account workflow in a source server, explicitly set `AM_REQUIRE_LOGIN=1`; unit/API tests and the existing multi-user browser suites set it themselves. The desktop always uses the local workspace. `scripts/desktop-smoke.mjs` checks the actual packaged no-account UI, including old login/setup links redirecting home.
+
 ## Tests
 
 ```powershell
 npx tsc --noEmit                  # types
 npx tsx scripts/check-forms.ts    # every form has a submit button
 npx vitest run                    # unit, component and database tests
+npx playwright install chromium  # once, for browser tests on a new development machine
 npx playwright test               # browser tests (builds and starts the app itself)
 ```
 
@@ -80,7 +83,11 @@ npx tsx scripts/package.ts        # builds, then stages everything in dist/stage
 cd desktop; npm ci; npx electron-builder --win nsis --x64
 ```
 
-The installer appears in `dist/installer`. `scripts/package.ts` refuses to stage anything that looks private (`.env`, databases, keys, dumps).
+The installer appears in `dist/installer`. `scripts/package.ts` uses Next's standalone production output and separately traces the engine's external imports and the Excel worker. It does not reinstall the entire dependency tree. The compiler, browser-testing tools, development files and local uploads are not shipped. Staging refuses private files (`.env`, databases, keys, dumps) and checks that build/test tools have not reappeared.
+
+The packaged engine runs `server.js`; development builds can still use `next start`. Keep `output: "standalone"` in `next.config.ts` and the runtime-data tracing hint in `lib/server/files.ts`. The latter prevents uploads from being treated as deployment dependencies. `build:engine` writes an esbuild metadata file used to discover the engine's runtime imports.
+
+Before distributing an installer, run `scripts/standalone-smoke.ts` against the staged or unpacked application. It checks first setup, native password hashing, saving, PDF and Excel reports, the workbook reader worker, backup, restore, restart and clean shutdown. Run `node scripts/desktop-smoke.mjs` to check the actual packaged window's first setup, lab/item creation and shutdown against disposable records. Desktop lifecycle regressions are covered by `tests/unit/desktop.test.mjs`.
 
 To check a staged or packaged copy: `$env:AM_SMOKE_INSTALL = "$PWD\dist\stage\app"; npx tsx scripts/standalone-smoke.ts` (or `dist\installer\win-unpacked\resources\app`).
 

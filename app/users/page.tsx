@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export default async function UsersPage() {
   const summary = await pageSummary();
-  if (summary.user.role !== "administrator") redirect("/");
+  if (summary.user.role !== "administrator" || summary.user.localWorkspace) redirect("/");
   return (
     <AppShell summary={summary}>
       <UsersScreen />

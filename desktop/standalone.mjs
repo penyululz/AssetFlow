@@ -1,5 +1,5 @@
 /**
- * Asset Management as one program on one computer.
+ * AssetFlow as one program on one computer.
  *
  * Opening it starts the records' database and the application on this computer only (the host program's
  * "standalone" command), shows a small "starting" window, and then the application itself. Closing the window
@@ -31,6 +31,8 @@ let main = null;
 let splash = null;
 let quitting = false;
 let said = []; // the engine's last lines, for an error message
+const expectedStops = new WeakSet();
+let maintenance = false;
 
 /** Starts the engine. Resolves with the application's address once it can be opened. */
 function startEngine(onStatus) {
@@ -39,32 +41,40 @@ function startEngine(onStatus) {
   log.write(`\n--- started ${new Date().toISOString()} ---\n`);
   said = [];
   return new Promise((resolve, reject) => {
-    if (!existsSync(node) || !existsSync(cli)) return reject(new Error("Part of Asset Management is missing from this installation. Install it again."));
+    log.on("error", reject);
+    if (!existsSync(node) || !existsSync(cli)) {
+      log.end();
+      return reject(new Error("Part of AssetFlow is missing from this installation. Install it again."));
+    }
     const child = spawn(node, [cli, "standalone"], { env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     engine = child;
-    let buffer = "";
-    const take = (chunk) => {
-      log.write(chunk);
-      buffer += chunk.toString();
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        if (line.trim()) said = [...said.slice(-11), line.trim()];
-        if (line.startsWith("STATUS ")) onStatus(line.slice(7));
-        if (line.startsWith("READY ")) resolve(line.slice(6).trim());
-        if (line.startsWith("FAILED ")) reject(new Error(line.slice(7)));
-      }
+    // stdout carries the status protocol; stderr can arrive between fragments of a stdout line.
+    const take = () => {
+      let buffer = "";
+      return (chunk) => {
+        log.write(chunk);
+        buffer += chunk.toString();
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (line.trim()) said = [...said.slice(-11), line.trim()];
+          if (line.startsWith("STATUS ")) onStatus(line.slice(7));
+          if (line.startsWith("READY ")) resolve(line.slice(6).trim());
+          if (line.startsWith("FAILED ")) reject(new Error(line.slice(7)));
+        }
+      };
     };
-    child.stdout.on("data", take);
-    child.stderr.on("data", take);
+    child.stdout.on("data", take());
+    child.stderr.on("data", take());
+    child.stdin.on("error", () => undefined); // a process that just exited can close its pipe before stop is written
     child.on("error", (error) => reject(error));
     child.on("exit", (code) => {
       log.end(`--- ended (${code}) ${new Date().toISOString()} ---\n`);
       if (engine === child) engine = null;
       reject(new Error(said.filter((line) => !/^(STATUS|READY) /.test(line)).slice(-4).join("\n") || `It stopped while starting (code ${code}).`));
       // Stopping by itself after it was ready: the window has nothing behind it any more.
-      if (!quitting && origin && main && !main.isDestroyed()) {
-        void dialog.showMessageBox(main, { type: "error", message: "Asset Management has stopped.", detail: "Its records are safe. Close this window and open Asset Management again." });
+      if (!expectedStops.has(child) && !quitting && origin && main && !main.isDestroyed()) {
+        void dialog.showMessageBox(main, { type: "error", message: "AssetFlow has stopped.", detail: "Its records are safe. Close this window and open AssetFlow again." });
       }
     });
   });
@@ -74,6 +84,7 @@ function startEngine(onStatus) {
 function stopEngine() {
   const child = engine;
   if (!child) return Promise.resolve();
+  expectedStops.add(child);
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       child.kill(); // its input closing makes it stop too; this is the last resort
@@ -104,7 +115,7 @@ function runCommand(args) {
 }
 
 function showSplash() {
-  splash = new BrowserWindow({ width: 460, height: 260, resizable: false, minimizable: false, maximizable: false, title: "Asset Management", autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  splash = new BrowserWindow({ width: 460, height: 260, resizable: false, minimizable: false, maximizable: false, title: "AssetFlow", autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   splash.setMenu(null);
   void splash.loadFile(path.join(import.meta.dirname, "ui", "starting.html"));
   splash.on("closed", () => {
@@ -118,7 +129,8 @@ const status = (text) => {
 };
 
 function showMain() {
-  main = new BrowserWindow({ width: 1320, height: 880, minWidth: 360, minHeight: 480, title: "Asset Management", autoHideMenuBar: false, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  if (quitting) return;
+  main = new BrowserWindow({ width: 1320, height: 880, minWidth: 360, minHeight: 480, title: "AssetFlow", autoHideMenuBar: false, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   const stay = (target) => {
     try {
       return new URL(target).origin === origin;
@@ -170,7 +182,7 @@ async function restoreBackup() {
   if (chosen.canceled || !chosen.filePaths[0]) return;
   const sure = await dialog.showMessageBox(main, {
     type: "warning", message: "Replace the records with this backup?",
-    detail: `${chosen.filePaths[0]}\n\nEverything entered since that backup was made will no longer be shown. What is here now is not deleted: it is kept beside the restored records and can be brought back by someone who knows the database.\n\nAsset Management will close and open again.`,
+    detail: `${chosen.filePaths[0]}\n\nEverything entered since that backup was made will no longer be shown. What is here now is not deleted: it is kept beside the restored records and can be brought back by someone who knows the database.\n\nAssetFlow will close and open again.`,
     buttons: ["Cancel", "Replace with the backup"], defaultId: 0, cancelId: 0,
   });
   if (sure.response !== 1) return;
@@ -182,13 +194,28 @@ async function restoreBackup() {
   try {
     origin = await startEngine(status);
   } catch (error) {
-    await dialog.showMessageBox({ type: "error", message: "Asset Management could not be started again.", detail: String(error.message ?? error) });
+    await dialog.showMessageBox({ type: "error", message: "AssetFlow could not be started again.", detail: String(error.message ?? error) });
     return quit();
   }
   await main.loadURL(origin);
+  if (quitting) return;
   main.show();
   if (splash && !splash.isDestroyed()) splash.destroy();
   void dialog.showMessageBox(main, result.ok ? { type: "info", message: "The backup has been put back.", detail: result.output } : { type: "error", message: "The backup was not put back.", detail: `${result.output || ""}\n\nThe records are as they were before.`.trim() });
+}
+
+async function maintain(work) {
+  if (maintenance || quitting || !origin) return;
+  maintenance = true;
+  setMenu();
+  try {
+    await work();
+  } catch (error) {
+    if (!quitting) await dialog.showMessageBox({ type: "error", message: "The operation could not be completed.", detail: String(error.message ?? error) });
+  } finally {
+    maintenance = false;
+    setMenu();
+  }
 }
 
 function setMenu() {
@@ -197,17 +224,17 @@ function setMenu() {
       {
         label: "File",
         submenu: [
-          { label: "Back up the records…", click: () => void backUp() },
-          { label: "Put a backup back…", click: () => void restoreBackup() },
+          { label: "Back up the records…", enabled: !!origin && !maintenance, click: () => void maintain(backUp) },
+          { label: "Put a backup back…", enabled: !!origin && !maintenance, click: () => void maintain(restoreBackup) },
           { type: "separator" },
           { label: "Open the backups folder", click: () => (mkdirSync(backupsFolder(), { recursive: true }), void shell.openPath(backupsFolder())) },
           { label: "Open the records folder", click: () => void shell.openPath(dataDir) },
           { type: "separator" },
-          { label: "Close Asset Management", accelerator: "Alt+F4", click: () => void quit() },
+          { label: "Close AssetFlow", accelerator: "Alt+F4", click: () => void quit() },
         ],
       },
       { label: "View", submenu: [{ role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
-      { label: "Help", submenu: [{ label: `Asset Management ${app.getVersion()}`, enabled: false }, { label: "Works offline: nothing is sent to or fetched from any network.", enabled: false }] },
+      { label: "Help", submenu: [{ label: `AssetFlow ${app.getVersion()}`, enabled: false }, { label: "Works offline: nothing is sent to or fetched from any network.", enabled: false }] },
     ]),
   );
 }
@@ -224,6 +251,12 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.on("window-all-closed", () => undefined); // closing is decided by quit(), which stops the engine first
+  app.on("before-quit", (event) => {
+    if (!quitting) {
+      event.preventDefault();
+      void quit();
+    }
+  });
   void app.whenReady().then(async () => {
     // The one rule that makes "offline" a fact and not a habit: this program's windows may load pages of this
     // program (its own files, and the application on this computer) and nothing else. A request to any other
@@ -245,9 +278,12 @@ if (!app.requestSingleInstanceLock()) {
     try {
       origin = await startEngine(status);
     } catch (error) {
-      await dialog.showMessageBox({ type: "error", message: "Asset Management could not be started.", detail: `${String(error.message ?? error)}\n\nThe full log is in ${path.join(dataDir, "logs", "standalone.log")}.` });
+      await dialog.showMessageBox({ type: "error", message: "AssetFlow could not be started.", detail: `${String(error.message ?? error)}\n\nThe full log is in ${path.join(dataDir, "logs", "standalone.log")}.` });
       return quit();
     }
-    showMain();
+    if (!quitting) {
+      setMenu();
+      showMain();
+    }
   });
 }

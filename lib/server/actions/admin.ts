@@ -17,7 +17,7 @@ export function parseLabCreate(payload: unknown): LabCreateInput {
   const name = tidyName(typeof source.name === "string" ? source.name : "");
   const location = tidyName(typeof source.location === "string" ? source.location : "") || null;
   const issues: Issue[] = [];
-  if (!name) issues.push({ path: "name", message: "Enter the lab name." });
+  if (!name) issues.push({ path: "name", message: "Enter the site name." });
   else if (name.length > 80) issues.push({ path: "name", message: "Use 80 characters or fewer." });
   if (location && location.length > 120) issues.push({ path: "location", message: "Use 120 characters or fewer." });
   if (issues.length) throw validation(issues);
@@ -25,13 +25,13 @@ export function parseLabCreate(payload: unknown): LabCreateInput {
 }
 
 export async function runLabCreate(tx: Tx, actor: Actor, input: LabCreateInput): Promise<{ lab: LabRef }> {
-  requireAdministrator(actor, "create labs");
+  requireAdministrator(actor, "create sites");
   // Lab numbers are drawn one at a time so codes (L1, L2, …) never collide.
   await tx.execute(sql`select pg_advisory_xact_lock(3002)`);
   const taken = rows<{ id: string }>(await tx.execute(sql`select id from labs where lower(name) = lower(${input.name})`))[0];
   if (taken) {
-    throw conflict("DUPLICATE_LAB", `A lab named ${input.name} already exists.`, [
-      { path: "name", message: `A lab named ${input.name} already exists.` },
+    throw conflict("DUPLICATE_LAB", `A site named ${input.name} already exists.`, [
+      { path: "name", message: `A site named ${input.name} already exists.` },
     ]);
   }
   let number = Number(rows<{ n: string }>(await tx.execute(sql`select coalesce(max(number), 0) + 1 as n from labs`))[0]!.n);
@@ -59,8 +59,8 @@ export function parseUserCreate(payload: unknown): UserCreateInput {
   const issues: Issue[] = [];
   if (!name) issues.push({ path: "name", message: "Enter the person's name." });
   if (!/^\S+@\S+$/.test(login) || login.length > 120) issues.push({ path: "login", message: "Enter a login such as name@assets.local." });
-  if (role !== "administrator" && role !== "technician" && role !== "approver") {
-    issues.push({ path: "role", message: "Choose administrator, technician or approver." });
+  if (role !== "administrator" && role !== "technician" && role !== "approver" && role !== "requester") {
+    issues.push({ path: "role", message: "Choose administrator, technician, approver or requester." });
   }
   const weak = passwordIssue(source.temporaryPassword, "temporaryPassword");
   if (weak) issues.push(weak);
@@ -103,7 +103,7 @@ export function parseAssignmentSet(payload: unknown): AssignmentSetInput {
 }
 
 export async function runAssignmentSet(tx: Tx, actor: Actor, input: AssignmentSetInput) {
-  requireAdministrator(actor, "assign labs");
+  requireAdministrator(actor, "assign sites");
   const user = rows<{ id: string }>(await tx.execute(sql`select id from users where id = ${input.userId} for update`))[0];
   if (!user) throw notFound("That person no longer exists.");
   await tx.execute(sql`delete from lab_assignments where user_id = ${input.userId}`);
@@ -112,7 +112,7 @@ export async function runAssignmentSet(tx: Tx, actor: Actor, input: AssignmentSe
       await tx.execute(sql`insert into lab_assignments (user_id, lab_id) values (${input.userId}, ${labId})`);
     }
   } catch (error) {
-    if (pgCode(error).code === "23503") throw validation([{ path: "labIds", message: "One of those labs no longer exists." }]);
+    if (pgCode(error).code === "23503") throw validation([{ path: "labIds", message: "One of those sites no longer exists." }]);
     throw error;
   }
   await tx.execute(sql`
@@ -131,7 +131,7 @@ export function parseLabUpdate(payload: unknown): LabUpdateInput {
   const code = typeof source.code === "string" ? source.code.trim().toUpperCase() : "";
   const capacity = source.capacity === null || source.capacity === undefined || source.capacity === "" ? null : Number(source.capacity);
   const issues: Issue[] = [];
-  if (!isUuid(source.id)) issues.push({ path: "id", message: "That lab no longer exists." });
+  if (!isUuid(source.id)) issues.push({ path: "id", message: "That site no longer exists." });
   if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
   if (!/^[A-Z0-9]{1,8}$/.test(code)) issues.push({ path: "code", message: "Use 1 to 8 letters or digits, for example L2 or PHY." });
   if (capacity !== null && (!Number.isInteger(capacity) || capacity < 0 || capacity > 10_000)) {
@@ -147,11 +147,11 @@ const labResult = async (tx: Tx, id: string) =>
   )[0]!;
 
 export async function runLabUpdate(tx: Tx, actor: Actor, input: LabUpdateInput) {
-  requireAdministrator(actor, "edit labs");
+  requireAdministrator(actor, "edit sites");
   const current = rows<{ version: number }>(await tx.execute(sql`select version from labs where id = ${input.id} for update`))[0];
-  if (!current) throw notFound("That lab no longer exists.");
+  if (!current) throw notFound("That site no longer exists.");
   if (current.version !== input.expectedVersion) {
-    throw conflict("VERSION_CONFLICT", "Someone else changed this lab. Review the latest version before saving again.");
+    throw conflict("VERSION_CONFLICT", "Someone else changed this site. Review the latest version before saving again.");
   }
   for (const [path, column, value] of [
     ["name", sql`lower(name)`, input.name.toLowerCase()],
@@ -159,7 +159,7 @@ export async function runLabUpdate(tx: Tx, actor: Actor, input: LabUpdateInput) 
   ] as const) {
     const taken = rows(await tx.execute(sql`select 1 from labs where ${column} = ${value} and id <> ${input.id}`)).length > 0;
     if (taken) {
-      const message = path === "name" ? `A lab named ${input.name} already exists.` : `The code ${input.code} is used by another lab.`;
+      const message = path === "name" ? `A site named ${input.name} already exists.` : `The code ${input.code} is used by another site.`;
       throw conflict("DUPLICATE_LAB", message, [{ path, message }]);
     }
   }
@@ -178,9 +178,9 @@ export function parseId(payload: unknown): { id: string } {
 }
 
 async function setLabArchived(tx: Tx, actor: Actor, id: string, archived: boolean) {
-  requireAdministrator(actor, archived ? "archive labs" : "restore labs");
+  requireAdministrator(actor, archived ? "archive sites" : "restore sites");
   const current = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${id} for update`))[0];
-  if (!current) throw notFound("That lab no longer exists.");
+  if (!current) throw notFound("That site no longer exists.");
   if (current.archived !== archived) {
     await tx.execute(sql`update labs set archived_at = ${archived ? sql`now()` : sql`null`} where id = ${id}`);
     await tx.execute(sql`
@@ -203,8 +203,8 @@ export function parseUserUpdate(payload: unknown): UserUpdateInput {
   if (!isUuid(source.id)) issues.push({ path: "id", message: "That person no longer exists." });
   if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
   if (!name) issues.push({ path: "name", message: "Enter the person's name." });
-  if (source.role !== "administrator" && source.role !== "technician" && source.role !== "approver") {
-    issues.push({ path: "role", message: "Choose administrator, technician or approver." });
+  if (source.role !== "administrator" && source.role !== "technician" && source.role !== "approver" && source.role !== "requester") {
+    issues.push({ path: "role", message: "Choose administrator, technician, approver or requester." });
   }
   if (typeof source.active !== "boolean") issues.push({ path: "active", message: "Choose active or deactivated." });
   if (issues.length) throw validation(issues);

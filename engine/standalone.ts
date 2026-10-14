@@ -1,5 +1,5 @@
 /**
- * Asset Management as one program on one computer, for one person at a time.
+ * AssetFlow as one program on one computer, for one person at a time.
  *
  * Nothing here needs an administrator, a Windows service, a firewall rule or a certificate. When the program
  * is opened it starts its own database and the application, both listening on this computer only; when it is
@@ -105,7 +105,7 @@ export async function runStandalone() {
   const config = await prepare();
   say("STATUS Starting the database");
   startServer(config);
-  say("STATUS Starting Asset Management");
+  say("STATUS Starting AssetFlow");
   const app = runApp(config);
   let stopping = false;
   const stop = (code = 0) => {
@@ -136,7 +136,7 @@ export async function runStandalone() {
   while (!(await appReady(config.ports.app))) {
     if (stopping) return;
     if (Date.now() > end) {
-      say("FAILED Asset Management did not start within three minutes.");
+      say("FAILED AssetFlow did not start within three minutes.");
       return stop(1);
     }
     await new Promise((resolve) => setTimeout(resolve, 700));
@@ -147,26 +147,26 @@ export async function runStandalone() {
 const need = (): Settings => {
   useStandaloneFolder();
   const config = readSettings();
-  if (!config) throw new Error("Asset Management has not been started on this computer yet, so there is nothing here.");
+  if (!config) throw new Error("AssetFlow has not been started on this computer yet, so there is nothing here.");
   return config;
 };
 
-/** A backup into `folder`, which must not exist yet. Asset Management must be open (its database running). */
+/** A backup into `folder`, which must not exist yet. AssetFlow must be open (its database running). */
 export async function standaloneBackup(folder: string) {
   const config = need();
-  if (!isRunning()) throw new Error("Open Asset Management first: a backup is taken while it is running.");
+  if (!isRunning()) throw new Error("Open AssetFlow first: a backup is taken while it is running.");
   return backup(config, loadAdminSecrets(), undefined, folder);
 }
 
 /**
- * Puts a backup in place of the records. Asset Management must be closed.
+ * Puts a backup in place of the records. AssetFlow must be closed.
  * The records and uploaded files that were there are kept under another name (given back in the result), and
  * are put back exactly as they were if anything goes wrong.
  */
 export async function standaloneRestore(folder: string): Promise<{ madeAt: string; keptDatabase: string | null; keptFiles: string | null }> {
   const config = need();
   await verifyBackup(folder); // a damaged backup is refused before anything is touched
-  if (isRunning()) throw new Error("Close Asset Management first: a backup is restored while it is closed.");
+  if (isRunning()) throw new Error("Close AssetFlow first: a backup is restored while it is closed.");
   const secrets = loadAdminSecrets();
   const where = paths();
   const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);

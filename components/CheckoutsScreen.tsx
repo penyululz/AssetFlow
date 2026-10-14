@@ -109,7 +109,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
                   {entry.dueDate ? ` Due back ${formatDate(entry.dueDate)}.` : ""}
                 </p>
                 {open?.kind === "decline" && open.id === entry.id ? (
-                  <NoteForm formKey={`custody:decline:${entry.id}`} title={`You do not have ${entry.tag}, or it is wrong`} label="What is wrong?" hint="This tells the lab. The item stays recorded as out until the lab finds it and records its return, or accounts for it." button="Tell the lab" action="checkout.respond" payload={(note) => ({ id: entry.id, expectedVersion: entry.version, decision: "declined", note })} onCancel={() => setOpen(null)} onStale={load} onSaved={() => done(`The lab has been told. ${entry.tag} stays recorded as out until they sort it out.`)} />
+                  <NoteForm formKey={`custody:decline:${entry.id}`} title={`You do not have ${entry.tag}, or it is wrong`} label="What is wrong?" hint="This tells the site. The item stays recorded as out until the site finds it and records its return, or accounts for it." button="Tell the site" action="checkout.respond" payload={(note) => ({ id: entry.id, expectedVersion: entry.version, decision: "declined", note })} onCancel={() => setOpen(null)} onStale={load} onSaved={() => done(`The site has been told. ${entry.tag} stays recorded as out until they sort it out.`)} />
                 ) : (
                   <ConfirmButtons entry={entry} onDecline={() => setOpen({ kind: "decline", id: entry.id })} onStale={load} onSaved={() => done(`Confirmed that you have ${entry.tag}.`)} />
                 )}
@@ -130,7 +130,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
         </div>
         {item && data && (
           <p data-testid="custody-summary">
-            {out === 0 ? (item.quantity === 1 ? "In the lab: not checked out." : `All ${units(item.quantity)} are in the lab.`) : item.quantity === 1 ? "Checked out." : `${out} of ${units(item.quantity)} checked out; ${free} free.`}
+            {out === 0 ? (item.quantity === 1 ? "At the site: not checked out." : `All ${units(item.quantity)} are at the site.`) : item.quantity === 1 ? "Checked out." : `${out} of ${units(item.quantity)} checked out; ${free} free.`}
           </p>
         )}
         {!item && (
@@ -331,10 +331,11 @@ function ConfirmButtons({ entry, onDecline, onSaved, onStale }: { entry: Checkou
 }
 
 function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }: { item: Target; free: number; people: Person[]; request?: CheckoutRequest; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
-  const dueDays = useShell().summary.settings.checkoutDueDays;
+  const shell = useShell();
+  const dueDays = shell.summary.settings.checkoutDueDays;
   const form = useForm(`custody:handout:${item.id}:${request?.id ?? "new"}`, {
     quantity: Math.max(1, Math.min(free, request?.outstanding ?? 1)),
-    recipientKind: "user" as Checkout["recipientKind"],
+    recipientKind: (shell.user.localWorkspace && !request ? "person" : "user") as Checkout["recipientKind"],
     recipientUserId: request?.requesterId ?? "",
     recipientName: "",
     purpose: request?.purpose ?? "",
@@ -370,8 +371,8 @@ function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }
         <legend className="label">Who or where is it going?</legend>
         {(
           [
-            ["user", "A staff member"],
-            ["person", "Someone else"],
+            ...(!shell.user.localWorkspace ? [["user", "A staff member"] as const] : []),
+            ["person", shell.user.localWorkspace ? "A person" : "Someone else"],
             ["location", "A place"],
           ] as const
         ).map(([kind, label]) => (
@@ -417,7 +418,7 @@ function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }
           <input id="handout-due" type="date" value={value.dueDate} onChange={(event) => set({ dueDate: event.target.value })} />
         </div>
       </div>
-      {value.recipientKind === "user" && (
+      {value.recipientKind === "user" && !shell.user.localWorkspace && (
         <label className="choice">
           <input type="checkbox" checked={value.requireAcceptance} onChange={(event) => set({ requireAcceptance: event.target.checked })} />
           Ask them to confirm they have received it
@@ -507,7 +508,7 @@ function RequestForm({ item, onCancel, onSaved, onStale }: { item: Target; onCan
       }}
     >
       <h3>Request {item.name}</h3>
-      <p className="muted">A request asks the lab&apos;s staff for the item. It does not set anything aside.</p>
+      <p className="muted">A request asks the site&apos;s staff for the item. It does not set anything aside.</p>
       <div className="form-grid">
         {item.quantity > 1 && (
           <div className="field">
@@ -619,7 +620,7 @@ function RecoverForm({ entry, onCancel, onSaved, onStale }: { entry: Checkout; o
         </legend>
         <label>
           <input type="radio" name={id} checked={value.disposition === "found"} onChange={() => form.set({ ...value, disposition: "found" })} />
-          <span>Found: physically back in the lab</span>
+          <span>Found: physically back at the site</span>
         </label>
         <label>
           <input type="radio" name={id} checked={value.disposition === "lost"} onChange={() => form.set({ ...value, disposition: "lost" })} />
@@ -630,7 +631,7 @@ function RecoverForm({ entry, onCancel, onSaved, onStale }: { entry: Checkout; o
         {value.disposition === "lost"
           ? "The missing units are taken off the record now: a single item is marked lost, a group is reduced by the number missing. They cannot be handed out again."
           : value.disposition === "found"
-            ? "The units become available to hand out again. Choose this only if someone has seen them in the lab."
+            ? "The units become available to hand out again. Choose this only if someone has seen them at the site."
             : "Choose one. A note alone does not put anything back into use."}
       </p>
       <div className="field">

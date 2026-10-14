@@ -20,7 +20,7 @@ export class ApiError extends Error {
 /** The host did not answer, so whether the change was saved is not known. `confirmedNotSaved` is kept for older callers and is always false: the host cannot prove a negative. */
 export class NetworkError extends Error {
   constructor(readonly confirmedNotSaved: boolean) {
-    super("Asset Management did not answer.");
+    super("AssetFlow did not answer.");
   }
 }
 
@@ -84,7 +84,7 @@ async function send(method: "GET" | "POST", url: string, body: unknown, timeoutM
     throw new ApiError(
       response.status,
       info.code ?? "UNKNOWN",
-      info.error ?? "Something went wrong in Asset Management. Your entries are kept. Try again.",
+      info.error ?? "Something went wrong in AssetFlow. Your entries are kept. Try again.",
       info.refId ?? null,
       Array.isArray(info.issues) ? info.issues : [],
     );
@@ -125,7 +125,7 @@ export const newRequestId = () => crypto.randomUUID();
  * Sends a file to the host to keep. Keeping a file changes no record, so sending it twice does no harm;
  * the save that then names the file (attaching it, importing it) is an ordinary save with its own identity.
  */
-export async function upload(file: File, purpose: "assessment" | "import", labId?: string): Promise<{ id: string; name: string; mime: string; size: number }> {
+export async function upload(file: File, purpose: "assessment" | "import" | "ticket", labId?: string): Promise<{ id: string; name: string; mime: string; size: number }> {
   const form = new FormData();
   form.set("file", file);
   form.set("purpose", purpose);
@@ -134,7 +134,7 @@ export async function upload(file: File, purpose: "assessment" | "import", labId
   try {
     response = await fetch("/api/files", { method: "POST", body: form, credentials: "same-origin" });
   } catch {
-    throw new ApiError(0, "NETWORK", "The file could not be sent: Asset Management did not answer. Nothing was attached. Try again.", null, []);
+    throw new ApiError(0, "NETWORK", "The file could not be sent: AssetFlow did not answer. Nothing was attached. Try again.", null, []);
   }
   const body = (await response.json().catch(() => null)) as { file?: { id: string; name: string; mime: string; size: number }; error?: string; code?: string; issues?: { path: string; message: string }[] } | null;
   if (!response.ok || !body?.file) throw new ApiError(response.status, body?.code ?? "UPLOAD", body?.issues?.[0]?.message ?? body?.error ?? "The file could not be kept. Nothing was attached.", null, body?.issues ?? []);

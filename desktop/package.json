@@ -1,9 +1,9 @@
 {
   "name": "asset-management-desktop",
-  "productName": "Asset Management",
-  "version": "3.0.0",
-  "description": "Asset Management: lab assets, weekly checks and reports, on one computer",
-  "author": "Asset Management contributors",
+  "productName": "AssetFlow",
+  "version": "3.0.2",
+  "description": "AssetFlow: assets, weekly checks and reports, on one computer",
+  "author": "AssetFlow contributors",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -18,11 +18,11 @@
   },
   "build": {
     "appId": "org.assetmanagement.desktop",
-    "productName": "Asset Management",
+    "productName": "AssetFlow",
     "directories": { "output": "../dist/installer", "buildResources": "build" },
     "files": ["standalone.mjs", "ui/starting.html", "package.json"],
     "extraResources": [{ "from": "../dist/stage", "to": ".", "filter": ["app/**/*"] }],
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "win": { "icon": "build/icon.ico", "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {
       "oneClick": false,
       "perMachine": true,
@@ -30,8 +30,8 @@
       "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Asset Management",
-      "artifactName": "Asset-Management-Setup-${version}.exe"
+      "shortcutName": "AssetFlow",
+      "artifactName": "AssetFlow-Setup-${version}.exe"
     }
   }
 }

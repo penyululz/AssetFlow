@@ -14,18 +14,18 @@ It works the same with the network cable unplugged.
 ## Who can get at the records
 
 - **The Windows account that uses the program.** The records are in that account's own profile (`%LOCALAPPDATA%\AssetManagement`), which Windows keeps from other ordinary accounts. Administrators of the computer can read it, as they can read anything on the computer.
-- **Other programs running as the same Windows account** can reach the application's port while it is open. They still need to sign in: every request needs a signed-in Asset Management account, and passwords are stored as Argon2 hashes.
+- **Other programs running as the same Windows account** can reach the application's port while it is open. The desktop has no application password; the Windows profile is the access boundary. The workspace can read and change all its records.
 - **Disk encryption is not provided by the program.** If the computer could be lost or stolen, turn on BitLocker or device encryption in Windows.
 
 ## Passwords and keys
 
 - The database's passwords are generated on the computer at first start, are never displayed or logged, and are stored encrypted with Windows DPAPI.
 - The application connects as a database role that cannot change the schema. Migrations run as a separate owner role.
-- People's passwords are hashed with Argon2id. A temporary password must be changed at first sign-in. Repeated failed sign-ins are slowed down.
+- The internal workspace identity has a random, discarded secret hashed with Argon2id. No credentials are requested from the user. Previous accounts and their hashes are retained for history. An explicitly configured source server with `AM_REQUIRE_LOGIN=1` retains the legacy password/session protections.
 
 ## Inside the application
 
-- Every write is checked on the server: who is signed in, their role, and which labs they may work in.
+- Every desktop write runs as the local workspace, with full access to its labs. Validation, version checks and the audit trail remain in place.
 - A write that arrives from another site's page is refused.
 - Uploaded files are limited in size and type, stored by checksum outside the program folder, and served only to people allowed to see the record they belong to.
 - Excel workbooks for import are read in a separate worker with limits on size, rows and compression, so a hostile file cannot exhaust the computer.

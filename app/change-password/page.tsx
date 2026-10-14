@@ -7,10 +7,11 @@ export const dynamic = "force-dynamic";
 export default async function ChangePasswordPage() {
   const actor = await currentActor();
   if (!actor) redirect("/sign-in");
+  if (actor.localWorkspace) redirect("/");
   return (
     <main className="auth">
       <p className="auth-brand">
-        <span className="tag">AM</span> Asset Management
+        <img className="brand-icon" src="/branding/assetflow-v1/app-icon-96.png" alt="" width={28} height={28} /> AssetFlow
       </p>
       <h1>Choose your password</h1>
       <p className="muted">

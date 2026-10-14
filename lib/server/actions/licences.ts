@@ -110,7 +110,7 @@ export type LicenceCreateInput = Fields & { labId: string };
 export function parseLicenceCreate(payload: unknown): LicenceCreateInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: FieldIssue[] = [];
-  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose the lab that holds the licence." });
+  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose the site that holds the licence." });
   const fields = parseFields(source, issues);
   if (issues.length) throw validation(issues);
   return { labId: source.labId as string, ...fields };
@@ -119,7 +119,7 @@ export function parseLicenceCreate(payload: unknown): LicenceCreateInput {
 export async function runLicenceCreate(tx: Tx, actor: Actor, input: LicenceCreateInput) {
   await requireLabWrite(tx, actor, input.labId);
   const lab = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${input.labId}`))[0];
-  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a lab that is in use." }]);
+  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a site that is in use." }]);
   const created = rows<{ id: string }>(
     await tx.execute(sql`
       insert into licences (lab_id, name, publisher, licence_key, seats, start_date, expiry_date, purchase_reference, cost_minor, currency, notes, created_by)
@@ -251,7 +251,7 @@ export async function runSeatAssign(tx: Tx, actor: Actor, input: SeatAssignInput
         from items i join item_names n on n.id = i.name_id where i.id = ${input.itemId}`),
     )[0];
     // A lab's licence goes on that lab's equipment.
-    if (!item || item.lab_id !== licence.lab_id || item.kind === "supply" || !item.usable) throw validation([{ path: "itemId", message: "Choose equipment that is in use in the licence's lab." }]);
+    if (!item || item.lab_id !== licence.lab_id || item.kind === "supply" || !item.usable) throw validation([{ path: "itemId", message: "Choose equipment that is in use in the licence's site." }]);
     holderName = item.name;
   }
   const taken = rows<{ id: string }>(

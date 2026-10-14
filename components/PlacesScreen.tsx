@@ -48,13 +48,13 @@ export function PlaceControl({ item, canWrite, onChanged }: { item: { id: string
       <h2>Where it is kept</h2>
       {places.length === 0 ? (
         <p className="muted">
-          No places have been set up for this lab. {canWrite ? <Link href="/places">Add rooms, store rooms and cabinets</Link> : "Ask the lab's technician to add them."}
+          No places have been set up for this site. {canWrite ? <Link href="/places">Add rooms, store rooms and cabinets</Link> : "Ask the site's technician to add them."}
         </p>
       ) : (
         <>
           <div className="field">
             <label className="label" htmlFor={`place-${item.id}`}>
-              Place in the lab
+              Place at the site
             </label>
             <select id={`place-${item.id}`} value={form.value} onChange={(event) => form.set(event.target.value)} disabled={!canWrite} aria-describedby={`place-${item.id}-hint`}>
               <option value="">Not recorded</option>
@@ -108,7 +108,7 @@ export function PlacesScreen() {
       <header className="page-head">
         <div>
           <h1>Places</h1>
-          <p className="muted">Rooms, store rooms and cabinets inside each lab. An item can be recorded as kept in one; anything in a store room counts as in storage.</p>
+          <p className="muted">Rooms, store rooms and cabinets inside each site. An item can be recorded as kept in one; anything in a store room counts as in storage.</p>
         </div>
       </header>
       {error && (
@@ -122,7 +122,7 @@ export function PlacesScreen() {
       {places === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading places" />
       ) : labs.length === 0 ? (
-        <p className="muted">You have no lab yet.</p>
+        <p className="muted">You have no site yet.</p>
       ) : (
         labs.map((lab) => {
           const mine = places.filter((place) => place.labId === lab.id);
@@ -223,7 +223,7 @@ function PlaceForm({ labId, places, types, place, onCancel, onSaved, onStale }: 
                 Inside
               </label>
               <select id={`${id}-parent`} value={value.parentId} onChange={(event) => form.set({ ...value, parentId: event.target.value })}>
-                <option value="">The lab itself</option>
+                <option value="">The site itself</option>
                 {possibleParents.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.path}

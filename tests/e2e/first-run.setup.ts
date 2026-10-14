@@ -21,9 +21,9 @@ test("first run: set up, create the first lab from Add item, save the first item
   const started = Date.now();
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   clicks++;
-  await expect(page.getByRole("heading", { name: "Create your first lab" })).toBeVisible();
-  await page.getByLabel("Lab name").fill("Electronics Lab");
-  await page.getByRole("button", { name: "Create lab and continue" }).click();
+  await expect(page.getByRole("heading", { name: "Create your first site" })).toBeVisible();
+  await page.getByLabel("Site name").fill("Electronics Lab");
+  await page.getByRole("button", { name: "Create site and continue" }).click();
   clicks++;
 
   const name = page.getByLabel("Item name");

@@ -121,7 +121,7 @@ export async function runCheckoutCreate(tx: Tx, actor: Actor, input: CheckoutInp
     await tx.execute(sql`update checkout_requests set fulfilled_quantity = ${fulfilled}, status = ${fulfilled === request.quantity ? "fulfilled" : "partly_fulfilled"} where id = ${input.requestId}`);
   }
   // Someone taking an item themselves has, by doing so, received it: there is nothing further to confirm.
-  const acceptance = input.requireAcceptance && input.recipientUserId !== actor.id ? "pending" : "not_required";
+  const acceptance = input.requireAcceptance && input.recipientUserId !== actor.id && !actor.localWorkspace ? "pending" : "not_required";
   const created = rows<{ id: string }>(
     await tx.execute(sql`
       insert into checkouts (item_id, quantity, recipient_kind, recipient_user_id, recipient_name, purpose, due_date, checked_out_by, request_id, acceptance)
@@ -231,7 +231,7 @@ export function parseCheckoutRecover(payload: unknown): RecoverInput {
   const note = text(source.note);
   if (!isUuid(source.id)) issues.push({ path: "id", message: "That checkout no longer exists." });
   if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: OUT_OF_DATE });
-  if (source.disposition !== "found" && source.disposition !== "lost") issues.push({ path: "disposition", message: "Say whether the units are back in the lab or are lost." });
+  if (source.disposition !== "found" && source.disposition !== "lost") issues.push({ path: "disposition", message: "Say whether the units are back at the site or are lost." });
   if (!note) issues.push({ path: "note", message: source.disposition === "lost" ? "Say what is known about the loss." : "Say where the units were found and who checked." });
   if (issues.length) throw validation(issues);
   return { id: source.id as string, expectedVersion: source.expectedVersion as number, disposition: source.disposition as RecoverInput["disposition"], note: note! };

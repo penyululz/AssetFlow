@@ -6,9 +6,11 @@ export default defineConfig({
   // Component tests are .tsx; React's automatic JSX runtime, as Next uses.
   oxc: { jsx: { runtime: "automatic" } },
   test: {
-    include: ["tests/unit/**/*.test.ts", "tests/unit/**/*.test.tsx", "tests/api/**/*.test.ts", "tests/api/**/*.test.mjs"],
+    include: ["tests/unit/**/*.test.ts", "tests/unit/**/*.test.tsx", "tests/unit/**/*.test.mjs", "tests/api/**/*.test.ts", "tests/api/**/*.test.mjs"],
     exclude: [".verify/**", "node_modules/**", "desktop/node_modules/**", "dist/**"],
     environment: "node",
+    // Legacy multi-user scenarios explicitly exercise the optional account mode.
+    env: { AM_REQUIRE_LOGIN: "1" },
     testTimeout: 60_000,
     hookTimeout: 120_000,
     // 8 GB host with little free memory: keep the API suites from starting several databases at once.

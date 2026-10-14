@@ -4,8 +4,8 @@ import { sql } from "drizzle-orm";
 import { rows, type Db, type Tx } from "./db";
 import { AppError, validation } from "./errors";
 
-export type Role = "administrator" | "technician" | "approver";
-export type Actor = { id: string; name: string; login: string; role: Role; mustChangePassword: boolean };
+export type Role = "administrator" | "technician" | "approver" | "requester";
+export type Actor = { id: string; name: string; login: string; role: Role; mustChangePassword: boolean; localWorkspace?: true };
 
 export const SESSION_IDLE_HOURS = 12;
 export const SESSION_ABSOLUTE_DAYS = 7;
@@ -37,6 +37,7 @@ const toActor = (row: UserRow): Actor => ({
   login: row.login,
   role: row.role,
   mustChangePassword: row.must_change_password,
+  ...(row.id === "00000000-0000-4000-8000-000000000001" ? { localWorkspace: true as const } : {}),
 });
 
 export async function loadActor(db: Tx, userId: string): Promise<Actor | null> {

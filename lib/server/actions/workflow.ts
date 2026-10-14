@@ -27,7 +27,7 @@ export function parseTemplate(payload: unknown): TemplateInput {
   const name = text(source.name, 120);
   const list = Array.isArray(source.items) ? source.items : [];
   if (!name) issues.push({ path: "name", message: "Name the checklist." });
-  if (source.labId != null && source.labId !== "" && !isUuid(source.labId)) issues.push({ path: "labId", message: "Choose a lab, or all labs." });
+  if (source.labId != null && source.labId !== "" && !isUuid(source.labId)) issues.push({ path: "labId", message: "Choose a site, or all sites." });
   if (list.length < 1 || list.length > 100) issues.push({ path: "items", message: "Add between 1 and 100 checks." });
   const items = list.map((entry, row) => {
     const item = (entry ?? {}) as Record<string, unknown>;
@@ -232,7 +232,7 @@ export async function runReview(tx: Tx, actor: Actor, input: ReviewInput) {
   if (actor.role !== "approver" && actor.role !== "administrator") throw forbidden("Only an approver or an administrator can review a submitted week.");
   const inspection = await lockInspection(tx, input.inspectionId, input.expectedVersion);
   if (inspection.status !== "submitted") throw conflict("NOT_SUBMITTED", "This week is not waiting for review.");
-  if (inspection.submitted_by === actor.id) throw forbidden("You submitted this week, so someone else must review it.", "SELF_REVIEW");
+  if (inspection.submitted_by === actor.id && !actor.localWorkspace) throw forbidden("You submitted this week, so someone else must review it.", "SELF_REVIEW");
   await tx.execute(sql`
     update report_revisions set decision = ${input.decision}, reviewer_id = ${actor.id}, reviewed_at = now(), comment = ${input.comment}
     where inspection_id = ${inspection.id} and revision = ${inspection.revision}`);

@@ -52,7 +52,7 @@ export function ImportScreen({ job }: { job?: string }) {
       <header className="page-head">
         <div>
           <h1>Import a workbook</h1>
-          <p className="muted">For assets and weekly checks recorded in an Excel workbook: the one Asset Management makes for the purpose, or the weekly-report workbooks kept before it. The workbook is read first and nothing is saved until you have looked at what was found and chosen to import it.</p>
+          <p className="muted">For assets and weekly checks recorded in an Excel workbook: the one AssetFlow makes for the purpose, or the weekly-report workbooks kept before it. The workbook is read first and nothing is saved until you have looked at what was found and chosen to import it.</p>
         </div>
         {(stage.value.readJob || stage.value.importJob) && !(importing.job && jobOpen(importing.job)) && (
           <button type="button" className="button quiet" onClick={() => stage.clear()}>
@@ -60,6 +60,19 @@ export function ImportScreen({ job }: { job?: string }) {
           </button>
         )}
       </header>
+
+      {/* Where this workbook is on its way in. It only reports the stage; it starts and saves nothing. */}
+      <ol className="flow" aria-label="Import stages" data-testid="import-stages">
+        {(["Get a workbook and choose it", "Read the workbook", "Review and confirm", "Import and result"] as const).map((label, index) => {
+          const current = stage.value.importJob ? 3 : preview ? 2 : stage.value.readJob ? 1 : 0;
+          return (
+            <li key={label} aria-current={index === current ? "step" : undefined} data-done={index < current || undefined}>
+              <span className="step-number">{index + 1}</span>
+              <span>{label}</span>
+            </li>
+          );
+        })}
+      </ol>
 
       {!stage.value.readJob && <TemplateCard />}
       {!stage.value.readJob && <UploadForm onStarted={(readJob) => stage.set({ readJob })} />}
@@ -102,11 +115,11 @@ function TemplateCard() {
   return (
     <section className="card stack" aria-labelledby="import-template" data-testid="import-template">
       <h2 id="import-template">Get a workbook to fill in</h2>
-      <p className="muted">Its columns are Asset Management&apos;s own fields and its lists are your lists as they are now. Choose a lab to have its assets listed, each with its asset ID, ready for the week&apos;s check.</p>
+      <p className="muted">Its columns are AssetFlow&apos;s own fields and its lists are your lists as they are now. Choose a site to have its assets listed, each with its asset ID, ready for the week&apos;s check.</p>
       <div className="form-grid">
         <div className="field">
           <label className="label" htmlFor="template-lab">
-            Lab
+            Site
           </label>
           <select id="template-lab" value={labId} onChange={(event) => setLabId(event.target.value)}>
             <option value="">A blank workbook</option>
@@ -232,7 +245,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
       onSubmit={(event) => {
         event.preventDefault();
         setIssue(null);
-        if (Object.keys(rooms).length === 0) return setIssue("Say which lab at least one room is.");
+        if (Object.keys(rooms).length === 0) return setIssue("Say which site at least one room is.");
         if (undated.length) return setIssue(`Enter the week-ending Friday for ${undated.join(", ")}, or untick ${undated.length === 1 ? "it" : "them"}.`);
         void form.save<{ job: { id: string } }>("job.start", { kind: "workbook.import", payload: { fileId: preview.fileId, rooms, weeks, raise } }, (started) => onStarted(started.job.id, rooms), () => undefined, (failure) => setIssue(failure.issues[0]?.message ?? failure.message));
       }}
@@ -265,7 +278,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
       </section>
 
       <section className="card stack" aria-labelledby="import-rooms">
-        <h2 id="import-rooms">3. Which lab is each room?</h2>
+        <h2 id="import-rooms">3. Which site is each room?</h2>
         <div className="form-grid">
           {preview.rooms.map((room) => (
             <div className="field" key={room.room}>
@@ -322,11 +335,11 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
 
       <section className="card stack" aria-labelledby="import-items">
         <h2 id="import-items">5. Items</h2>
-        <p className="muted">An item the lab already has a record of (the same asset ID, or the same name where the workbook gives no ID) is used as it is. A record is made for each of the others, with the quantity shown, marked as something the lab already had. Where the workbook gives no asset ID, the lab&apos;s next one is given; it can be changed on the record afterwards.</p>
+        <p className="muted">An item the site already has a record of (the same asset ID, or the same name where the workbook gives no ID) is used as it is. A record is made for each of the others, with the quantity shown, marked as something the site already had. Where the workbook gives no asset ID, the site&apos;s next one is given; it can be changed on the record afterwards.</p>
         {toMake.length === 0 ? (
-          <p className="muted">Choose a lab for a room to see its items.</p>
+          <p className="muted">Choose a site for a room to see its items.</p>
         ) : (
-          <table className="plain-table">
+          <div className="table-scroll"><table className="plain-table">
             <thead>
               <tr>
                 <th scope="col">Room</th>
@@ -335,7 +348,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                 <th scope="col">Register baseline</th>
                 <th scope="col">Most logged in a week</th>
                 <th scope="col">Quantity if a record is made</th>
-                <th scope="col">In the lab since, if a record is made</th>
+                <th scope="col">At the site since, if a record is made</th>
               </tr>
             </thead>
             <tbody>
@@ -350,11 +363,11 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                     {item.quantity || "No quantity: no record will be made"}
                     {item.baseline !== null && item.largestWeek > item.baseline ? " (more than the baseline)" : ""}
                   </td>
-                  <td data-label="In the lab since, if a record is made">{item.since ? `${formatDate(item.since)} (from the register)` : "The first imported week that lists it (assumed)"}</td>
+                  <td data-label="At the site since, if a record is made">{item.since ? `${formatDate(item.since)} (from the register)` : "The first imported week that lists it (assumed)"}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </section>
 
@@ -370,9 +383,9 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
         </label>
         <p className="muted">A problem the asset already has open, of the same type, is not raised again, and neither is unfinished work with the same title. Nothing is resolved or closed by an import. Rows the workbook marks as resolved raise nothing.</p>
         {reported.length === 0 ? (
-          <p className="muted">{(preview.workCount ?? 0) === 0 ? "No row in this workbook reports a problem or asks for work." : "Choose a lab and a week to see what their rows report."}</p>
+          <p className="muted">{(preview.workCount ?? 0) === 0 ? "No row in this workbook reports a problem or asks for work." : "Choose a site and a week to see what their rows report."}</p>
         ) : (
-          <table className="plain-table">
+          <div className="table-scroll"><table className="plain-table">
             <thead>
               <tr>
                 <th scope="col">Tab and row</th>
@@ -398,11 +411,11 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                     {entry.resolved ? "Marked resolved in the workbook: nothing is raised" : entry.issueType ? `${entry.issueType}${entry.unknownFault ? ` (“${entry.fault}” matches no issue type; its words are kept in the summary)` : entry.fault && entry.fault.toLowerCase() !== entry.issueType.toLowerCase() ? ` (from “${entry.fault}”)` : ""}` : "None: the row asks for work only"}
                   </td>
                   <td data-label="Work order">{entry.resolved ? "" : entry.action ? `${entry.action}${entry.actionChoice ? ` (${entry.actionChoice})` : " (no action chosen: the words match none on the list)"}${entry.priority ? `; ${entry.priority} priority` : ""}${entry.due ? `; due ${formatDate(entry.due)}` : ""}` : "None"}</td>
-                  <td data-label="Owner">{entry.resolved || !entry.action ? "" : entry.owner ? (entry.ownerKnown ? entry.owner : entry.ownerAmbiguous ? `More than one person is called ${entry.owner}: kept in the description, no owner set` : `${entry.owner} is not a person in Asset Management: kept in the description, no owner set`) : "None"}</td>
+                  <td data-label="Owner">{entry.resolved || !entry.action ? "" : entry.owner ? (entry.ownerKnown ? entry.owner : entry.ownerAmbiguous ? `More than one person is called ${entry.owner}: kept in the description, no owner set` : `${entry.owner} is not a person in AssetFlow: kept in the description, no owner set`) : "None"}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         {(preview.workCount ?? 0) > (preview.work?.length ?? 0) && <p className="muted">The first {preview.work?.length} of {preview.workCount} are shown.</p>}
       </section>

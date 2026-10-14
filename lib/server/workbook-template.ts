@@ -1,5 +1,5 @@
 /**
- * The workbook Asset Management makes for recording a lab's assets and a week's check away from the system,
+ * The workbook AssetFlow makes for recording a lab's assets and a week's check away from the system,
  * to be imported afterwards (workbook.ts reads it; workbook-import.ts records it).
  *
  * Its columns are the system's own fields and its drop-downs are the system's own lists as they are now,
@@ -53,15 +53,15 @@ export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
   // Lists, number checks and lines reach past the last asset listed, so rows added below still have them.
   const ROWS = Math.max(400, data.assets.length + 200);
   const book = new ExcelJS.Workbook();
-  book.creator = "Asset Management";
+  book.creator = "AssetFlow";
   const nextWeek = new Date(new Date(`${data.week}T00:00:00Z`).getTime() + 7 * 86_400_000).toISOString().slice(0, 10);
 
   // ---- how to use
   const guide = book.addWorksheet("How to use");
   guide.getColumn(1).width = 118;
   const lines: [string, boolean?][] = [
-    ["Asset Management workbook", true],
-    ["Fill this in when you cannot use Asset Management itself. An administrator then imports it (Import a workbook), and is shown everything that will be recorded before anything is saved."],
+    ["AssetFlow workbook", true],
+    ["Fill this in when you cannot use AssetFlow itself. An administrator then imports it (Import a workbook), and is shown everything that will be recorded before anything is saved."],
     [""],
     ["1. Asset_Register: what each lab has", true],
     ["One row for each record. Something you track one by one (a laptop, a server) has a row of its own with quantity 1. Things kept as a number (20 patch cables) share one row with their quantity."],
@@ -75,8 +75,8 @@ export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
     [""],
     ["3. When something is wrong", true],
     ["Issue type says what kind of problem it is: it raises an issue against the asset, for as many units as the row's Quantity. Leave it empty when nothing is wrong."],
-    ["Action needed, Priority, Owner and Due date raise a work order for it. Owner is the name of a person who uses Asset Management; any other name is kept in the work order's description."],
-    ["A problem that is still open from an earlier week is not raised again: it keeps its first date. Put Resolved in Status when it has been dealt with; resolving it is then done in Asset Management, where how it was checked is recorded."],
+    ["Action needed, Priority, Owner and Due date raise a work order for it. Owner is the name of a person who uses AssetFlow; any other name is kept in the work order's description."],
+    ["A problem that is still open from an earlier week is not raised again: it keeps its first date. Put Resolved in Status when it has been dealt with; resolving it is then done in AssetFlow, where how it was checked is recorded."],
     ["Remarks are kept with the result, up to 320 characters for the row."],
     [""],
     ["4. Next week", true],
@@ -208,7 +208,7 @@ export async function templateFor(tx: Tx, actor: Actor, query: { labId: string |
           order by n.name, i.tag`),
       )
     : [];
-  if (assets.length > MOST_ASSETS) throw validation([{ path: "lab", message: `This lab has ${assets.length.toLocaleString("en-GB")} records. One workbook lists up to ${MOST_ASSETS.toLocaleString("en-GB")}, which is what an import reads from one tab: record this lab's week in Asset Management itself.` }]);
+  if (assets.length > MOST_ASSETS) throw validation([{ path: "lab", message: `This lab has ${assets.length.toLocaleString("en-GB")} records. One workbook lists up to ${MOST_ASSETS.toLocaleString("en-GB")}, which is what an import reads from one tab: record this lab's week in AssetFlow itself.` }]);
   const bytes = await buildWorkbook({
     week: query.week,
     labs: (lab ? [lab] : labs).map((one) => one.code),
@@ -239,7 +239,7 @@ const day = (date: string | null) => (date ? new Date(`${date.slice(0, 10)}T00:0
 /**
  * Adds an Asset_Register tab and a WEEK <Friday> tab to a workbook, in exactly the layout of the workbook
  * people fill in, with what was recorded. A report exported this way reads the same as one filled in by hand,
- * and can be imported into another copy of Asset Management as it is.
+ * and can be imported into another copy of AssetFlow as it is.
  */
 export function addTemplateTabs(book: ExcelJS.Workbook, data: { week: string; preparedBy: string | null; assets: TemplateAsset[]; rows: FilledWeekRow[] }) {
   const head = (sheet: ExcelJS.Worksheet, rowNumber: number) => {

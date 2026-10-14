@@ -13,7 +13,7 @@ export default async function SignInPage() {
   return (
     <main className="auth">
       <p className="auth-brand">
-        <span className="tag">AM</span> Asset Management
+        <img className="brand-icon" src="/branding/assetflow-v1/app-icon-96.png" alt="" width={28} height={28} /> AssetFlow
       </p>
       <h1>Sign in</h1>
       <SignInForm />

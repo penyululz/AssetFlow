@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { signIn } from "@/lib/server/auth";
 import { clientIp, publicRoute, readJson, setSessionCookie } from "@/lib/server/http";
 import { needsSetup, runSetup } from "@/lib/server/setup";
+import { accountsRequired, localWorkspaceActor } from "@/lib/server/local-workspace";
 
 export async function GET(request: Request) {
   return publicRoute(request, async ({ db }) => ({ needsSetup: await needsSetup(db) }));
@@ -10,6 +11,7 @@ export async function GET(request: Request) {
 /** First run only. Creates the organisation and its administrator, then signs them in. */
 export async function POST(request: Request) {
   return publicRoute(request, async ({ db }) => {
+    if (!accountsRequired()) return { user: await localWorkspaceActor(db) };
     const body = await readJson(request);
     const input = {
       organisationName: String(body.organisationName ?? ""),

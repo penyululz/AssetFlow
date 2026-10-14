@@ -116,7 +116,7 @@ export function SavedViews({ screen, query, hiddenColumns, onApply }: { screen: 
           Save these filters and columns as
         </label>
         <div className="actions">
-          <input id={`${screen}-view-name`} type="text" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" placeholder="For example: Not working, Lab 2" />
+          <input id={`${screen}-view-name`} type="text" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" placeholder="For example: Not working, main site" />
           <button type="submit" className="button" disabled={busy || !name.trim()}>
             Save view
           </button>

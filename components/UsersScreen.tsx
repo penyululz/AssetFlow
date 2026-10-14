@@ -6,7 +6,7 @@ import type { LabRef, UserRow } from "@/lib/client/types";
 import { Icon } from "./Icon";
 
 const failureText = (error: unknown) =>
-  error instanceof ApiError ? error.message : "Asset Management did not answer. Your changes are kept. Try again.";
+  error instanceof ApiError ? error.message : "AssetFlow did not answer. Your changes are kept. Try again.";
 
 export function UsersScreen() {
   const [users, setUsers] = useState<UserRow[] | null>(null);
@@ -47,7 +47,7 @@ export function UsersScreen() {
       <AddStaff
         onCreated={(user) => {
           setUsers((current) => [...(current ?? []), user].sort((a, b) => a.name.localeCompare(b.name)));
-          if (user.role === "technician") setAssigning(user.id);
+          if (user.role === "technician" || user.role === "requester") setAssigning(user.id);
         }}
       />
 
@@ -62,14 +62,14 @@ export function UsersScreen() {
                   <strong>{user.name}</strong> <span className="muted">{user.login}</span>
                   <div className="muted">
                     {user.role}
-                    {user.role === "technician" && user.labCodes.length > 0 && `: ${user.labCodes.join(", ")}`}
+                    {(user.role === "technician" || user.role === "requester") && user.labCodes.length > 0 && `: ${user.labCodes.join(", ")}`}
                     {user.mustChangePassword && ", temporary password not changed yet"}
                   </div>
                 </div>
                 <div className="actions">
-                  {user.role === "technician" && user.active && (
+                  {(user.role === "technician" || user.role === "requester") && user.active && (
                     <button type="button" className={user.needsLabs ? "button small primary" : "button small"} onClick={() => setAssigning(assigning === user.id ? null : user.id)} aria-expanded={assigning === user.id}>
-                      Assign labs
+                      Assign sites
                     </button>
                   )}
                   <button type="button" className="button small" onClick={() => setEditing(editing === user.id ? null : user.id)} aria-expanded={editing === user.id} aria-label={`Edit ${user.name}`}>
@@ -105,7 +105,7 @@ export function UsersScreen() {
               )}
               {user.needsLabs && (
                 <p className="flag" data-testid="needs-labs">
-                  <Icon name="warning" size={16} /> Technician has no labs. They cannot add items until a lab is assigned.
+                  <Icon name="warning" size={16} /> Technician has no sites. They cannot add items until a site is assigned.
                 </p>
               )}
               {assigning === user.id && (
@@ -116,7 +116,7 @@ export function UsersScreen() {
                     setUsers((current) =>
                       (current ?? []).map((row) =>
                         row.id === user.id
-                          ? { ...row, labIds, labCodes: labs.filter((lab) => labIds.includes(lab.id)).map((lab) => lab.code), needsLabs: labIds.length === 0 }
+                          ? { ...row, labIds, labCodes: labs.filter((lab) => labIds.includes(lab.id)).map((lab) => lab.code), needsLabs: row.role === "technician" && labIds.length === 0 }
                           : row,
                       ),
                     );
@@ -153,11 +153,11 @@ function AssignLabs({ user, labs, onSaved }: { user: UserRow; labs: LabRef[]; on
     }
   }
 
-  if (labs.length === 0) return <p className="muted">There are no labs yet. Create one from Add item on Home, then assign it here.</p>;
+  if (labs.length === 0) return <p className="muted">There are no sites yet. Create one from Add item on Home, then assign it here.</p>;
   return (
     <form onSubmit={submit} className="stack">
       <fieldset className="field">
-        <legend className="label">Labs for {user.name}</legend>
+        <legend className="label">Sites for {user.name}</legend>
         {labs.map((lab) => (
           <label key={lab.id} className="choice">
             <input
@@ -176,7 +176,7 @@ function AssignLabs({ user, labs, onSaved }: { user: UserRow; labs: LabRef[]; on
       )}
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy}>
-          {busy ? "Saving…" : "Save labs"}
+          {busy ? "Saving…" : "Save sites"}
         </button>
       </div>
     </form>
@@ -251,8 +251,9 @@ function AddStaff({ onCreated }: { onCreated: (user: UserRow) => void }) {
             Role
           </label>
           <select id="staff-role" value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
-            <option value="technician">Technician: works in assigned labs</option>
-            <option value="approver">Approver: reads all labs, reviews reports</option>
+            <option value="technician">Technician: works in assigned sites</option>
+            <option value="approver">Approver: reads all sites, reviews reports</option>
+            <option value="requester">Requester: submits and follows their own tickets, no inventory access</option>
             <option value="administrator">Administrator: everything</option>
           </select>
         </div>
@@ -309,6 +310,7 @@ function EditUser({ user, onSaved }: { user: UserRow; onSaved: (change: Pick<Use
           <select id={`edit-role-${user.id}`} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as UserRow["role"] })}>
             <option value="technician">Technician</option>
             <option value="approver">Approver</option>
+            <option value="requester">Requester</option>
             <option value="administrator">Administrator</option>
           </select>
         </div>

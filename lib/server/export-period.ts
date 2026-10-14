@@ -47,7 +47,7 @@ export function periodFacts(report: PeriodReport): [string, string | number][] {
 
 export async function periodToExcel(report: PeriodReport): Promise<Buffer> {
   const book = new ExcelJS.Workbook();
-  book.creator = "Asset Management";
+  book.creator = "AssetFlow";
   book.created = new Date(report.generatedAt);
   const summary = book.addWorksheet("Summary", { pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   summary.columns = [{ width: 44 }, { width: 80 }];

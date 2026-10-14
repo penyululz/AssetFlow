@@ -19,12 +19,22 @@ export function nameList(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
 }
 
-/** Labs the user may see: every active lab for administrators and approvers, assigned labs for technicians. */
+/**
+ * Who sees every site. Said by naming the roles that do, never by "everyone who is not a technician":
+ * a role added later sees nothing until it is listed here.
+ */
+export const seesAllSites = (actor: Pick<Actor, "role">) => actor.role === "administrator" || actor.role === "approver";
+/** Staff who handle tickets. Approvers use ticketing as requesters. */
+export const isSupport = (actor: Pick<Actor, "role">) => actor.role === "administrator" || actor.role === "technician";
+/** An account for submitting and following tickets only: no inventory, stock, reports or settings. */
+export const isRequester = (actor: Pick<Actor, "role">) => actor.role === "requester";
+
+/**
+ * Labs the user may see: every active lab for administrators and approvers, assigned labs for technicians.
+ * For a requester the assigned labs are the sites they may report against, and nothing more is read from them.
+ */
 export async function visibleLabs(tx: Tx, actor: Actor): Promise<LabRef[]> {
-  const scope =
-    actor.role === "technician"
-      ? sql`and l.id in (select lab_id from lab_assignments where user_id = ${actor.id})`
-      : sql``;
+  const scope = seesAllSites(actor) ? sql`` : sql`and l.id in (select lab_id from lab_assignments where user_id = ${actor.id})`;
   return rows<LabRef>(
     await tx.execute(sql`select l.id, l.code, l.name from labs l where l.archived_at is null ${scope} order by l.number`),
   );
@@ -37,13 +47,15 @@ export async function requireLabWrite(tx: Tx, actor: Actor, labId: string): Prom
   if (actor.role === "approver") {
     throw forbidden(`Inventory is read-only for your role. ${admins} can add items.`);
   }
+  // Only a technician reaches the assignment check below. Any other role is refused here by name.
+  if (actor.role !== "technician") throw forbidden(`Your account is for tickets. ${admins} can change what it may do.`, "REQUESTER");
   const assigned = rows<{ lab_id: string }>(
     await tx.execute(sql`select lab_id from lab_assignments where user_id = ${actor.id}`),
   ).map((row) => row.lab_id);
-  if (assigned.length === 0) throw forbidden(`You have no lab assigned. ${admins} can assign you.`, "NOT_ASSIGNED");
+  if (assigned.length === 0) throw forbidden(`You have no site assigned. ${admins} can assign you.`, "NOT_ASSIGNED");
   if (!assigned.includes(labId)) {
     const lab = rows<{ name: string }>(await tx.execute(sql`select name from labs where id = ${labId}`))[0];
-    throw forbidden(`You are not assigned to ${lab?.name ?? "that lab"}. Ask ${admins}.`, "NOT_ASSIGNED");
+    throw forbidden(`You are not assigned to ${lab?.name ?? "that site"}. Ask ${admins}.`, "NOT_ASSIGNED");
   }
 }
 

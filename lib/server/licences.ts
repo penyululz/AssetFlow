@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { todayIn } from "@/lib/domain/weeks";
-import { requireLabWrite, visibleLabs } from "./access";
+import { requireLabWrite, visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
@@ -87,7 +87,7 @@ export type LicenceQuery = {
 /** Licences of the labs a person may see, by name. Without `limit` every match is returned. */
 export async function listLicences(tx: Tx, actor: Actor, query: LicenceQuery): Promise<Licence[]> {
   const filters: SQL[] = [];
-  if (actor.role === "technician") {
+  if (!seesAllSites(actor)) {
     const labs = (await visibleLabs(tx, actor)).map((lab) => lab.id);
     if (labs.length === 0) return [];
     filters.push(sql`c.lab_id in ${uuids(labs)}`);
@@ -157,7 +157,7 @@ export async function seatsOnItem(tx: Tx, actor: Actor, itemId: string): Promise
   if (!item) throw notFound("That item no longer exists.");
   await requireLabRead(tx, actor, item.lab_id);
   // Seeing the item is not enough: a seat is shown only if the person may also see the lab the licence belongs to.
-  const labs = actor.role === "technician" ? await visibleLabs(tx, actor) : null;
+  const labs = !seesAllSites(actor) ? await visibleLabs(tx, actor) : null;
   const scope = labs === null ? sql`true` : labs.length ? sql`c.lab_id in (${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)})` : sql`false`;
   return rows<Seat & { licence: string; licenceRef: string }>(
     await tx.execute(sql`

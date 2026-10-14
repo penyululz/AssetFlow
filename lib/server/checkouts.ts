@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { todayIn } from "@/lib/domain/weeks";
-import { visibleLabs } from "./access";
+import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict } from "./errors";
@@ -63,7 +63,7 @@ const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{
 
 /** Labs whose records a person may see; null means every lab. */
 async function labScope(tx: Tx, actor: Actor): Promise<SQL | null> {
-  if (actor.role !== "technician") return null;
+  if (seesAllSites(actor)) return null;
   const labs = (await visibleLabs(tx, actor)).map((lab) => lab.id);
   return labs.length ? sql`i.lab_id in ${uuids(labs)}` : sql`false`;
 }

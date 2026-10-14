@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Asset Management",
+  title: "AssetFlow",
   description: "Assets, stock, transfers, weekly inspection and reporting",
 };
 

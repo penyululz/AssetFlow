@@ -1,19 +1,19 @@
 {
   "name": "labreport-v3",
-  "version": "3.0.0-alpha.1",
+  "version": "3.0.2",
   "private": true,
   "description": "LabReport v3: laboratory inventory, stock, weekly inspection and reporting",
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
-    "start": "next start",
+    "start": "next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
-    "build:engine": "esbuild engine/cli.ts --bundle --platform=node --format=esm --packages=external --outfile=engine-dist/cli.mjs --log-level=warning",
+    "build:engine": "esbuild engine/cli.ts --bundle --platform=node --format=esm --packages=external --outfile=engine-dist/cli.mjs --metafile=engine-dist/meta.json --log-level=warning",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "check:forms": "tsx scripts/check-forms.ts",

@@ -69,7 +69,7 @@ test("the weekly report is completed step by step, unsaved answers survive movin
   // The period report for this month counts the approved week and reconciles to nothing open.
   await page.goto("/reports");
   const form = page.getByTestId("period-form");
-  await form.getByLabel("Lab").selectOption(lab.id);
+  await form.getByLabel("Site").selectOption(lab.id);
   await form.getByLabel("First day").fill(`${friday.slice(0, 8)}01`);
   await form.getByLabel("Last day").fill(friday);
   await form.getByRole("button", { name: "Show period report" }).click();

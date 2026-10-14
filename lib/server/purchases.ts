@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { todayIn } from "@/lib/domain/weeks";
-import { visibleLabs } from "./access";
+import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 
@@ -55,7 +55,7 @@ export type PurchaseQuery = { labId?: string; status?: string; open?: boolean; i
 /** Purchase requests of the labs a person may see, plus their own. Open ones first, then newest. */
 export async function listPurchases(tx: Tx, actor: Actor, query: PurchaseQuery): Promise<Purchase[]> {
   const filters: SQL[] = [];
-  if (actor.role === "technician") {
+  if (!seesAllSites(actor)) {
     const labs = (await visibleLabs(tx, actor)).map((lab) => lab.id);
     filters.push(labs.length ? sql`(p.lab_id in ${uuids(labs)} or p.requester_id = ${actor.id})` : sql`p.requester_id = ${actor.id}`);
   }

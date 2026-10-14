@@ -213,7 +213,7 @@ async function runOne(db: Db, job: Claimed) {
   const beat = setInterval(() => void db.execute(sql`update jobs set heartbeat_at = clock_timestamp() where ${mine}`).catch(() => undefined), 20_000);
   try {
     const kind = kindOf(job.kind);
-    if (!kind) throw new AppError(409, "JOB_UNRUNNABLE", "This version of Asset Management cannot do this kind of work.");
+    if (!kind) throw new AppError(409, "JOB_UNRUNNABLE", "This version of AssetFlow cannot do this kind of work.");
     const actor = await currentActor(db, job, kind);
     const outcome = await kind.run({
       db,
@@ -250,7 +250,7 @@ async function runOne(db: Db, job: Claimed) {
     else {
       const ref = `ERR-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       console.error(`[job ${job.id}] ${ref}`, error);
-      await finish("failed", { error: `Something went wrong in Asset Management (${ref}). What had already been saved stays saved.` });
+      await finish("failed", { error: `Something went wrong in AssetFlow (${ref}). What had already been saved stays saved.` });
     }
   } finally {
     clearInterval(beat);

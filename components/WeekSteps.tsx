@@ -82,7 +82,7 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
       <section className="card stack" aria-labelledby="step2-title">
         <h2 id="step2-title">Maintenance and incidents</h2>
         <p className="muted">
-          Problems and work in this lab as of the week ending {formatDate(friday)}. Issues stay here, with their original date, until someone records that they are resolved.
+          Problems and work in this site as of the week ending {formatDate(friday)}. Issues stay here, with their original date, until someone records that they are resolved.
         </p>
         {nothingOpen ? (
           <label className="choice">
@@ -171,7 +171,7 @@ export function ChecklistStep({ labId, friday, editable, ensureInspection, onCha
     return (
       <section className="card stack">
         <h2>Checklists</h2>
-        <p className="muted">No checklist is set up for this lab, so there is nothing to answer here. An administrator can add one under Checklists.</p>
+        <p className="muted">No checklist is set up for this site, so there is nothing to answer here. An administrator can add one under Checklists.</p>
       </section>
     );
   }

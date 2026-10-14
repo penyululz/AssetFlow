@@ -62,6 +62,10 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
+    if (user.localWorkspace) {
+      setSessionGate(null);
+      return;
+    }
     setSessionGate(
       () =>
         new Promise<void>((resolve) => {
@@ -75,7 +79,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
         }),
     );
     return () => setSessionGate(null);
-  }, []);
+  }, [user.localWorkspace]);
 
   async function submitSignIn(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,7 +97,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       dialogRef.current?.close();
       waiters.current.splice(0).forEach((resolve) => resolve());
     } catch (error) {
-      setSignInError(error instanceof ApiError ? error.message : "Asset Management did not answer. Your entries are kept. Try again.");
+      setSignInError(error instanceof ApiError ? error.message : "AssetFlow did not answer. Your entries are kept. Try again.");
     } finally {
       setSigningIn(false);
     }
@@ -201,13 +205,17 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   // With one lab, this week's inspection is one click away; with several, the Labs screen lists them.
   const oneLab = summary.labs.length === 1 ? summary.labs[0]! : null;
   const weekHref = oneLab ? `/labs/${oneLab.id}/week/${fridayOnOrAfter(todayIn())}` : null;
-  const navGroups: { heading?: string; entries: NavEntry[] }[] = [
+  // An account for tickets only is shown tickets only. The server refuses it everything else whatever is drawn here.
+  const ticketsOnly = user.role === "requester";
+  const staffGroups: { heading?: string; entries: NavEntry[] }[] = [
     {
+      heading: "Workspace",
       entries: [
         { href: "/", label: "Home", icon: "home", primary: true },
         { href: "/inventory", label: "Inventory", icon: "box", primary: true },
         ...(weekHref ? [{ href: weekHref, label: "Weekly inspection", icon: "clipboard" as const }] : []),
         { href: "/actions", label: "Issues and work orders", short: "Issues", icon: "warning", primary: true },
+        { href: "/tickets", label: "Tickets", icon: "ticket" },
       ],
     },
     {
@@ -223,27 +231,44 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       entries: [
         { href: "/reports", label: "Reports", icon: "file" },
         { href: "/licences", label: "Licences", icon: "key" },
-        { href: "/labs", label: user.role === "technician" ? "My Labs" : "Labs", icon: "flask", primary: true },
+        // "Site" is the name on screen for the top-level container the records call a lab; the address stays /labs.
+        { href: "/labs", label: user.role === "technician" ? "My sites" : "Sites", icon: "building", primary: true },
         { href: "/places", label: "Places", icon: "pin" },
         { href: "/jobs", label: "Background work", icon: "clock" },
       ],
     },
   ];
+  // Pairing a computer exists only where there are accounts to pair it with: never in the local workspace.
+  const devicesEntry: NavEntry[] = user.localWorkspace ? [] : [{ href: "/devices", label: "Paired computers", icon: "monitor" }];
+  if (devicesEntry.length) staffGroups[2]!.entries.push(...devicesEntry);
+  const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry, ...devicesEntry] }] : staffGroups;
   const adminEntries: NavEntry[] =
     user.role === "administrator"
       ? [
-          { href: "/users", label: "Users", icon: "people" },
+          ...(!user.localWorkspace ? [{ href: "/users", label: "Users", icon: "people" as const }] : []),
           { href: "/checklists", label: "Checklists", icon: "check" },
           { href: "/reference", label: "Reference data", icon: "stack" },
           { href: "/custom-fields", label: "Custom fields", icon: "pencil" },
-          { href: "/import", label: "Import a workbook", icon: "archive" },
-          { href: "/settings", label: "Settings", icon: "wrench" },
+          { href: "/import", label: "Import a workbook", icon: "upload" },
+          { href: "/settings", label: "Settings", icon: "gear" },
         ]
       : [];
   const nav = [...navGroups.flatMap((group) => group.entries), ...adminEntries];
-  const onWeek = weekHref !== null && pathname.includes("/week/");
-  const isCurrent = (href: string) =>
-    href === "/" ? pathname === "/" : href === weekHref ? onWeek : href === "/labs" ? pathname.startsWith("/labs") && !onWeek : pathname.startsWith(href);
+  // Where the person is, for the header: the group and the screen, taken from the same list the sidebar draws.
+  const here = (() => {
+    if (pathname === "/notifications") return { group: "Records", page: "Notifications" };
+    for (const group of navGroups) {
+      const entry = group.entries.find((candidate) => isCurrentPath(candidate.href));
+      if (entry) return { group: group.heading ?? "", page: pathname.startsWith("/inventory/") ? "Inventory › Asset" : entry.label };
+    }
+    const admin = adminEntries.find((candidate) => pathname.startsWith(candidate.href));
+    return admin ? { group: "Configuration", page: admin.label } : null;
+  })();
+  function isCurrentPath(href: string) {
+    const week = weekHref !== null && pathname.includes("/week/");
+    return href === "/" ? pathname === "/" : href === weekHref ? week : href === "/labs" ? pathname.startsWith("/labs") && !week : pathname.startsWith(href);
+  }
+  const isCurrent = isCurrentPath;
 
   // ---- the administration screens fold away under one entry; the choice is remembered on this device ----
   const onAdminPage = adminEntries.some((entry) => pathname.startsWith(entry.href));
@@ -327,17 +352,18 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const commands = useMemo(() => {
     const all: { label: string; hint?: string; icon: IconName; run: () => void }[] = [];
     if (summary.canAddItems) all.push({ label: "Add item", icon: "plus", run: () => setAddItemOpen(true) });
+    all.push({ label: "New ticket", icon: "ticket", run: () => router.push("/tickets?new=1") });
     if (user.role === "administrator") {
-      all.push({ label: "Create a lab", icon: "flask", run: () => router.push("/labs?new=1") });
-      all.push({ label: "Create a staff account", icon: "people", run: () => router.push("/users?new=1") });
+      all.push({ label: "Create a site", icon: "building", run: () => router.push("/labs?new=1") });
+      if (!user.localWorkspace) all.push({ label: "Create a staff account", icon: "people", run: () => router.push("/users?new=1") });
     }
     for (const entry of nav) all.push({ label: `Go to ${entry.label}`, icon: entry.icon, run: () => router.push(entry.href) });
-    for (const lab of summary.labs) {
+    for (const lab of ticketsOnly ? [] : summary.labs) {
       all.push({ label: `Inventory of ${lab.code} – ${lab.name}`, icon: "box", run: () => router.push(`/inventory?lab=${lab.id}`) });
     }
     const typed = query.trim();
     const matching = typed ? all.filter((command) => command.label.toLowerCase().includes(typed.toLowerCase())) : all;
-    if (typed) {
+    if (typed && !ticketsOnly) {
       matching.unshift({ label: `Find “${typed}” in inventory`, hint: "name, tag, serial, model, IP or AnyDesk", icon: "search", run: () => router.push(`/inventory?q=${encodeURIComponent(typed)}`) });
     }
     return matching.slice(0, 9);
@@ -392,10 +418,8 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       <div className="shell" data-collapsed={collapsed || undefined}>
         <nav className="nav" aria-label="Main">
           <div className="nav-brand">
-            <span className="tag" aria-hidden="true">
-              AM
-            </span>
-            <span className="nav-brand-name">Asset Management</span>
+            <img className="brand-icon" src="/branding/assetflow-v1/app-icon-96.png" alt="" width={28} height={28} />
+            <span className="nav-brand-name">AssetFlow</span>
             {/* At the top, beside the name: where a person looks for it, and always in view however long the menu is. */}
             <button type="button" className="button quiet nav-collapse" onClick={toggleCollapsed} aria-pressed={collapsed} aria-label={collapsed ? "Show the menu names" : "Fold the menu to icons"} title={collapsed ? "Show the menu names" : "Fold the menu to icons"}>
               <Icon name="panel" />
@@ -415,9 +439,9 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             {adminEntries.length > 0 && (
               <>
                 <li className="nav-admin">
-                  <button type="button" className="nav-link" onClick={toggleAdmin} aria-expanded={adminShown} title={collapsed ? "Administration" : undefined}>
+                  <button type="button" className="nav-link" onClick={toggleAdmin} aria-expanded={adminShown} title={collapsed ? "Configuration" : undefined}>
                     <Icon name="sliders" />
-                    <span>Administration</span>
+                    <span>Configuration</span>
                     <Icon name={adminShown ? "down" : "chevron"} size={16} />
                   </button>
                 </li>
@@ -433,22 +457,22 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
           </ul>
           <div className="nav-user">
             <span className="nav-user-name">{user.name}</span>
-            <span className="nav-user-role">{user.role}</span>
-            <button type="button" className="button quiet" onClick={signOut}>
+            <span className="nav-user-role">{user.localWorkspace ? "On this computer" : user.role}</span>
+            {!user.localWorkspace && <button type="button" className="button quiet" onClick={signOut}>
               Sign out
-            </button>
+            </button>}
           </div>
         </nav>
         <dialog className="drawer" ref={drawerRef} aria-label="Menu" data-testid="drawer" onClick={(event) => event.target === event.currentTarget && drawerRef.current?.close()}>
           <div className="drawer-body">
             <div className="section-head">
-              <strong>Asset Management</strong>
+              <strong className="auth-brand"><img className="brand-icon" src="/branding/assetflow-v1/app-icon-96.png" alt="" width={28} height={28} /> AssetFlow</strong>
               <button type="button" className="button quiet" onClick={() => drawerRef.current?.close()}>
                 Close
               </button>
             </div>
             <ul className="nav-list">
-              {[...navGroups, ...(adminEntries.length > 0 ? [{ heading: "Administration", entries: adminEntries }] : [])].map((group) => (
+              {[...navGroups, ...(adminEntries.length > 0 ? [{ heading: "Configuration", entries: adminEntries }] : [])].map((group) => (
                 <Fragment key={group.heading ?? "main"}>
                   {group.heading && (
                     <li className="nav-heading" aria-hidden="true">
@@ -461,20 +485,29 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             </ul>
             <div className="drawer-user">
               <span className="nav-user-name">{user.name}</span>
-              <span className="nav-user-role">{user.role}</span>
-              <button type="button" className="button" onClick={signOut}>
+              <span className="nav-user-role">{user.localWorkspace ? "On this computer" : user.role}</span>
+              {!user.localWorkspace && <button type="button" className="button" onClick={signOut}>
                 Sign out
-              </button>
+              </button>}
             </div>
           </div>
         </dialog>
         <div className="shell-main">
           <div className="topbar">
-            {/* One field finds an item by tag or name and jumps to any screen; it opens the same list as Ctrl+K. */}
-            <button type="button" className="palette-trigger" onClick={openPalette} aria-keyshortcuts="Control+K">
-              <Icon name="search" />
-              <span>Find a tag, item or screen</span>
-              <kbd aria-hidden="true">Ctrl K</kbd>
+            {here && (
+              <p className="topbar-context" data-testid="page-context">
+                {here.group && <span className="topbar-group">{here.group} /</span>}
+                <span className="topbar-page">{here.page}</span>
+              </p>
+            )}
+            {/* Opens the same list as Ctrl+K or /: it jumps to a screen or runs a command, and hands a typed word to the inventory search. */}
+            <button type="button" className="palette-trigger" onClick={openPalette} aria-keyshortcuts="Control+K /" title="Jump to a screen, run a command, or search the inventory (Ctrl+K or /)">
+              <Icon name="search" size={16} />
+              <span>{ticketsOnly ? "Jump to a screen or run a command" : "Jump to a screen or search inventory"}</span>
+              <span className="keys" aria-hidden="true">
+                <kbd>Ctrl+K</kbd>
+                <kbd>/</kbd>
+              </span>
             </button>
             <span className="status-note" aria-live="polite">
               {pollFailed && (
@@ -485,11 +518,11 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
               )}
             </span>
             <Link className="button quiet icon-button bell" href="/notifications" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-testid="bell">
-              <Icon name="bell" size={22} />
+              <Icon name="bell" />
               {unread > 0 && <span className="bell-count">{unread}</span>}
             </Link>
             {/* The one way to add an item, on every screen. It is the page's main action only where nothing else is. */}
-            <button
+            {!ticketsOnly && <button
               type="button"
               className="button"
               onClick={() => setAddItemOpen(true)}
@@ -498,7 +531,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
               aria-describedby={summary.canAddItems ? undefined : "add-item-why"}
             >
               <Icon name="plus" /> Add item
-            </button>
+            </button>}
           </div>
           <main id="main" tabIndex={-1}>
             {children}
@@ -506,7 +539,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
         </div>
       </div>
 
-      <AddItemPanel open={addItemOpen} onClose={() => setAddItemOpen(false)} />
+      {!ticketsOnly && <AddItemPanel open={addItemOpen} onClose={() => setAddItemOpen(false)} />}
 
       {toast && (
         <div className="toast" role="status" key={toast.key} data-testid="toast">
@@ -543,7 +576,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             id="palette-input"
             type="search"
             value={query}
-            placeholder="Type a name, tag or screen"
+            placeholder="Type a screen or command, or a name or tag to search the inventory"
             autoComplete="off"
             role="combobox"
             aria-expanded="true"
@@ -575,10 +608,25 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
           <button type="submit" className="visually-hidden">
             Go
           </button>
+          <p className="palette-foot" aria-hidden="true">
+            <span>
+              <kbd>↑</kbd>
+              <kbd>↓</kbd> move
+            </span>
+            <span>
+              <kbd>Enter</kbd> open
+            </span>
+            <span>
+              <kbd>Esc</kbd> close
+            </span>
+            <span>
+              <kbd>Ctrl+K</kbd> or <kbd>/</kbd> opens this list
+            </span>
+          </p>
         </form>
       </dialog>
 
-      <dialog ref={dialogRef} className="dialog" aria-labelledby="session-title" onCancel={(event) => event.preventDefault()}>
+      {!user.localWorkspace && <dialog ref={dialogRef} className="dialog" aria-labelledby="session-title" onCancel={(event) => event.preventDefault()}>
         <form onSubmit={submitSignIn} className="stack">
           <h2 id="session-title">Please sign in again</h2>
           <p>Your session ended. Your unsaved entries are kept and your save continues after you sign in.</p>
@@ -601,7 +649,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             </button>
           </div>
         </form>
-      </dialog>
+      </dialog>}
     </ShellContext.Provider>
   );
 }

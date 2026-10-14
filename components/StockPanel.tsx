@@ -59,7 +59,7 @@ export function StockPanel({ item, initialMode, onClose, onSaved }: { item: Item
       onClose();
     } catch (failure) {
       if (failure instanceof ApiError) setError({ message: failure.issues[0]?.message ?? failure.message, path: failure.issues[0]?.path });
-      else setError({ message: "Asset Management did not answer. Nothing was lost. Try again." });
+      else setError({ message: "AssetFlow did not answer. Nothing was lost. Try again." });
     } finally {
       setBusy(false);
     }
@@ -163,7 +163,7 @@ export function TransferDialog({ item, onClose, onSaved }: { item: ItemRow; onCl
           ? failure.code === "VERSION_CONFLICT"
             ? "Someone else changed this item. Close this, check the latest details, then try again."
             : (failure.issues[0]?.message ?? failure.message)
-          : "Asset Management did not answer. Nothing was moved. Try again.",
+          : "AssetFlow did not answer. Nothing was moved. Try again.",
       );
       setBusy(false);
     }
@@ -172,12 +172,12 @@ export function TransferDialog({ item, onClose, onSaved }: { item: ItemRow; onCl
   return (
     <dialog ref={ref} className="dialog" aria-labelledby="transfer-title" onClose={onClose}>
       <form onSubmit={submit} className="stack" noValidate>
-        <h2 id="transfer-title">Move to another lab</h2>
+        <h2 id="transfer-title">Move to another site</h2>
         <p>
           <span className="tag small">{item.tag}</span> {item.name}, now in {item.labCode} – {item.labName}
         </p>
         {others.length === 0 ? (
-          <p className="notice plain">There is no other lab you can move it to.</p>
+          <p className="notice plain">There is no other site you can move it to.</p>
         ) : (
           <>
             <div className="field">
@@ -185,7 +185,7 @@ export function TransferDialog({ item, onClose, onSaved }: { item: ItemRow; onCl
                 Move to
               </label>
               <select id="transfer-lab" value={toLabId} onChange={(event) => setToLabId(event.target.value)} aria-invalid={Boolean(error)} aria-describedby={error ? "transfer-error" : undefined}>
-                <option value="">Choose a lab</option>
+                <option value="">Choose a site</option>
                 {others.map((lab) => (
                   <option key={lab.id} value={lab.id}>
                     {lab.code} – {lab.name}

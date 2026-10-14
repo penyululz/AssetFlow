@@ -45,7 +45,7 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
           <Icon name="archive" size={16} /> Archive selected
         </button>
         <button type="button" className="button small" onClick={() => setMode("send")} disabled={busy || labs.length < 1}>
-          <Icon name="move" size={16} /> Send selected to another lab
+          <Icon name="move" size={16} /> Send selected to another site
         </button>
         <button type="button" className="button small" onClick={() => setMode("assess")} disabled={busy}>
           <Icon name="check" size={16} /> Assess selected
@@ -75,7 +75,7 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
       {mode === "send" &&
         (fromLabs.length !== 1 ? (
           <p className="notice" role="alert">
-            <Icon name="info" /> The selected items are in {fromLabs.length} different labs. One transfer goes from one lab: select items of a single lab.
+            <Icon name="info" /> The selected items are in {fromLabs.length} different sites. One transfer goes from one site: select items of a single site.
           </p>
         ) : sendable.length !== chosen.length ? (
 
@@ -83,7 +83,7 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
             <Icon name="info" /> {chosen.length - sendable.length} of the selected items cannot be sent this way (supplies need a quantity; archived, retired or in-transit items cannot be sent). Close this, untick them, or send supplies from the Transfers page.
           </p>
         ) : (
-          <SendForm items={sendable} fromLabId={fromLabs[0]!} labs={labs} onCancel={() => setMode("idle")} onSaved={(ref) => { shell.toast({ message: `Sent ${count} on ${ref}. They are in transit until the other lab receives them.` }); onDone(); }} />
+          <SendForm items={sendable} fromLabId={fromLabs[0]!} labs={labs} onCancel={() => setMode("idle")} onSaved={(ref) => { shell.toast({ message: `Sent ${count} on ${ref}. They are in transit until the other site receives them.` }); onDone(); }} />
         ))}
     </div>
   );
@@ -110,7 +110,7 @@ function SendForm({ items, fromLabId, labs, onCancel, onSaved }: { items: ItemRo
       }}
     >
       <h3>
-        Send {items.length} {items.length === 1 ? "item" : "items"} to another lab
+        Send {items.length} {items.length === 1 ? "item" : "items"} to another site
       </h3>
       <ul className="chips" aria-label="Items to send">
         {items.map((item) => (
@@ -126,7 +126,7 @@ function SendForm({ items, fromLabId, labs, onCancel, onSaved }: { items: ItemRo
             Send to
           </label>
           <select id="bulk-send-to" value={form.value.toLabId} onChange={(event) => form.set({ ...form.value, toLabId: event.target.value })}>
-            <option value="">Choose a lab</option>
+            <option value="">Choose a site</option>
             {destinations.map((lab) => (
               <option key={lab.id} value={lab.id}>
                 {lab.code} – {lab.name}

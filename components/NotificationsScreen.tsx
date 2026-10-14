@@ -24,7 +24,7 @@ export function AttentionList() {
     <section className="card stack" aria-labelledby="attention-title" data-testid="attention">
       <h2 id="attention-title">Needs attention</h2>
       {lines.length === 0 ? (
-        <p className="muted">Nothing is overdue, waiting or unassessed in your labs.</p>
+        <p className="muted">Nothing is overdue, waiting or unassessed in your sites.</p>
       ) : (
         <ul className="attention-list">
           {lines.map((line) => (

@@ -92,10 +92,10 @@ export function PurchasesScreen() {
         {labs.length > 1 && (
           <div className="field">
             <label className="label" htmlFor="purchase-lab">
-              Lab
+              Site
             </label>
             <select id="purchase-lab" value={filter.lab} onChange={(event) => setFilter({ ...filter, lab: event.target.value })}>
-              <option value="">All labs</option>
+              <option value="">All sites</option>
               {labs.map((lab) => (
                 <option key={lab.id} value={lab.id}>
                   {lab.code} – {lab.name}
@@ -190,7 +190,7 @@ export function PurchasesScreen() {
                 ) : (
                   !closed && (
                     <div className="actions">
-                      {entry.status === "requested" && mayDecide && !own && (
+                      {entry.status === "requested" && mayDecide && (!own || shell.user.localWorkspace) && (
                         <button type="button" className="button small primary" onClick={() => setOpen({ kind: "decide", id: entry.id })} aria-label={`Decide ${entry.ref}`}>
                           Approve or reject
                         </button>
@@ -213,7 +213,7 @@ export function PurchasesScreen() {
                     </div>
                   )
                 )}
-                {entry.status === "requested" && mayDecide && own && <p className="hint">You made this request, so someone else must decide it.</p>}
+                {entry.status === "requested" && mayDecide && own && !shell.user.localWorkspace && <p className="hint">You made this request, so someone else must decide it.</p>}
               </li>
             );
           })}
@@ -257,7 +257,7 @@ function RequestForm({ labs, onCancel, onSaved, onStale }: { labs: { id: string;
         {labs.length > 1 && (
           <div className="field">
             <label className="label" htmlFor="purchase-new-lab">
-              For which lab
+              For which site
             </label>
             <select id="purchase-new-lab" value={value.labId} onChange={(event) => set({ labId: event.target.value, itemId: "" })}>
               {labs.map((lab) => (

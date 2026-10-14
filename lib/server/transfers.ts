@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { visibleLabs, type LabRef } from "./access";
+import { visibleLabs, type LabRef, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 import { forbidden, notFound } from "./errors";
@@ -93,9 +93,9 @@ export async function readTransfer(tx: Tx, id: string): Promise<TransferOrder> {
 /** A transfer is visible to people who may see its source or its destination lab. */
 export async function getTransfer(db: Db, actor: Actor, id: string): Promise<TransferOrder> {
   const found = await readTransfer(db, /^[0-9a-f-]{36}$/i.test(id) ? id : "00000000-0000-0000-0000-000000000000");
-  if (actor.role === "technician") {
+  if (!seesAllSites(actor)) {
     const labs = new Set((await visibleLabs(db, actor)).map((lab) => lab.id));
-    if (!labs.has(found.fromLab.id) && !labs.has(found.toLab.id)) throw forbidden("You are not assigned to either lab of that transfer.", "NOT_ASSIGNED");
+    if (!labs.has(found.fromLab.id) && !labs.has(found.toLab.id)) throw forbidden("You are not assigned to either site of that transfer.", "NOT_ASSIGNED");
   }
   return found;
 }
@@ -110,7 +110,7 @@ const UNRESOLVED = sql`o.status in ('in_transit', 'partially_received', 'closed_
  */
 export async function listTransfers(db: Db, actor: Actor, before?: number): Promise<{ transfers: TransferOrder[]; nextCursor: number | null }> {
   let scope = sql`true`;
-  if (actor.role === "technician") {
+  if (!seesAllSites(actor)) {
     const labs = (await visibleLabs(db, actor)).map((lab) => lab.id);
     if (labs.length === 0) return { transfers: [], nextCursor: null };
     const list = sql`(${sql.join(labs.map((id) => sql`${id}::uuid`), sql`, `)})`;

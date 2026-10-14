@@ -1,5 +1,5 @@
 /**
- * The engine behind the Asset Management window: its own database and the application, on this computer only.
+ * The engine behind the AssetFlow window: its own database and the application, on this computer only.
  * Started and stopped by the desktop program (desktop/standalone.mjs); a person never needs to run it by hand.
  *
  *   standalone                  starts everything and runs until told to stop (see standalone.ts)
@@ -10,7 +10,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { maintenanceLock } from "./backup";
 import { DEFAULT_PORTS, paths, programs, readSettings, requireRealFolder, writeSettings, type Settings } from "./config";
@@ -67,12 +67,14 @@ export async function init(options: InitOptions = {}): Promise<{ config: Setting
 export function runApp(config: Settings): ChildProcess {
   const { appPassword } = loadAppSecrets();
   const run = programs();
-  return spawn(run.node, [run.next, "start", "-H", "127.0.0.1", "-p", String(config.ports.app)], {
+  const standalone = path.join(run.app, "server.js");
+  const args = existsSync(standalone) ? [standalone] : [run.next, "start", "-H", "127.0.0.1", "-p", String(config.ports.app)];
+  return spawn(run.node, args, {
     cwd: run.app,
     // Its output goes where ours goes. Its input is nobody's: whoever started us may be talking to us on ours.
     stdio: ["ignore", "inherit", "inherit"],
     windowsHide: true,
-    env: { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
+    env: { ...process.env, AM_REQUIRE_LOGIN: "0", NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
   });
 }
 

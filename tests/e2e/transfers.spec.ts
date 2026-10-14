@@ -61,19 +61,19 @@ test("a transfer is sent, partly received by the other lab, and closed with a di
   await card.getByLabel(/What did not arrive/).fill("3 boxes not delivered");
   await card.getByRole("button", { name: "Close transfer" }).click();
   await expect(card).toContainText("Closed, with units unaccounted for");
-  await expect(card.getByTestId("unresolved-note")).toContainText("3 units are unaccounted for. They are held: not available to either lab");
+  await expect(card.getByTestId("unresolved-note")).toContainText("3 units are unaccounted for. They are held: not available to either site");
   // Closing put nothing back: the sender still has 12, not 15.
   const held = await owner.query("select i.quantity from items i where i.id = $1", [gloves.item.id]);
   expect(held.rows[0].quantity).toBe(12);
 
   // The sender finds the three boxes in the store and records that, with how they know.
   await card.getByRole("button", { name: /^Record what happened/ }).click();
-  await card.getByRole("radio", { name: /Returned to the sending lab/ }).check();
+  await card.getByRole("radio", { name: /Returned to the sending site/ }).check();
   await card.getByRole("button", { name: "Record this" }).click();
   await expect(card.getByRole("alert")).toContainText("Say how you know");
   await card.getByLabel("How do you know?").fill("Counted back into the store, 3 boxes");
   await card.getByRole("button", { name: "Record this" }).click();
-  await expect(card).toContainText("3 returned to the sending lab");
+  await expect(card).toContainText("3 returned to the sending site");
   await expect(card.getByTestId("unresolved-note")).toHaveCount(0);
   await expect(card).toContainText("Received");
 

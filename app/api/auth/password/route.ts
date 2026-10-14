@@ -1,10 +1,11 @@
 import { changePassword } from "@/lib/server/auth";
-import { readJson, route } from "@/lib/server/http";
+import { readJson, memberRoute } from "@/lib/server/http";
 
 export async function POST(request: Request) {
-  return route(
+  return memberRoute(
     request,
     async ({ db, actor }) => {
+      if (actor.localWorkspace) return { ok: true };
       const body = await readJson(request);
       await changePassword(db, actor, { current: String(body.current ?? ""), next: String(body.next ?? "") });
       return { ok: true };

@@ -60,9 +60,9 @@ export type DispatchInput = { fromLabId: string; toLabId: string; note: string |
 export function parseDispatch(payload: unknown): DispatchInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: Issue[] = [];
-  if (!isUuid(source.fromLabId)) issues.push({ path: "fromLabId", message: "Choose the lab the items are leaving." });
-  if (!isUuid(source.toLabId)) issues.push({ path: "toLabId", message: "Choose the lab the items are going to." });
-  else if (source.toLabId === source.fromLabId) issues.push({ path: "toLabId", message: "Choose a different lab to send to." });
+  if (!isUuid(source.fromLabId)) issues.push({ path: "fromLabId", message: "Choose the site the items are leaving." });
+  if (!isUuid(source.toLabId)) issues.push({ path: "toLabId", message: "Choose the site the items are going to." });
+  else if (source.toLabId === source.fromLabId) issues.push({ path: "toLabId", message: "Choose a different site to send to." });
   const list = Array.isArray(source.lines) ? source.lines : [];
   if (list.length < 1 || list.length > 100) issues.push({ path: "lines", message: "Add between 1 and 100 items to the transfer." });
   const seen = new Set<string>();
@@ -87,7 +87,7 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
   await partsGuard(tx); // before any item lock: parts travel with what they are fitted in
   await requireLabWrite(tx, actor, input.fromLabId);
   const target = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${input.toLabId}`))[0];
-  if (!target || target.archived) throw validation([{ path: "toLabId", message: "Choose a lab that is in use." }]);
+  if (!target || target.archived) throw validation([{ path: "toLabId", message: "Choose a site that is in use." }]);
 
   // Items are locked in one fixed order, so two transfers that share items cannot deadlock.
   const ids = input.lines.map((line) => line.itemId).sort();

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { isDate, weekLabel } from "@/lib/domain/weeks";
-import { requireAdministrator, type LabRef } from "./access";
+import { requireAdministrator, type LabRef, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
@@ -301,7 +301,7 @@ const withRef = (row: Omit<RevisionMeta, "ref"> & { labCode: string }): Revision
 
 /** Submitted weeks waiting for a decision. Technicians see those of their own labs; reviewers see all. */
 export async function reviewQueue(tx: Tx, actor: Actor): Promise<RevisionMeta[]> {
-  const scope = actor.role === "technician" ? sql`and ins.lab_id in (select lab_id from lab_assignments where user_id = ${actor.id})` : sql``;
+  const scope = !seesAllSites(actor) ? sql`and ins.lab_id in (select lab_id from lab_assignments where user_id = ${actor.id})` : sql``;
   return rows<Omit<RevisionMeta, "ref"> & { labCode: string }>(
     await tx.execute(sql`select ${metaColumns} where r.decision is null and ins.status = 'submitted' and r.revision = ins.revision ${scope} order by r.submitted_at`),
   ).map(withRef);
@@ -310,7 +310,7 @@ export async function reviewQueue(tx: Tx, actor: Actor): Promise<RevisionMeta[]>
 /** Every submitted revision of the weeks a person may see, newest first. */
 /** Without `limit`, every matching revision is returned. */
 export async function reportHistory(tx: Tx, actor: Actor, labId?: string, options: { weekEnding?: string; after?: string; limit?: number } = {}): Promise<RevisionMeta[]> {
-  const scope = actor.role === "technician" ? sql`and ins.lab_id in (select lab_id from lab_assignments where user_id = ${actor.id})` : sql``;
+  const scope = !seesAllSites(actor) ? sql`and ins.lab_id in (select lab_id from lab_assignments where user_id = ${actor.id})` : sql``;
   const lab = labId ? sql`and ins.lab_id = ${labId}` : sql``;
   // One week's revisions are asked for directly, so an old week is never lost behind newer ones.
   const week = isDate(options.weekEnding) ? sql`and ins.week_ending = ${options.weekEnding}::date` : sql``;

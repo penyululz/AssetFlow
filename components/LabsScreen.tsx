@@ -9,7 +9,7 @@ import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 
 const failureText = (error: unknown) =>
-  error instanceof ApiError ? error.message : "Asset Management did not answer. Your changes are kept. Try again.";
+  error instanceof ApiError ? error.message : "AssetFlow did not answer. Your changes are kept. Try again.";
 
 type LabResult = { lab: Pick<LabRow, "id" | "code" | "name" | "location" | "capacity" | "version" | "archived"> };
 
@@ -67,12 +67,12 @@ export function LabsScreen() {
     <div className="stack-lg">
       <header className="page-head">
         <div>
-          <h1>{shell.user.role === "technician" ? "My Labs" : "Labs"}</h1>
-          <p className="muted">{isAdmin ? "Create labs, set their details and see who works in them." : "The labs you work in."}</p>
+          <h1>{shell.user.role === "technician" ? "My Sites" : "Sites"}</h1>
+          <p className="muted">{isAdmin ? "Create sites, set their details and see who works in them." : "The sites you work in."}</p>
         </div>
         {isAdmin && (
           <button type="button" className="button primary" onClick={() => setAdding(true)} aria-expanded={adding}>
-            <Icon name="plus" /> Add lab
+            <Icon name="plus" /> Add site
           </button>
         )}
       </header>
@@ -88,7 +88,7 @@ export function LabsScreen() {
 
       {adding && (
         <LabForm
-          title="Add lab"
+          title="Add site"
           onCancel={() => setAdding(false)}
           onSaved={(result) => {
             apply(result);
@@ -99,14 +99,14 @@ export function LabsScreen() {
       )}
 
       {labs === null ? (
-        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading labs" />
+        <div className="skeleton" role="status" aria-busy="true" aria-label="Loading sites" />
       ) : labs.length === 0 ? (
         <div className="empty">
           <Icon name="flask" size={32} />
-          <p>{isAdmin ? "No labs yet." : `You have no lab assigned. ${shell.summary.administrators.join(", ") || "An administrator"} can assign you.`}</p>
+          <p>{isAdmin ? "No sites yet." : `You have no site assigned. ${shell.summary.administrators.join(", ") || "An administrator"} can assign you.`}</p>
           {isAdmin && !adding && (
             <button type="button" className="button primary" onClick={() => setAdding(true)}>
-              Create your first lab
+              Create your first site
             </button>
           )}
         </div>
@@ -211,7 +211,7 @@ function LabForm({ title, lab, onCancel, onSaved }: { title: string; lab?: LabRo
       requestId.current = newRequestId();
       onSaved(result);
     } catch (failure) {
-      setError(failure instanceof ApiError && failure.code === "VERSION_CONFLICT" ? "Someone else changed this lab. Close this form to see the latest, then edit again." : failureText(failure));
+      setError(failure instanceof ApiError && failure.code === "VERSION_CONFLICT" ? "Someone else changed this site. Close this form to see the latest, then edit again." : failureText(failure));
       if (failure instanceof ApiError) setIssues(failure.issues);
     } finally {
       setBusy(false);
@@ -249,14 +249,14 @@ function LabForm({ title, lab, onCancel, onSaved }: { title: string; lab?: LabRo
         </p>
       )}
       <div className="form-grid">
-        {field("name", "Lab name", "For example Electronics Lab.")}
-        {lab && field("code", "Code", "Starts every new tag in this lab. Existing tags do not change.")}
+        {field("name", "Site name", "For example Main workshop.")}
+        {lab && field("code", "Code", "Starts every new tag in this site. Existing tags do not change.")}
         {field("location", "Location", "Building, floor or room. Optional.")}
-        {lab && field("capacity", "Seats", "How many students it holds. Optional.", "numeric")}
+        {lab && field("capacity", "Seats", "How many people it holds. Optional.", "numeric")}
       </div>
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy}>
-          {busy ? "Saving…" : lab ? "Save changes" : "Create lab"}
+          {busy ? "Saving…" : lab ? "Save changes" : "Create site"}
         </button>
         <button type="button" className="button quiet" onClick={onCancel}>
           Cancel

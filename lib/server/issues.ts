@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { TERMINAL } from "@/lib/domain/work-status";
 import { isDate, todayIn } from "@/lib/domain/weeks";
-import { visibleLabs } from "./access";
+import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 
@@ -73,7 +73,7 @@ const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{
 async function labScope(db: Tx, actor: Actor, labId?: string): Promise<SQL | null> {
   const labs = (await visibleLabs(db, actor)).map((lab) => lab.id);
   const scope = labId ? labs.filter((id) => id === labId) : labs;
-  if (actor.role !== "technician" && !labId) return sql`true`;
+  if (seesAllSites(actor) && !labId) return sql`true`;
   return scope.length ? sql`i.lab_id in ${uuids(scope)}` : null;
 }
 
