@@ -1,8 +1,8 @@
 {
   "name": "labreport-v3",
-  "version": "3.0.2",
+  "version": "3.1.0",
   "private": true,
-  "description": "LabReport v3: laboratory inventory, stock, weekly inspection and reporting",
+  "description": "AssetFlow: assets, stock, tickets, weekly inspection and reporting",
   "engines": {
     "node": ">=24.0.0"
   },
