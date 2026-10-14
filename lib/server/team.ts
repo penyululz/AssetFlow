@@ -74,6 +74,7 @@ export function teamAddress(typed: unknown): string {
 
 export class TeamLink {
   private device: DeviceSync | null = null;
+  private opening: Promise<DeviceSync | null> | null = null;
   constructor(
     private readonly dir: string = teamDir(),
     private readonly fetcher: typeof fetch = fetch,
@@ -82,7 +83,10 @@ export class TeamLink {
 
   private file = (name: string) => path.join(this.dir, name);
   private async read<T>(name: string): Promise<T | null> {
-    const text = await readFile(this.file(name), "utf8").catch(() => null);
+    const text = await readFile(this.file(name), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
     return text === null ? null : (JSON.parse(text) as T);
   }
   private async write(name: string, value: unknown) {
@@ -110,10 +114,19 @@ export class TeamLink {
   /** The device engine for the linked workspace, opened from its folder as it was left. */
   private async engine(): Promise<DeviceSync | null> {
     if (this.device) return this.device;
-    const link = await this.read<Link>("link.json");
-    if (!link?.sealedToken) return null;
-    this.device = await DeviceSync.open(fileDeviceStore(this.dir), httpTransport(link.address, this.sealer.open(link.sealedToken), this.fetcher));
-    return this.device;
+    if (this.opening) return this.opening;
+    const opening = (async () => {
+      const link = await this.read<Link>("link.json");
+      if (!link?.sealedToken) return null;
+      return DeviceSync.open(fileDeviceStore(this.dir), httpTransport(link.address, this.sealer.open(link.sealedToken), this.fetcher));
+    })();
+    this.opening = opening;
+    try {
+      const device = await opening;
+      if (this.opening === opening) this.device = device;
+      return device;
+    }
+    finally { if (this.opening === opening) this.opening = null; }
   }
   async requireEngine(): Promise<DeviceSync> {
     const engine = await this.engine();
@@ -165,11 +178,21 @@ export class TeamLink {
     const claimed = await this.call<{ status: "waiting" } | { status: "paired"; token: string; deviceId: string; user: Link["user"]; leaseUntil: string }>(pairing.address, "/api/devices/pair/claim", { pairingId: pairing.pairingId, code: pairing.code });
     if (claimed.status === "waiting") return { ...(await this.status()), waiting: true };
     const previous = await this.read<Link>("link.json");
-    // A different workspace, or a different person, starts with an empty copy. Pending work was refused above.
+    // The approver is only known now. A different person must not discard or send the previous person's work.
+    if (previous && (previous.address !== pairing.address || previous.user.id !== claimed.user.id)) {
+      const cached = await DeviceSync.open(fileDeviceStore(this.dir), httpTransport(pairing.address, "", this.fetcher));
+      if (cached.status().pending > 0 || cached.status().review > 0) {
+        // The code has been used up: clear it so the screen offers a fresh start instead of a code that no longer works.
+        await this.write("pairing.json", null);
+        throw new AppError(409, "TEAM_PENDING", `There is unsent work or work to review for ${previous.user.name} at ${previous.address}. Start linking again and approve as that person to keep working on it.`);
+      }
+    }
+    // A different workspace or person starts with an empty copy only when there is no work to keep.
     if (previous && (previous.address !== pairing.address || previous.user.id !== claimed.user.id)) await this.write("team-cache.json", { version: 0 });
     await this.write("link.json", { address: pairing.address, deviceId: claimed.deviceId, user: claimed.user, sealedToken: this.sealer.seal(claimed.token), linkedAt: new Date().toISOString() } satisfies Link);
     await this.write("pairing.json", null);
     this.device = null;
+    this.opening = null;
     await (await this.requireEngine()).sync();
     return { ...(await this.status()), waiting: false };
   }
@@ -187,6 +210,7 @@ export class TeamLink {
     if (link) await this.write("link.json", { ...link, sealedToken: null } satisfies Link);
     await this.write("pairing.json", null);
     this.device = null;
+    this.opening = null;
     return this.status();
   }
 }

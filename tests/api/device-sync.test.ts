@@ -273,4 +273,25 @@ describe("a device working offline", () => {
     expect(onDisk).not.toContain("Staff only");
     expect(onDisk).not.toContain("staff-only");
   });
+
+  test("losing support access removes cached internal notes even when the ticket itself did not change", async () => {
+    const formerSupport = await addUser(t, "technician", "Former Support", [labA]);
+    const mine = (await mutate<{ ticket: Ticket }>(t.db, formerSupport, "ticket.create", { subject: "My own support ticket", description: "x", categoryId: category(), labId: labA })).ticket;
+    await mutate(t.db, t.admin, "ticket.comment", { ticketId: mine.id, body: "Confidential support note", internal: true });
+    const { transport } = await line(formerSupport);
+    const store = fileDeviceStore(folder());
+    const device = await DeviceSync.open(store, transport);
+    await device.sync();
+    expect(JSON.stringify(await store.load())).toContain("Confidential support note");
+    await mutate(t.db, t.admin, "assignment.set", { userId: formerSupport.id, labIds: [] });
+    expect((await getTicket(t.db, formerSupport, mine.id)).canSupport).toBe(false);
+    expect(await device.sync()).toMatchObject({ reachable: true, restarted: true });
+    expect(device.tickets().some((entry) => entry.id === mine.id)).toBe(true);
+    expect(JSON.stringify(await store.load())).not.toContain("Confidential support note");
+    // A role change also refreshes the cached forms and support-only content.
+    const current = (await t.owner.query("select version from users where id = $1", [formerSupport.id])).rows[0];
+    await mutate(t.db, t.admin, "user.update", { id: formerSupport.id, expectedVersion: current.version, name: formerSupport.name, active: true, role: "requester" });
+    expect(await device.sync()).toMatchObject({ reachable: true, restarted: true });
+    expect(device.options()?.support).toBe(false);
+  });
 });

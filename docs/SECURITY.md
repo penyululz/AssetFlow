@@ -2,14 +2,14 @@
 
 ## What the program exposes
 
-Nothing on the network. The program never sends anything to, or fetches anything from, any other computer:
+The local workspace exposes nothing on the network. Unless you explicitly link a team workspace under Settings, the program sends nothing to, and fetches nothing from, another computer:
 
 - The application and its database listen on `127.0.0.1` only (the computer talking to itself), on two ports chosen when the program starts.
 - The window cancels every request that is not to `127.0.0.1` or one of the program's own files, and the browser engine's background network features (update checks, reporting, look-ups, spell-check downloads) are switched off.
 - The screens load no fonts, scripts or images from outside; there is no telemetry and no update check.
 - No Windows service is installed and no firewall rule is made. When the window is closed, nothing is running.
 
-It works the same with the network cable unplugged.
+The local workspace works the same with the network cable unplugged. Linking a team workspace enables HTTPS requests from the local engine to that workspace (plain HTTP is accepted only on loopback for development). The window itself continues to load only local content. The device key is protected with Windows DPAPI; the team's cached tickets and pending changes are stored separately from the local records. A change of role or site access rebuilds that cache on the next successful sync.
 
 ## Who can get at the records
 
@@ -27,6 +27,8 @@ It works the same with the network cable unplugged.
 
 - Every desktop write runs as the local workspace, with full access to its labs. Validation, version checks and the audit trail remain in place.
 - A write that arrives from another site's page is refused.
+- The automatic local workspace accepts only loopback hostnames, including for reads, to prevent DNS rebinding from acquiring its administrator identity.
+- JSON requests are bounded to 2 MB while being read; larger uploads use separate multipart limits.
 - Uploaded files are limited in size and type, stored by checksum outside the program folder, and served only to people allowed to see the record they belong to.
 - Excel workbooks for import are read in a separate worker with limits on size, rows and compression, so a hostile file cannot exhaust the computer.
 

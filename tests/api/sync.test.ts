@@ -3,11 +3,11 @@
  * The "device" here is nothing but the three calls, made in the order a device would make them.
  */
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { listReference, type RefOption } from "@/lib/server/reference";
 import { newSyncGeneration, SYNC_PROTOCOL, syncBootstrap, syncPull, syncPush, type PushAck, type TicketSnapshot } from "@/lib/server/sync";
-import { getTicket, ticketDetail, type Ticket } from "@/lib/server/tickets";
+import { getTicket, ticketDetail, visibleTicketIds, type Ticket } from "@/lib/server/tickets";
 import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type T = { ticket: Ticket };
@@ -72,6 +72,23 @@ describe("a device's first copy", () => {
 });
 
 describe("what a device is told afterwards", () => {
+  test("held-ticket access uses the same role rules with at most two queries for a batch of 500 IDs", async () => {
+    const mine = (await raise(alice, "Visible by ownership")).ticket;
+    const inSite = (await raise(t.admin, "Visible by site", { labId: labA })).ticket;
+    const assigned = (await raise(bob, "Visible by assignment")).ticket;
+    await mutate(t.db, t.admin, "ticket.assign", { id: assigned.id, expectedVersion: assigned.version, assigneeId: tech.id });
+    const privateTicket = (await raise(bob, "Visible only to Bob and administrators")).ticket;
+    const approver = await addUser(t, "approver", "Sync Approver");
+    const ids = [mine.id, inSite.id, assigned.id, privateTicket.id, ...Array.from({ length: 496 }, () => randomUUID())];
+    for (const [actor, expected] of [[t.admin, ids.slice(0, 4)], [tech, [inSite.id, assigned.id]], [alice, [mine.id]], [approver, []]] as const) {
+      const execute = vi.spyOn(t.db, "execute");
+      try {
+        expect((await visibleTicketIds(t.db, actor, ids)).sort()).toEqual([...expected].sort());
+        expect(execute.mock.calls.length).toBeLessThanOrEqual(2);
+      } finally { execute.mockRestore(); }
+    }
+  });
+
   test("a pull brings whole current records of what changed and is visible, and says nothing about anything else", async () => {
     const copy = await firstCopy(alice);
     const mine = (await raise(alice, "Changed later", { labId: labA })).ticket;
@@ -114,8 +131,9 @@ describe("what a device is told afterwards", () => {
     expect((await syncPull(t.db, alice, { since: -5, generation: copy.generation })).reset).toBe(true);
     const next = await newSyncGeneration(t.db);
     const stale = await syncPull(t.db, alice, { since: copy.cursor, generation: copy.generation });
-    expect(stale).toMatchObject({ reset: true, generation: next, tickets: [] });
-    expect((await firstCopy(alice)).generation).toBe(next);
+    expect(stale).toMatchObject({ reset: true, tickets: [] });
+    expect(stale.generation.startsWith(`${next}:`)).toBe(true);
+    expect((await firstCopy(alice)).generation).toBe(stale.generation);
   });
 });
 

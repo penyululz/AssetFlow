@@ -74,7 +74,7 @@ export function runApp(config: Settings): ChildProcess {
     // Its output goes where ours goes. Its input is nobody's: whoever started us may be talking to us on ours.
     stdio: ["ignore", "inherit", "inherit"],
     windowsHide: true,
-    env: { ...process.env, AM_REQUIRE_LOGIN: "0", NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
+    env: { ...process.env, AM_MODE: "local", AM_REQUIRE_LOGIN: "0", NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
   });
 }
 

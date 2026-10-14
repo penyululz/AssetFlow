@@ -1,6 +1,8 @@
 # AssetFlow
 
-A Windows desktop program for keeping track of lab equipment: what each lab has, what condition it is in, what was checked this week, what is wrong and who is dealing with it. It runs entirely on one computer. No Internet, no server, no email or password.
+A Windows desktop program for keeping track of lab equipment: what each lab has, what condition it is in, what was checked this week, what is wrong and who is dealing with it. Its local workspace runs entirely on one computer without Internet access, a separate server, email or a password.
+
+Optionally, link an organisation's team workspace under Settings to copy and work on its tickets. That feature contacts the chosen workspace and keeps its records separate from the local inventory.
 
 Other people do not connect to it. They are given what it produces: the week's report and period reports as Excel or PDF.
 
@@ -25,7 +27,7 @@ Unknown is never shown as healthy: an item that has not been checked is reported
 
 That is all. There is nothing to configure, and using it needs no administrator rights. Closing the window stops it completely.
 
-Everything works offline, and stays offline: the program never contacts another computer, and its window refuses any request that is not to the computer it is running on. The installer contains everything it needs.
+The local workspace works offline. The program contacts another computer only if you link a team workspace; its window still talks only to the local engine. The installer contains everything the local workspace needs.
 
 More: [installing, updating, backing up, moving to another computer](docs/INSTALL.md).
 

@@ -13,13 +13,14 @@
  * permission checks against what is true now, the same version checks. A request ID that was already applied
  * returns the first result, so an interrupted push is simply sent again.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 import { AppError, validation } from "./errors";
 import { executeMutation } from "./mutations";
-import { listTickets, ticketDetail, ticketOptions } from "./tickets";
+import { listTickets, ticketDetail, ticketOptions, visibleTicketIds } from "./tickets";
+import { visibleLabs } from "./access";
 
 export const SYNC_PROTOCOL = 1;
 const BOOTSTRAP_PAGE = 25;
@@ -54,6 +55,14 @@ export async function newSyncGeneration(tx: Tx): Promise<string> {
   return next;
 }
 
+/** Access can change without a ticket changing. Such a change must also rebuild the device's cached notes and options. */
+async function actorGeneration(tx: Tx, actor: Actor): Promise<string> {
+  const generation = await syncGeneration(tx);
+  const sites = (await visibleLabs(tx, actor)).map((lab) => lab.id).sort();
+  const scope = createHash("sha256").update(JSON.stringify([actor.id, actor.role, sites])).digest("hex");
+  return `${generation}:${scope}`;
+}
+
 const latestChange = async (tx: Tx) => Number(rows<{ c: string }>(await tx.execute(sql`select coalesce(max(id), 0) as c from changes`))[0]?.c ?? 0);
 
 export type TicketSnapshot = Awaited<ReturnType<typeof ticketDetail>>;
@@ -73,6 +82,8 @@ export type Bootstrap = {
  * carries the lists a ticket form needs; later calls carry it along inside the page cursor.
  */
 export async function syncBootstrap(db: Db, actor: Actor, cursor?: string): Promise<Bootstrap> {
+  // Name the access used BEFORE reading snapshots: a concurrent revocation must not label old notes with the new scope.
+  const generation = await actorGeneration(db, actor);
   const parsed = /^(\d+):(\d+)$/.exec(cursor ?? "");
   const changeCursor = parsed ? Number(parsed[1]) : await latestChange(db);
   const offset = parsed ? Number(parsed[2]) : 0;
@@ -81,7 +92,7 @@ export async function syncBootstrap(db: Db, actor: Actor, cursor?: string): Prom
   for (const ticket of page.tickets) tickets.push(await ticketDetail(db, actor, ticket.id));
   return {
     protocol: SYNC_PROTOCOL,
-    generation: await syncGeneration(db),
+    generation,
     changeCursor,
     options: parsed ? null : await ticketOptions(db, actor),
     tickets,
@@ -109,7 +120,7 @@ export type Pull = {
  * device says which tickets it holds and is told which of those it must drop.
  */
 export async function syncPull(db: Db, actor: Actor, input: { since: number; generation: string; held?: string[] }): Promise<Pull> {
-  const generation = await syncGeneration(db);
+  const generation = await actorGeneration(db, actor);
   const latest = await latestChange(db);
   const since = Number.isSafeInteger(input.since) && input.since >= 0 ? input.since : -1;
   if (input.generation !== generation || since < 0 || since > latest) {
@@ -132,24 +143,10 @@ export async function syncPull(db: Db, actor: Actor, input: { since: number; gen
   const held = [...new Set((input.held ?? []).filter((id) => UUID.test(id)))].slice(0, HELD_IDS);
   const removed: string[] = [];
   if (held.length) {
-    const visible = new Set((await listVisible(db, actor, held)).map((id) => id));
+    const visible = new Set(await visibleTicketIds(db, actor, held));
     for (const id of held) if (!visible.has(id)) removed.push(id);
   }
   return { protocol: SYNC_PROTOCOL, generation, reset: false, cursor: more ? Number(batch.at(-1)!.id) : latest, tickets, removed, more };
-}
-
-/** Of these ticket IDs, the ones the person may open now. */
-async function listVisible(db: Db, actor: Actor, ids: string[]): Promise<string[]> {
-  const visible: string[] = [];
-  for (const id of ids) {
-    try {
-      await ticketDetail(db, actor, id);
-      visible.push(id);
-    } catch (error) {
-      if (!(error instanceof AppError) || error.status !== 404) throw error;
-    }
-  }
-  return visible;
 }
 
 export type PushOperation = { requestId: string; action: string; payload: unknown; /** The ID the device gave a record it created offline. */ tempId?: string };
@@ -225,5 +222,5 @@ export async function syncPush(db: Db, actor: Actor, input: { operations: unknow
       acks.push({ requestId, status: "retry", message: stopped });
     }
   }
-  return { protocol: SYNC_PROTOCOL, generation: await syncGeneration(db), acks, resolved: Object.fromEntries(ids) };
+  return { protocol: SYNC_PROTOCOL, generation: await actorGeneration(db, actor), acks, resolved: Object.fromEntries(ids) };
 }

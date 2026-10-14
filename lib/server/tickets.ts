@@ -78,7 +78,7 @@ async function supportSites(tx: Tx, actor: Actor): Promise<string[] | null> {
 function supportSql(actor: Actor, sites: string[] | null): SQL {
   if (sites === null) return sql`true`;
   if (actor.role !== "technician") return sql`false`;
-  return sites.length ? sql`(t.assignee_id = ${actor.id} or t.lab_id in (${uuids(sites)}))` : sql`(t.assignee_id = ${actor.id})`;
+  return sites.length ? sql`(coalesce(t.assignee_id = ${actor.id}, false) or coalesce(t.lab_id in (${uuids(sites)}), false))` : sql`coalesce(t.assignee_id = ${actor.id}, false)`;
 }
 /** SQL that is true for the tickets this person may see at all. */
 const visibleSql = (actor: Actor, sites: string[] | null): SQL => sql`(t.requester_id = ${actor.id} or ${supportSql(actor, sites)})`;
@@ -194,6 +194,15 @@ export async function getTicket(tx: Tx, actor: Actor, id: string): Promise<Ticke
   )[0];
   if (!found) throw notFound("That ticket does not exist, or it is not one you can open.");
   return found;
+}
+
+/** Checks a device's held IDs in one query, using the same visibility rule as ticket lists and details. */
+export async function visibleTicketIds(tx: Tx, actor: Actor, ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const sites = await supportSites(tx, actor);
+  return rows<{ id: string }>(
+    await tx.execute(sql`select t.id from tickets t where t.id in (${uuids(ids)}) and ${visibleSql(actor, sites)}`),
+  ).map((ticket) => ticket.id);
 }
 
 export type TicketComment = { id: string; author: string; authorId: string; body: string; internal: boolean; at: string; attachments: TicketFile[] };

@@ -18,12 +18,23 @@ function fail(error: unknown) {
   return NextResponse.json(body, { status, headers: noStore });
 }
 
-/** Rejects a state-changing request that a page on another site sent. */
+/** A foreign hostname must never acquire the automatic local administrator, even after DNS rebinding. */
+function checkLocalHost(head: Headers) {
+  if (accountsRequired()) return;
+  const host = head.get("host") ?? "";
+  if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i.test(host)) {
+    throw forbidden("Open AssetFlow using its address on this computer.", "BAD_HOST");
+  }
+}
+
+/** Checks local authority on every request, and rejects writes sent by another site's page. */
 async function checkOrigin(request: Request) {
-  if (request.method === "GET" || request.method === "HEAD") return;
-  const origin = request.headers.get("origin");
-  if (!origin) return; // non-browser client: it has no ambient cookies to abuse
   const head = await headers();
+  checkLocalHost(head);
+  if (request.method === "GET" || request.method === "HEAD") return;
+  if (request.headers.get("sec-fetch-site") === "cross-site") throw forbidden("This request did not come from the AssetFlow page.", "BAD_ORIGIN");
+  const origin = request.headers.get("origin");
+  if (!origin) return; // native clients do not send Origin; browser cross-site requests were checked above
   const host = head.get("host");
   let originHost: string | null = null;
   try {
@@ -47,7 +58,10 @@ export async function currentDevice(db: Db = getDb()): Promise<DeviceSession | n
 }
 
 export async function currentActor(db: Db = getDb()): Promise<Actor | null> {
-  if (!accountsRequired()) return localWorkspaceActor(db);
+  if (!accountsRequired()) {
+    checkLocalHost(await headers());
+    return localWorkspaceActor(db);
+  }
   // A device signs in with its own token. A token that is wrong or revoked is refused: it never falls back to a cookie.
   const deviceToken = await bearer();
   if (deviceToken) return (await deviceSession(db, deviceToken))?.actor ?? null;
@@ -95,9 +109,32 @@ export async function route(
 /** A route any signed-in person may call, a requester included: ticketing, their own messages, their own password. */
 export const memberRoute: typeof route = (request, run, options = {}) => route(request, run, { ...options, requester: true });
 
+// Larger inputs (workbooks and evidence) use the separately bounded multipart reader.
+export const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
+
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const tooLarge = () => new AppError(413, "TOO_LARGE", "That request is too large. Send fewer changes at a time.");
+  if (Number(request.headers.get("content-length")) > MAX_JSON_BODY_BYTES) throw tooLarge();
+  if (!request.body) return {};
+  const reader = request.body.getReader();
+  const pieces: Uint8Array[] = [];
+  let size = 0;
   try {
-    const body: unknown = await request.json();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_JSON_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw tooLarge();
+      }
+      pieces.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  try {
+    const body: unknown = JSON.parse(Buffer.concat(pieces, size).toString("utf8"));
     return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
   } catch {
     return {};

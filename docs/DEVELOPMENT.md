@@ -89,6 +89,8 @@ The packaged engine runs `server.js`; development builds can still use `next sta
 
 Before distributing an installer, run `scripts/standalone-smoke.ts` against the staged or unpacked application. It checks first setup, native password hashing, saving, PDF and Excel reports, the workbook reader worker, backup, restore, restart and clean shutdown. Run `node scripts/desktop-smoke.mjs` to check the actual packaged window's first setup, lab/item creation and shutdown against disposable records. Desktop lifecycle regressions are covered by `tests/unit/desktop.test.mjs`.
 
+To check a changed Electron runtime against the current source build before packaging: `$env:AM_DESKTOP_SOURCE = '1'; node scripts/desktop-smoke.mjs`. Clear that variable to test the packaged application again. The source check uses the runtime installed under `desktop/node_modules` and verifies its actual version.
+
 To check a staged or packaged copy: `$env:AM_SMOKE_INSTALL = "$PWD\dist\stage\app"; npx tsx scripts/standalone-smoke.ts` (or `dist\installer\win-unpacked\resources\app`).
 
 The version number is in `package.json` and `desktop/package.json`; keep them the same.

@@ -56,7 +56,10 @@ export function fileDeviceStore(directory: string): DeviceStore {
   const file = path.join(directory, "team-cache.json");
   return {
     async load() {
-      const text = await readFile(file, "utf8").catch(() => null);
+      const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
       if (text === null) return null;
       const state = JSON.parse(text) as DeviceState;
       return state.version === DEVICE_STATE_VERSION ? state : null;
@@ -118,7 +121,21 @@ export type SyncReport = { reachable: boolean; revoked: boolean; sent: number; r
 
 export class DeviceSync {
   private state: DeviceState = emptyState();
+  private operations: Promise<unknown> = Promise.resolve();
   private constructor(private readonly store: DeviceStore, private readonly transport: SyncTransport) {}
+
+  /** One state transition at a time, including its durable save and any sync acknowledgements. */
+  private exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const pending = this.operations.then(run);
+    this.operations = pending.catch(() => undefined);
+    return pending;
+  }
+
+  /** Publish a new state in memory only after it has been saved successfully. */
+  private async save(next: DeviceState): Promise<void> {
+    await this.store.save(next);
+    this.state = next;
+  }
 
   /** Opens the device's copy as it was left, pending changes included. */
   static async open(store: DeviceStore, transport: SyncTransport): Promise<DeviceSync> {
@@ -169,38 +186,41 @@ export class DeviceSync {
   // ---- changes made on the device ----
 
   /** `requestId` is the identity the screen gave this entry: the same entry sent twice (a double press, a retry) is queued once. */
-  private async queue(change: Omit<PendingChange, "requestId" | "queuedAt">, now: Date, requestId: string = randomUUID()): Promise<PendingChange> {
+  private async queue(change: Omit<PendingChange, "requestId" | "queuedAt">, now: Date, requestId: string = randomUUID(), reviewIndex?: number): Promise<PendingChange> {
     if (!this.withinLease(now)) throw new LeaseExpired();
     const already = this.state.outbox.find((entry) => entry.requestId === requestId);
     if (already) return already;
     const queued: PendingChange = { ...change, requestId, queuedAt: now.toISOString() };
-    this.state.outbox.push(queued);
     // Saved before returning: the person is only told "pending" once it would survive a restart.
-    await this.store.save(this.state);
+    await this.save({ ...this.state, outbox: [...this.state.outbox, queued], review: this.state.review.filter((_, index) => index !== reviewIndex) });
     return queued;
   }
 
   /** A ticket written here. It gets a temporary ID now and its real reference when the workspace accepts it. */
   async createTicket(input: { subject: string; description: string; categoryId: string; priorityId?: string | null; labId?: string | null; itemId?: string | null }, now = new Date(), requestId?: string): Promise<string> {
     const tempId = `temp-${randomUUID()}`;
-    return (await this.queue({ action: "ticket.create", tempId, payload: { ...input, fileIds: [] }, summary: `New ticket: ${input.subject}` }, now, requestId)).tempId!;
+    return this.exclusive(async () => (await this.queue({ action: "ticket.create", tempId, payload: { ...input, fileIds: [] }, summary: `New ticket: ${input.subject}` }, now, requestId)).tempId!);
   }
   /** A reply, or for support an internal note, on a ticket the device holds or one it created and has not sent yet. */
   async addComment(ticketId: string, body: string, internal = false, now = new Date(), requestId?: string): Promise<void> {
-    await this.queue({ action: "ticket.comment", payload: { ticketId, body, internal, fileIds: [] }, summary: internal ? "Internal note" : "Reply" }, now, requestId);
+    await this.exclusive(async () => { await this.queue({ action: "ticket.comment", payload: { ticketId, body, internal, fileIds: [] }, summary: internal ? "Internal note" : "Reply" }, now, requestId); });
   }
 
   /** Puts a refused change back in the outbox, with what the person corrected, as a new change. */
   async retryReviewed(index: number, payload: unknown, now = new Date()): Promise<void> {
-    const item = this.state.review[index];
-    if (!item) return;
-    this.state.review.splice(index, 1);
-    await this.queue({ action: item.change.action, tempId: item.change.tempId, payload, summary: item.change.summary }, now);
+    await this.exclusive(async () => {
+      if (!Number.isInteger(index) || index < 0) return;
+      const item = this.state.review[index];
+      if (!item) return;
+      await this.queue({ action: item.change.action, tempId: item.change.tempId, payload, summary: item.change.summary }, now, randomUUID(), index);
+    });
   }
   /** The person has read a refused change and does not want it any more. This is the only way one is dropped. */
   async discardReviewed(index: number): Promise<void> {
-    this.state.review.splice(index, 1);
-    await this.store.save(this.state);
+    await this.exclusive(async () => {
+      if (!Number.isInteger(index) || index < 0 || index >= this.state.review.length) return;
+      await this.save({ ...this.state, review: this.state.review.filter((_, at) => at !== index) });
+    });
   }
 
   // ---- reconnecting ----
@@ -210,22 +230,23 @@ export class DeviceSync {
    * point: each step is saved as it completes, and a step that did not complete is simply done again.
    */
   async sync(now = new Date()): Promise<SyncReport> {
+    return this.exclusive(() => this.reconnect(now));
+  }
+
+  private async reconnect(now: Date): Promise<SyncReport> {
     const report: SyncReport = { reachable: true, revoked: false, sent: 0, refused: 0, received: 0, removed: 0, restarted: false };
     try {
       const lease = await this.transport.lease();
       if (lease === null) throw new DeviceRevoked();
-      this.state.leaseUntil = lease;
+      await this.save({ ...this.state, leaseUntil: lease });
       if (this.state.generation === null) await this.firstCopy(report);
       await this.sendPending(report, now);
       await this.catchUp(report);
-      this.state.lastSyncAt = now.toISOString();
-      await this.store.save(this.state);
+      await this.save({ ...this.state, lastSyncAt: now.toISOString() });
     } catch (error) {
-      await this.store.save(this.state);
       if (error instanceof DeviceRevoked) {
         // No longer accepted: the lease ends now, and the pending work stays for when it is paired again.
-        this.state.leaseUntil = null;
-        await this.store.save(this.state);
+        await this.save({ ...this.state, leaseUntil: null });
         return { ...report, revoked: true };
       }
       return { ...report, reachable: false };
@@ -242,20 +263,18 @@ export class DeviceSync {
       for (const snapshot of page.tickets) tickets[snapshot.ticket.id] = snapshot;
       if (!page.next) break;
       page = await this.transport.bootstrap(page.next);
+      if (page.generation !== first.generation) throw new Error("The workspace or its access changed while it was being copied. Sync again.");
     }
-    this.state.tickets = tickets;
-    this.state.options = first.options;
-    this.state.cursor = first.changeCursor;
-    this.state.generation = first.generation;
+    await this.save({ ...this.state, tickets, options: first.options, cursor: first.changeCursor, generation: first.generation });
     report.received += Object.keys(tickets).length;
-    await this.store.save(this.state);
   }
 
   private async sendPending(report: SyncReport, now: Date) {
     while (this.state.outbox.length > 0) {
       const batch = this.state.outbox.slice(0, PUSH_BATCH);
       const answer = await this.transport.push({ operations: batch.map(({ requestId, action, payload, tempId }) => ({ requestId, action, payload, tempId })), resolved: this.state.resolved });
-      Object.assign(this.state.resolved, answer.resolved);
+      const review = [...this.state.review];
+      let acknowledged = 0;
       let stalled = false;
       for (const change of batch) {
         const ack = answer.acks.find((entry) => entry.requestId === change.requestId);
@@ -263,14 +282,14 @@ export class DeviceSync {
           stalled = true;
           break; // this one and everything after it stay, in order
         }
-        this.state.outbox.shift();
+        acknowledged++;
         if (ack.status === "applied") report.sent++;
         else {
-          this.state.review.push({ change, status: ack.status, code: ack.code, message: ack.message, issues: ack.issues, at: now.toISOString() });
+          review.push({ change, status: ack.status, code: ack.code, message: ack.message, issues: ack.issues, at: now.toISOString() });
           report.refused++;
         }
       }
-      await this.store.save(this.state);
+      await this.save({ ...this.state, resolved: { ...this.state.resolved, ...answer.resolved }, outbox: this.state.outbox.slice(acknowledged), review });
       if (stalled) throw new Error("The workspace could not take everything just now.");
     }
   }
@@ -281,18 +300,18 @@ export class DeviceSync {
       const pulled = await this.transport.pull({ since: this.state.cursor, generation: this.state.generation!, held: held.slice(round * HELD_BATCH, (round + 1) * HELD_BATCH) });
       if (pulled.reset) {
         // The workspace was restored, or this copy is too far behind. Start the copy again; pending changes are untouched.
-        this.state.generation = null;
-        this.state.tickets = {};
+        // A reset can also mean access was reduced: old notes must disappear even if copying the replacement fails.
+        await this.save({ ...this.state, generation: null, cursor: 0, tickets: {}, options: null });
         report.restarted = true;
         await this.firstCopy(report);
         return;
       }
-      for (const snapshot of pulled.tickets) this.state.tickets[snapshot.ticket.id] = snapshot;
-      for (const id of pulled.removed) delete this.state.tickets[id];
+      const tickets = { ...this.state.tickets };
+      for (const snapshot of pulled.tickets) tickets[snapshot.ticket.id] = snapshot;
+      for (const id of pulled.removed) delete tickets[id];
       report.received += pulled.tickets.length;
       report.removed += pulled.removed.length;
-      this.state.cursor = pulled.cursor;
-      await this.store.save(this.state);
+      await this.save({ ...this.state, tickets, cursor: pulled.cursor });
       if (!pulled.more && (round + 1) * HELD_BATCH >= held.length) return;
     }
   }

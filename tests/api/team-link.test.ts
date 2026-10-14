@@ -3,7 +3,7 @@
  * real folder on disk, speaking HTTP-shaped requests to a stand-in for the team workspace that runs the real
  * pairing and sync code against a real database.
  */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -94,6 +94,24 @@ describe("the address", () => {
 });
 
 describe("linking from Settings", () => {
+  test("simultaneous first requests share one engine and preserve both pending entries", async () => {
+    const { dir, fetcher } = await linked();
+    const cold = new TeamLink(dir, fetcher, testSealer);
+    const [one, two] = await Promise.all([cold.requireEngine(), cold.requireEngine()]);
+    expect(one).toBe(two);
+    await Promise.all([
+      one.createTicket({ subject: "First simultaneous entry", description: "x", categoryId: category() }),
+      two.createTicket({ subject: "Second simultaneous entry", description: "x", categoryId: category() }),
+    ]);
+    expect((await new TeamLink(dir, fetcher, testSealer).status()).pending).toBe(2);
+  });
+
+  test("an unreadable link is reported instead of treated as an unlinked workspace", async () => {
+    const dir = folder();
+    mkdirSync(path.join(dir, "link.json"));
+    await expect(new TeamLink(dir, teamWorkspace().fetcher, testSealer).status()).rejects.toMatchObject({ code: "EISDIR" });
+  });
+
   test("pairs with a code, keeps the key sealed, makes the first copy and talks only to the address typed", async () => {
     const mine = (await mutate<{ ticket: Ticket }>(t.db, alice, "ticket.create", { subject: "Before linking", description: "x", categoryId: category() })).ticket;
     const { link, dir, net } = await linked();
@@ -146,6 +164,28 @@ describe("linking from Settings", () => {
     const detail = await ticketDetail(t.db, alice, sent.id);
     expect(detail.conversation.comments.map((entry) => entry.body)).toEqual(["Photo to follow."]);
     expect((await getTicket(t.db, alice, sent.id)).requesterId).toBe(alice.id);
+  });
+
+  test("approving a relink as another person cannot discard or send the previous person's pending work", async () => {
+    const { link, dir } = await linked();
+    const engine = await link.requireEngine();
+    await engine.createTicket({ subject: "Keep Alice's offline work", description: "Not Bob's entry.", categoryId: category() });
+    await link.unlink();
+    const bob = await addUser(t, "requester", "Bob Asker");
+    const team = teamWorkspace();
+    const again = new TeamLink(dir, team.fetcher, testSealer);
+    const asked = await again.connect({ address: ADDRESS, name: "Shared computer" });
+    await mutate(t.db, bob, "device.approve", { code: asked.pairing!.code });
+    await expect(again.finish()).rejects.toMatchObject({ code: "TEAM_PENDING" });
+    const cache = JSON.parse(readFileSync(path.join(dir, "team-cache.json"), "utf8"));
+    expect(cache.outbox).toHaveLength(1);
+    expect(cache.outbox[0].payload.subject).toBe("Keep Alice's offline work");
+    expect(await again.status()).toMatchObject({ linked: false, pairing: null }); // the used code is not offered again
+    // The original person can still link and send the preserved work.
+    const retried = await again.connect({ address: ADDRESS, name: "Shared computer" });
+    await mutate(t.db, alice, "device.approve", { code: retried.pairing!.code });
+    expect(await again.finish()).toMatchObject({ linked: true, pending: 0, user: { id: alice.id } });
+    expect((await again.requireEngine()).tickets().some((ticket) => ticket.subject === "Keep Alice's offline work")).toBe(true);
   });
 });
 
