@@ -11,6 +11,17 @@
   Order of this file: tokens, base, controls, messages, shell, page furniture, tables, overlays,
   then the screens, then narrow windows, print, reduced motion and forced colours.
 */
+/*
+  Mona Sans and Mona Sans Mono, regular width, in the three weights the interface uses. The files are part of
+  the program (public/fonts/mona-sans, with their licence, OFL.txt): nothing is fetched from a network, and
+  if a file is ever missing the text falls back to Segoe UI and Cascadia Mono.
+*/
+@font-face { font-family: "Mona Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/mona-sans/MonaSans-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Mona Sans"; font-style: normal; font-weight: 500; font-display: swap; src: url("/fonts/mona-sans/MonaSans-Medium.woff2") format("woff2"); }
+@font-face { font-family: "Mona Sans"; font-style: normal; font-weight: 600 700; font-display: swap; src: url("/fonts/mona-sans/MonaSans-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: "Mona Sans Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/mona-sans/MonaSansMono-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Mona Sans Mono"; font-style: normal; font-weight: 500 600; font-display: swap; src: url("/fonts/mona-sans/MonaSansMono-Medium.woff2") format("woff2"); }
+
 :root {
   /* ---- semantic tokens: light ---- */
   --am-bg: #f2f5f3;
@@ -631,6 +642,14 @@ form.toolbar { display: block; }
 .detail-side .facts { grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 0; }
 p.picked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 10px; border: 1px solid var(--am-border); border-radius: var(--am-radius); }
 @media (min-width: 1024px) { .tickets tbody th { min-width: 260px; } .tickets td { white-space: nowrap; } }
+
+/* ---- team workspace: the pairing code is read off one screen and typed into another ---- */
+.pairing-code { font: 600 28px/36px var(--am-mono); letter-spacing: 0.12em; padding: 8px 16px; background: var(--am-surface-subtle); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel); align-self: flex-start; user-select: all; }
+.total-value.total-small { font-size: 15px; line-height: 32px; }
+.metrics li > .total-label, .metrics li > .total-value, .metrics li > .total-scope { padding: 0 16px; }
+.metrics li > .total-label { padding-top: 12px; }
+.metrics li:has(> .total-label) { display: grid; padding-bottom: 12px; }
+[data-pending] { box-shadow: inset 3px 0 0 var(--am-warning); }
 
 /* ---- a task's stages, shown but not pressed: where the work is, never a promise of what is saved ---- */
 .flow { list-style: none; display: flex; flex-wrap: wrap; gap: 0; margin: 0; padding: 0; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel); overflow: hidden; }

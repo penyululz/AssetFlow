@@ -94,12 +94,16 @@ export async function signIn(db: Db, input: { login: string; password: string; i
 /** Resolves a session cookie to its user and slides the idle timer. Null when expired, revoked or unknown. */
 export async function actorFromToken(db: Db, token: string | undefined): Promise<Actor | null> {
   if (!token) return null;
+  // The idle timer is moved at most once a minute: a page asks every few seconds, and a write for each
+  // ask would keep the database busy for nothing.
   const session = rows<{ user_id: string }>(
     await db.execute(sql`
-      update sessions set last_seen_at = now()
-      where token_hash = ${tokenHash(token)} and revoked_at is null and expires_at > now()
-        and last_seen_at > now() - make_interval(hours => ${SESSION_IDLE_HOURS})
-      returning user_id`),
+      with found as (
+        select id, user_id, last_seen_at from sessions
+        where token_hash = ${tokenHash(token)} and revoked_at is null and expires_at > now()
+          and last_seen_at > now() - make_interval(hours => ${SESSION_IDLE_HOURS})),
+      touched as (update sessions s set last_seen_at = now() from found where s.id = found.id and found.last_seen_at < now() - interval '1 minute')
+      select user_id from found`),
   )[0];
   return session ? loadActor(db, session.user_id) : null;
 }

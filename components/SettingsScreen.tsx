@@ -2,7 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import Link from "next/link";
 import { useShell } from "./AppShell";
+import { Icon } from "./Icon";
 import { useForm } from "./useForm";
 
 type Settings = { organisationName: string; licenceWarningDays: number; defaultCurrency: string; checkoutDueDays: number | null; timeZone: string };
@@ -32,6 +34,15 @@ export function SettingsScreen() {
           <p className="muted">These apply to everyone. Each change is recorded with who made it.</p>
         </div>
       </header>
+      {shell.user.localWorkspace && (
+        <section className="card stack" aria-labelledby="settings-team" data-testid="settings-team">
+          <h2 id="settings-team">Team workspace</h2>
+          <p className="muted">This computer works on its own. To also see and raise your organisation&apos;s team tickets here, link it to the team workspace by its address. Nothing is sent anywhere until you do, and your local records are never shared by linking.</p>
+          <Link className="button start" href="/team">
+            <Icon name="people" /> Connect to a team workspace
+          </Link>
+        </section>
+      )}
       <form
         className="card stack"
         noValidate

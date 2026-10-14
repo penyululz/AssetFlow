@@ -82,6 +82,9 @@ Built:
   - `tests/api/device-sync.test.ts`: 9 tests against a real workspace database with the network replaced by a switch: pairing, a restart while offline, a push whose answer is lost (applied once), review and correction, lease expiry and renewal, a restore, access taken away, a revoked device, and a check that a requester's cache file on disk never contains an internal note.
   - **Not connected to the desktop program.** Nothing in the Electron window or the engine starts this engine, shows Pending sync, or offers Connect to a team workspace. The copy is a JSON file in its own folder, not the second PostgreSQL database the cloud plan describes, and it holds tickets only.
 
+- **Linking from Settings** (`lib/server/team.ts`, `/api/team`, the Team workspace screen at `/team`, a card in Settings). The desktop is only ever the connecting side: the person types the team workspace's web address (HTTPS; plain HTTP only to this same computer), gets a code, approves it in a browser signed in to the team workspace, and finishes here. The device key is sealed with Windows data protection for the signed-in Windows account. The screen shows Pending sync, what the workspace refused (send again or discard), when it last synced and until when it may work offline, the team's tickets with their conversations, and lets the person raise a ticket or reply, online or offline within the lease. Unlinking forgets the key and keeps the copy and pending work; pending work is never sent to a different workspace. All requests are made by the program's own server process to the address typed; the window still talks only to this computer, and nothing leaves the computer until a workspace is linked. The Help menu now says so. `tests/api/team-link.test.ts`: 5 tests.
+  - Needs a team workspace to link to: a copy of AssetFlow run with `AM_MODE=cloud` behind HTTPS. Running one is outside the program.
+
 Not built, and what each needs:
 
 | Item | Needs |
@@ -91,7 +94,7 @@ Not built, and what each needs:
 | Render application and worker, pooler, private Storage | Accounts and billing approval against the RM600 ceiling. File bytes already go through a `FileStore` interface (`lib/server/files.ts`); a private-storage implementation of its three methods is what remains |
 | HTTPS sessions behind a proxy, shared rate limiting | Trusted-proxy handling; request-origin and client-address code still assume one computer |
 | Connect to a team workspace, workspace label and switching, device pairing | Desktop and settings work; separate data directories |
-| Team workspace in the desktop program: Connect to a team workspace, the workspace label and switching, Pending sync and conflict review on screen | The engine and pairing exist and are tested (above). What remains is the desktop wiring: starting the engine in the window's own process, storing the device token with Windows secure storage, and screens that read from the device copy instead of the local database |
+| Switching every screen between the local workspace and the team copy | The team copy is shown on its own Team workspace screen (below). Inventory, inspections and the other screens always show the local workspace |
 | Sync for assets, inspections and issues | The protocol carries tickets only. Each further kind of record needs its snapshot in bootstrap and pull, and its offline-safe actions in the push list |
 | Local-to-team migration | Depends on all of the above |
 | 100-user and 100,000-ticket load tests, restore rehearsal | A deployed environment |

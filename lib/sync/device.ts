@@ -86,6 +86,8 @@ export function httpTransport(baseUrl: string, token: string, fetcher: typeof fe
       method: body === undefined ? "GET" : "POST",
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
+      // A connection that never answers must not keep a sync, and everything it holds, waiting for ever.
+      signal: AbortSignal.timeout(60_000),
     });
     if (response.status === 401) throw new DeviceRevoked();
     if (!response.ok) throw new Error(`The workspace answered ${response.status}.`);
@@ -166,9 +168,12 @@ export class DeviceSync {
 
   // ---- changes made on the device ----
 
-  private async queue(change: Omit<PendingChange, "requestId" | "queuedAt">, now: Date): Promise<PendingChange> {
+  /** `requestId` is the identity the screen gave this entry: the same entry sent twice (a double press, a retry) is queued once. */
+  private async queue(change: Omit<PendingChange, "requestId" | "queuedAt">, now: Date, requestId: string = randomUUID()): Promise<PendingChange> {
     if (!this.withinLease(now)) throw new LeaseExpired();
-    const queued: PendingChange = { ...change, requestId: randomUUID(), queuedAt: now.toISOString() };
+    const already = this.state.outbox.find((entry) => entry.requestId === requestId);
+    if (already) return already;
+    const queued: PendingChange = { ...change, requestId, queuedAt: now.toISOString() };
     this.state.outbox.push(queued);
     // Saved before returning: the person is only told "pending" once it would survive a restart.
     await this.store.save(this.state);
@@ -176,14 +181,13 @@ export class DeviceSync {
   }
 
   /** A ticket written here. It gets a temporary ID now and its real reference when the workspace accepts it. */
-  async createTicket(input: { subject: string; description: string; categoryId: string; priorityId?: string | null; labId?: string | null; itemId?: string | null }, now = new Date()): Promise<string> {
+  async createTicket(input: { subject: string; description: string; categoryId: string; priorityId?: string | null; labId?: string | null; itemId?: string | null }, now = new Date(), requestId?: string): Promise<string> {
     const tempId = `temp-${randomUUID()}`;
-    await this.queue({ action: "ticket.create", tempId, payload: { ...input, fileIds: [] }, summary: `New ticket: ${input.subject}` }, now);
-    return tempId;
+    return (await this.queue({ action: "ticket.create", tempId, payload: { ...input, fileIds: [] }, summary: `New ticket: ${input.subject}` }, now, requestId)).tempId!;
   }
   /** A reply, or for support an internal note, on a ticket the device holds or one it created and has not sent yet. */
-  async addComment(ticketId: string, body: string, internal = false, now = new Date()): Promise<void> {
-    await this.queue({ action: "ticket.comment", payload: { ticketId, body, internal, fileIds: [] }, summary: internal ? "Internal note" : "Reply" }, now);
+  async addComment(ticketId: string, body: string, internal = false, now = new Date(), requestId?: string): Promise<void> {
+    await this.queue({ action: "ticket.comment", payload: { ticketId, body, internal, fileIds: [] }, summary: internal ? "Internal note" : "Reply" }, now, requestId);
   }
 
   /** Puts a refused change back in the outbox, with what the person corrected, as a new change. */

@@ -18,3 +18,4 @@ release/
 engine-dist/
 dist/
 desktop/node_modules/
+.team/

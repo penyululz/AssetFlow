@@ -234,7 +234,7 @@ function setMenu() {
         ],
       },
       { label: "View", submenu: [{ role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
-      { label: "Help", submenu: [{ label: `AssetFlow ${app.getVersion()}`, enabled: false }, { label: "Works offline: nothing is sent to or fetched from any network.", enabled: false }] },
+      { label: "Help", submenu: [{ label: `AssetFlow ${app.getVersion()}`, enabled: false }, { label: "Works offline. It connects to a team workspace only if you link one under Settings.", enabled: false }] },
     ]),
   );
 }

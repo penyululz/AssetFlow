@@ -15,5 +15,9 @@ export default defineConfig({
     hookTimeout: 120_000,
     // 8 GB host with little free memory: keep the API suites from starting several databases at once.
     fileParallelism: false,
+    // Stops what a killed run left running before starting more.
+    globalSetup: ["tests/global-setup.ts"],
+    // A test file's worker gives memory back sooner instead of growing towards half the computer's memory.
+    execArgv: ["--max-old-space-size=1536"],
   },
 });

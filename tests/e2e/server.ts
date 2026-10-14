@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { createDatabase, dropDatabase, uniqueDatabaseName } from "../../scripts/devdb";
+import { createDatabase, dropDatabase, pruneLeftovers, uniqueDatabaseName } from "../../scripts/devdb";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const stateDir = path.join(root, "test-results");
@@ -16,6 +16,8 @@ const port = process.env.E2E_PORT ?? "4410";
 mkdirSync(stateDir, { recursive: true });
 const name = uniqueDatabaseName("lr3_e2e");
 const urls = await createDatabase(name);
+// A browser-test server that was killed never removed its database.
+await pruneLeftovers().catch(() => 0);
 writeFileSync(STATE_FILE, JSON.stringify({ name, ownerUrl: urls.ownerUrl }));
 
 const log = createWriteStream(SERVER_LOG);

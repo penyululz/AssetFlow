@@ -6,8 +6,8 @@
  * or reuses any other PostgreSQL installation on the machine.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -95,7 +95,8 @@ export async function ensureCluster(): Promise<State> {
         "-l",
         path.join(devDir, "postgres.log"),
         "-o",
-        `-p ${state.port} -c listen_addresses=127.0.0.1 -c max_connections=60`,
+        // Small shared memory: these databases hold test data only, and the computer is shared with a browser and a build.
+        `-p ${state.port} -c listen_addresses=127.0.0.1 -c max_connections=60 -c shared_buffers=32MB`,
       ],
       { stdio: "ignore" },
     );
@@ -135,21 +136,86 @@ export async function runMigrations(ownerUrl: string) {
   }
 }
 
+/** Names the migrated schema as it is now, so a template made from older migrations is never used. */
+function schemaFingerprint() {
+  const folder = path.join(root, "drizzle");
+  const hash = createHash("sha256");
+  for (const file of readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort()) {
+    hash.update(path.relative(folder, file)).update(readFileSync(file));
+  }
+  return hash.digest("hex").slice(0, 12);
+}
+
+/**
+ * A migrated, empty database kept only to be copied. Copying it is much quicker and lighter than running
+ * every migration again for each test file. Made once per set of migrations; older ones are removed.
+ */
+async function ensureTemplate(state: State): Promise<string> {
+  const template = `lr3_tpl_${schemaFingerprint()}`;
+  const client = await superClient(state);
+  try {
+    // One maker at a time: a browser-test server and a unit-test run may both start now.
+    await client.query("select pg_advisory_lock(735301)");
+    const found = await client.query("select 1 from pg_database where datname = $1", [template]);
+    if (found.rowCount === 0) {
+      const making = `${template}_making`;
+      await client.query(`drop database if exists ${making} with (force)`);
+      await client.query(`create database ${making} owner ${OWNER_ROLE}`);
+      await runMigrations(databaseUrls(state, making).ownerUrl);
+      // Nobody connects to a template, so copying it is never refused because someone (autovacuum included) is in it.
+      await client.query(`alter database ${making} rename to ${template}`);
+      await client.query(`alter database ${template} with is_template true allow_connections false`);
+      const old = await client.query("select datname from pg_database where datname ~ '^lr3_tpl_' and datname <> $1", [template]);
+      for (const row of old.rows as { datname: string }[]) {
+        await client.query(`alter database ${row.datname} with is_template false`);
+        await client.query(`drop database ${row.datname} with (force)`);
+      }
+    }
+    await client.query("select pg_advisory_unlock(735301)");
+  } finally {
+    await client.end();
+  }
+  return template;
+}
+
 /** Creates a new, empty, migrated database. Fails if the name already exists. */
 export async function createDatabase(name: string): Promise<DatabaseUrls> {
   if (!/^[a-z][a-z0-9_]{0,50}$/.test(name)) throw new Error(`Unsafe database name: ${name}`);
   const state = await ensureCluster();
+  const template = await ensureTemplate(state);
   const client = await superClient(state);
   try {
-    await client.query(`create database ${name} owner ${OWNER_ROLE}`);
+    await client.query(`create database ${name} owner ${OWNER_ROLE} template ${template}`);
     await client.query(`revoke all on database ${name} from public`);
     await client.query(`grant connect on database ${name} to ${APP_ROLE}`);
   } finally {
     await client.end();
   }
   const urls = databaseUrls(state, name);
+  // Already up to date from the template; this only confirms it and adds any reference data that is new.
   await runMigrations(urls.ownerUrl);
   return urls;
+}
+
+/**
+ * Removes test databases that a run which was killed left behind (a run removes its own when it ends).
+ * Only names this file makes for tests, and only those older than `olderThanMs`, so a run going on now is left alone.
+ */
+export async function pruneLeftovers(olderThanMs = 3 * 60 * 60 * 1000): Promise<number> {
+  const state = readState();
+  if (!state || !existsSync(dataDir) || !isRunning()) return 0;
+  const client = await superClient(state);
+  const found = await client.query("select datname from pg_database where datname ~ '^lr3_[a-z0-9_]+_[0-9a-z]{8,9}_[0-9a-f]{6}$' and datname !~ '^lr3_tpl_'");
+  await client.end();
+  let removed = 0;
+  for (const { datname } of found.rows as { datname: string }[]) {
+    const made = Number.parseInt(datname.split("_").at(-2)!, 36);
+    if (Number.isFinite(made) && Date.now() - made > olderThanMs) {
+      await dropDatabase(datname);
+      removed += 1;
+    }
+  }
+  return removed;
 }
 
 export function databaseUrls(state: State, name: string): DatabaseUrls {
@@ -197,13 +263,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     writeFileSync(path.join(root, ".env.local"), `DATABASE_URL=${urls.appUrl}\n`);
     console.log("Database lr3_dev is ready; .env.local written");
   } else if (command === "prune") {
-    // Browser-test databases are left behind when the test server is killed; remove them.
-    const state = await ensureCluster();
-    const client = await superClient(state);
-    const found = await client.query("select datname from pg_database where datname ~ '^lr3_(test|regr|auth|e2e)_'");
-    await client.end();
-    for (const row of found.rows as { datname: string }[]) await dropDatabase(row.datname);
-    console.log(`Removed ${found.rowCount} leftover test databases`);
+    // Test databases are left behind when a run is killed; remove them all (run this when no tests are going).
+    await ensureCluster();
+    console.log(`Removed ${await pruneLeftovers(0)} leftover test databases`);
   } else {
     console.log("Usage: tsx scripts/devdb.ts start|stop|dev|prune");
     process.exitCode = 1;

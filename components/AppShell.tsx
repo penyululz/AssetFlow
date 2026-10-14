@@ -128,16 +128,22 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
         setPollFailed(true);
       } finally {
         running = false;
-        if (!stopped) timer = setTimeout(poll, delay);
+        // A minimised or hidden window does not ask; it asks again the moment it is shown.
+        if (!stopped && !document.hidden) timer = setTimeout(poll, delay);
       }
     }
     const onFocus = () => void poll();
+    const onVisible = () => {
+      if (!document.hidden) void poll();
+    };
     void poll();
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       stopped = true;
       clearTimeout(timer);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
@@ -240,6 +246,8 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   ];
   // Pairing a computer exists only where there are accounts to pair it with: never in the local workspace.
   const devicesEntry: NavEntry[] = user.localWorkspace ? [] : [{ href: "/devices", label: "Paired computers", icon: "monitor" }];
+  // On this computer, the way to an organisation's team workspace, if one is linked or is to be.
+  if (user.localWorkspace) staffGroups[2]!.entries.push({ href: "/team", label: "Team workspace", icon: "people" });
   if (devicesEntry.length) staffGroups[2]!.entries.push(...devicesEntry);
   const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry, ...devicesEntry] }] : staffGroups;
   const adminEntries: NavEntry[] =
@@ -457,7 +465,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
           </ul>
           <div className="nav-user">
             <span className="nav-user-name">{user.name}</span>
-            <span className="nav-user-role">{user.localWorkspace ? "On this computer" : user.role}</span>
+            <span className="nav-user-role">{user.localWorkspace ? "Local — this computer" : user.role}</span>
             {!user.localWorkspace && <button type="button" className="button quiet" onClick={signOut}>
               Sign out
             </button>}
@@ -485,7 +493,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             </ul>
             <div className="drawer-user">
               <span className="nav-user-name">{user.name}</span>
-              <span className="nav-user-role">{user.localWorkspace ? "On this computer" : user.role}</span>
+              <span className="nav-user-role">{user.localWorkspace ? "Local — this computer" : user.role}</span>
               {!user.localWorkspace && <button type="button" className="button" onClick={signOut}>
                 Sign out
               </button>}
