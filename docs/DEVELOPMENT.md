@@ -18,8 +18,11 @@ The project expects portable copies under `.tools/` (git-ignored):
 
 | Folder | What | Version used |
 |---|---|---|
-| `.tools/node` | Node.js for Windows x64 (zip) | 24 |
-| `.tools/pgsql` | PostgreSQL Windows x64 binaries (zip from EDB) | 17 |
+| `.tools/node` | Node.js for Windows x64 (zip) | 24.21.0 |
+| `.tools/git` | MinGit for Windows x64 | 2.56.0.2 |
+| `.tools/pgsql` | PostgreSQL Windows x64 binaries (zip from EDB) | 17.11 |
+
+The original zips are kept in `.tools/downloads`. On a new computer, `scripts/setup-new-machine.ps1` extracts them if the tools are missing, installs the packages and checks everything; see [NEW-MACHINE.md](NEW-MACHINE.md).
 
 Both are bundled into the installer unchanged, so the installed program needs neither on the computer.
 
@@ -53,7 +56,7 @@ npx playwright install chromium  # once, for browser tests on a new development 
 npx playwright test               # browser tests (builds and starts the app itself)
 ```
 
-Database tests create a fresh, migrated database per file. The full run takes about half an hour on a modest laptop; `scripts/verify-snapshot.ps1 HEAD` runs everything against a clean copy of a commit so you can keep working meanwhile.
+Database tests copy a fresh database per file from a migrated template (`lr3_tpl_<hash of drizzle/>`, made once). Leftovers from a killed run are cleared before the next run (`tests/global-setup.ts`). On the 8 GB development laptop the unit/API run takes about 7–10 minutes and the browser tests 10–13; `scripts/verify-snapshot.ps1 HEAD` runs everything against a clean copy of a commit so you can keep working meanwhile.
 
 The engine and the desktop program:
 

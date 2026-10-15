@@ -19,3 +19,4 @@ engine-dist/
 dist/
 desktop/node_modules/
 .team/
+MOVE-MANIFEST.txt
