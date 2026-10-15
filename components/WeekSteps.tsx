@@ -5,7 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, definitelyRejected, newRequestId, read, write } from "@/lib/client/api";
 import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import { formatDate, formatDateTime } from "@/lib/client/format";
-import type { ChecklistAnswer, RevisionMeta, WeekReport } from "@/lib/client/types";
+import type { ChecklistAnswer, RefOption, RevisionMeta, WeekReport, WorkOrder } from "@/lib/client/types";
+import { COMPLETED, TRANSITIONS } from "@/lib/client/work-status";
+import { todayIn } from "@/lib/domain/weeks";
+import { StepForm } from "./ActionsScreen";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { ReportView } from "./ReportsScreen";
@@ -53,12 +56,43 @@ function Loading({ error, retry }: { error: string | null; retry: () => void }) 
   );
 }
 
+/**
+ * The work orders open now in this site, with the status they have now, so they can be moved on from the
+ * weekly report without going to Issues and work orders. The report itself lists them as they were at the
+ * end of the week. The list comes 100 at a time, like the Actions screen: beyond that, use Actions.
+ */
+function useLiveOrders(labId: string) {
+  const [orders, setOrders] = useState<WorkOrder[] | null>(null);
+  const [statuses, setStatuses] = useState<RefOption[]>([]);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      const [found, options] = await Promise.all([
+        read<{ workOrders: WorkOrder[] }>(`/api/workorders?lab=${labId}&open=1`),
+        read<{ options: RefOption[] }>("/api/reference?field=work_status"),
+      ]);
+      setOrders(found.workOrders);
+      setStatuses(options.options);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }, [labId]);
+  useEffect(() => void load(), [load]);
+  const labelOf = (key: string) => statuses.find((option) => option.seedKey === key)?.label ?? key;
+  return { orders, failed, load, labelOf };
+}
+
 /** Step 2: what is open in this lab, and an explicit "nothing to report" when there is nothing. */
 export function MaintenanceStep({ labId, friday, editable, ensureInspection, goTo, onChanged }: StepProps) {
   const shell = useShell();
   const { data, error, load } = useReport(labId, friday);
+  const live = useLiveOrders(labId);
   const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState<{ id: string; to: string } | null>(null);
   if (!data) return <Loading error={error} retry={load} />;
+  const canWrite = shell.summary.canAddItems;
+  const weekOver = friday < todayIn();
   const { report } = data;
   const activity = report.activity ?? [];
   // Work finished or an issue resolved during the week is still something that happened this week.
@@ -142,18 +176,62 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
       {report.workOrders.length > 0 && (
         <section className="card stack" aria-labelledby="step2-orders">
           <h3 id="step2-orders">Open work orders</h3>
-          <ul className="resolution-list">
-            {report.workOrders.map((order) => (
-              <li key={order.ref}>
-                <strong>
-                  {order.ref} {order.title}
-                </strong>{" "}
-                <span className="muted">
-                  {order.tag} {order.itemName}. {order.priority} priority, {order.status}. Owner: {order.owner ?? "not assigned"}. Due: {order.dueDate ? formatDate(order.dueDate) : "no date set"}
-                  {order.overdue ? " (overdue)" : ""}.
-                </span>
-              </li>
-            ))}
+          {canWrite && (
+            <p className="hint">
+              Move a work order on here, the same way as under Issues and work orders.
+              {weekOver ? " A change counts from today: this week's report keeps the status each work order had at the end of the week." : ""}
+            </p>
+          )}
+          {canWrite && live.failed && (
+            <p className="notice plain" role="status">
+              <Icon name="info" /> The current status of these work orders could not be loaded, so they cannot be changed here.{" "}
+              <button type="button" className="button quiet" onClick={() => void live.load()}>
+                Try again
+              </button>
+            </p>
+          )}
+          <ul className="resolution-list" data-testid="step2-work-orders">
+            {report.workOrders.map((order) => {
+              const now = live.orders?.find((entry) => entry.ref === order.ref);
+              const steps = now?.statusKey ? (TRANSITIONS[now.statusKey] ?? []) : [];
+              return (
+                <li key={order.ref} data-ref={order.ref}>
+                  <strong>
+                    {order.ref} {order.title}
+                  </strong>{" "}
+                  <span className="muted">
+                    {order.tag} {order.itemName}. {order.priority} priority, {order.status}. Owner: {order.owner ?? "not assigned"}. Due: {order.dueDate ? formatDate(order.dueDate) : "no date set"}
+                    {order.overdue ? " (overdue)" : ""}.
+                  </span>
+                  {now && now.status !== order.status && <span> Now: {now.status}.</span>}
+                  {canWrite && now && (changing?.id === now.id ? (
+                    <StepForm
+                      order={now}
+                      to={changing.to}
+                      toLabel={live.labelOf(changing.to)}
+                      onCancel={() => setChanging(null)}
+                      onStale={() => void live.load()}
+                      onSaved={(saved) => {
+                        setChanging(null);
+                        shell.toast({ message: `${saved.ref} is now ${saved.status}.` });
+                        void Promise.all([load(), live.load()]);
+                        onChanged();
+                      }}
+                    />
+                  ) : (
+                    steps.length > 0 && (
+                      <div className="actions" role="group" aria-label={`Change the status of ${order.ref}`}>
+                        {steps.map((to) => (
+                          <button key={to} type="button" className={to === COMPLETED ? "button small primary" : "button small"} onClick={() => setChanging({ id: now.id, to })}>
+                            {to === COMPLETED ? "Complete" : live.labelOf(to)}
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  ))}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

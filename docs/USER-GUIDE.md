@@ -31,7 +31,7 @@ A guide for using AssetFlow day to day. The desktop opens into one local workspa
 Reporting weeks end on Friday.
 
 1. **Check.** Labs, the week. For each item record whether it is present and its condition. An earlier result can be confirmed as unchanged, which says you looked and it is as it was. An item nobody touches before the week is submitted takes its last result automatically, and the report marks it "carried over, not re-checked", with the date and person of that last check. An item with no earlier result, or one whose last result does not cover every unit, still has to be checked before the week can be submitted.
-2. **Maintenance and incidents.** Review what was raised, resolved and worked on during the week, or confirm there was nothing.
+2. **Maintenance and incidents.** Review what was raised, resolved and worked on during the week, or confirm there was nothing. Each open work order can be moved on right here (In progress, Waiting for parts, Waiting for approval, Under testing, On hold, Complete), with the same rules as under Issues and work orders. For a week that has already ended, a change counts from today; that week's report keeps the status each work order had at the end of the week.
 3. **Checklist.** Answer the lab's checklist; a "fail" or "not applicable" needs a note.
 4. **Preview and submit.** The preview is the report. Submitting stores exactly what you previewed; if anything changed in the meantime you are shown the new preview first.
 5. **Review.** Approve the report or return it with a comment yourself; a second account is not required. A returned report is corrected and submitted again as a new revision. Stored revisions are never rewritten.

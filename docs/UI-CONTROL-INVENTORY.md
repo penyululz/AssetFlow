@@ -1140,11 +1140,12 @@ Source: `components/WeekScreen.tsx` · 22 controls
 
 ### Weekly inspection steps 2 to 4
 
-Source: `components/WeekSteps.tsx` · 15 controls
+Source: `components/WeekSteps.tsx` · 18 controls
 
 - **Placement before:** As in the source: order and grouping of this screen's controls were not changed
 - **Placement now:** Same order and grouping; restyled with the shared tokens, controls, tables, panels and status treatments
 - **Data scope:** One site, one week. A preview is not a submission
+- **Added 15 Oct 2026:** controls 16 to 18 in step 2, on each open work order: the next-status buttons and the status form of Issues and work orders (`StepForm`, shared, the same `workorder.transition`), so work can be moved on without leaving the report. "Open Actions to update them" (3) stays. Nothing was moved or removed.
 
 | # | Label or accessible name (now) | Kind | Handler or destination | Drawn when | Disabled when | Check |
 |---|---|---|---|---|---|---|
@@ -1163,4 +1164,7 @@ Source: `components/WeekSteps.tsx` · 15 controls
 | 13 | Before you submit Everything needed is in place. \| {report.blockers.length} thing needs \ | form | `onSubmit={submit}` | `editable` |  | S |
 | 14 | Go to {STEP_NAME[gap.step]} | button:button | `onClick={() => goTo(gap.step)}` | `editable AND not (report.blockers.length === 0) AND each of report.blockers` |  | S |
 | 15 | Submitting… \| Submit again for review \| Submit for review | button:submit |  | `editable` | `{busy \|\| report.blockers.length > 0}` | S |
+| 16 | Complete \| {next status} (group "Change the status of {ref}") | button:button | `onClick={() => setChanging({ id: now.id, to })}` | `canWrite && now && steps.length > 0` |  | S |
+| 17 | Set to {status} \| Complete work order (StepForm, with its note, outcome and test result fields) | button:submit | `workorder.transition` | `changing?.id === now.id` | `{busy}` | S |
+| 18 | Try again (current work-order status) | button:button | `onClick={() => void live.load()}` | `canWrite && live.failed` |  | S |
 

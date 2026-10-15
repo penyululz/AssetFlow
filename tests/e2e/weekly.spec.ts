@@ -86,6 +86,44 @@ test("the weekly report is completed step by step, unsaved answers survive movin
   await admin.dispose();
 });
 
+test("a work order's status is moved on from step 2 of the weekly report, with the same rules as Issues and work orders", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Panel PC"), tracking: "individual" });
+  const owner = ownerPool();
+  const opt = Object.fromEntries((await owner.query("select seed_key, id from ref_options where seed_key in ('required_actions.needs_inspection', 'priority.high')")).rows.map((row) => [row.seed_key, row.id]));
+  const title = unique("Check the panel cable");
+  await mutate(admin, "workorder.create", { itemId: pc.item.id, title, actionIds: [opt["required_actions.needs_inspection"]], priorityId: opt["priority.high"] });
+  await admin.dispose();
+
+  await signIn(page, tech.login, tech.password);
+  await page.goto(`/labs/${lab.id}/week/${friday}`);
+  await page.getByRole("navigation", { name: "Steps of the weekly report" }).getByRole("button", { name: "Maintenance and incidents" }).click();
+  const order = page.getByTestId("step2-work-orders").locator("> li", { hasText: title });
+  await expect(order).toContainText("High priority, Pending");
+  // Completing straight from Pending is not offered here either.
+  await expect(order.getByRole("button", { name: "Complete" })).toHaveCount(0);
+
+  await order.getByRole("button", { name: "In Progress" }).click();
+  await order.getByRole("button", { name: "Set to In Progress" }).click();
+  await expect(page.getByTestId("toast")).toContainText("is now In Progress");
+  await expect(order).toContainText("High priority, In Progress");
+
+  // Waiting for approval needs to say whose.
+  await order.getByRole("button", { name: "Waiting for Approval" }).click();
+  await order.getByRole("button", { name: "Set to Waiting for Approval" }).click();
+  await expect(order.getByRole("alert")).toContainText("Say whose approval it is waiting for.");
+  await order.getByLabel("Whose approval is it waiting for").fill("Head of department");
+  await order.getByRole("button", { name: "Set to Waiting for Approval" }).click();
+  await expect(order).toContainText("High priority, Waiting for Approval");
+  // Still on the weekly report, and the change is the real one.
+  await expect(page.getByRole("heading", { name: "Maintenance and incidents" })).toBeVisible();
+  const stored = await owner.query("select s.seed_key, w.hold_reason from work_orders w join ref_options s on s.id = w.status_id where w.title = $1", [title]);
+  await owner.end();
+  expect(stored.rows[0]).toEqual({ seed_key: "work_status.waiting_for_approval", hold_reason: "Head of department" });
+});
+
 test("a week where nothing was touched is submitted with last week's results carried over and marked as not re-checked", async ({ page, playwright, baseURL }) => {
   const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
   const lab = await createLab(admin);

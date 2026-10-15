@@ -580,7 +580,8 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
   );
 }
 
-function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: WorkOrder; to: string; toLabel: string; onCancel: () => void; onSaved: (order: WorkOrder) => void; onStale: () => void }) {
+/** Moves a work order on to its next status. Also used in step 2 of the weekly report, so the same rules and fields apply there. */
+export function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { order: WorkOrder; to: string; toLabel: string; onCancel: () => void; onSaved: (order: WorkOrder) => void; onStale: () => void }) {
   const key = `actions:step:${order.id}:${to}`;
   const { busy, problem, save, abandon, userId } = useSave(key);
   // The test result starts from what has been recorded in this cycle of the work; reopening clears it on the host.
