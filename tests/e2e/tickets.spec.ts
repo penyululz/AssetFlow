@@ -130,6 +130,9 @@ test("accessibility: the ticket list, the New ticket panel and a ticket have no 
   await mutate(admin, "ticket.comment", { ticketId: made.ticket.id, body: "A note for staff.", internal: true });
   await admin.dispose();
   const scan = async (label: string) => {
+    // The New ticket panel fades in over 160 ms. Scanning mid-fade measures blended colours (the Submit button read
+    // 4.34:1 instead of its real 4.67:1), so wait for every finite animation to finish first.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
   };
