@@ -160,6 +160,7 @@ export function ReferenceScreen() {
               <tr>
                 <th scope="col">Label</th>
                 {parentField && <th scope="col">{parentField === "product_group" ? "Product group" : "Category"}</th>}
+                {field === "product_type" && <th scope="col">Tag prefix</th>}
                 <th scope="col">Meaning</th>
                 <th scope="col" className="num">In use</th>
                 <th scope="col">Actions</th>
@@ -169,7 +170,7 @@ export function ReferenceScreen() {
               {shown.map((option) =>
                 editing === option.id ? (
                   <tr key={option.id}>
-                    <td colSpan={parentField ? 5 : 4}>
+                    <td colSpan={(parentField ? 5 : 4) + (field === "product_type" ? 1 : 0)}>
                       <OptionForm field={field} option={option} parents={parents} parentField={parentField} onCancel={() => setEditing(null)} onSaved={(saved) => changed(`Saved ${saved.label}.`)} onStale={load} />
                     </td>
                   </tr>
@@ -184,6 +185,11 @@ export function ReferenceScreen() {
                       )}
                     </th>
                     {parentField && <td data-label="Under">{parentLabel(option.parentId)}</td>}
+                    {field === "product_type" && (
+                      <td data-label="Tag prefix" className={option.tagPrefix ? undefined : "muted"}>
+                        {option.tagPrefix ? <code>{option.tagPrefix}</code> : "None (kind letter)"}
+                      </td>
+                    )}
                     <td data-label="Meaning" className={option.description ? undefined : "muted"}>
                       {option.description ?? "Not described"}
                     </td>
@@ -218,7 +224,9 @@ export function ReferenceScreen() {
 function OptionForm({ field, option, parents, parentField, defaultParent, onCancel, onSaved, onStale }: { field: string; option?: RefOption; parents: RefOption[]; parentField?: string; defaultParent?: string; onCancel: () => void; onSaved: (option: RefOption) => void; onStale?: () => void }) {
   const [label, setLabel] = useState(option?.label ?? "");
   const [description, setDescription] = useState(option?.description ?? "");
+  const [tagPrefix, setTagPrefix] = useState(option?.tagPrefix ?? "");
   const [parentId, setParentId] = useState(option?.parentId ?? defaultParent ?? "");
+  const hasPrefix = field === "product_type";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(newRequestId());
@@ -231,8 +239,8 @@ function OptionForm({ field, option, parents, parentField, defaultParent, onCanc
     setError(null);
     try {
       const result = option
-        ? await write<{ option: RefOption }>("ref.update", { id: option.id, expectedVersion: option.version, label, description, parentId: parentField ? parentId || null : undefined }, requestId.current)
-        : await write<{ option: RefOption }>("ref.create", { field, label, description, parentId: parentField ? parentId : undefined }, requestId.current);
+        ? await write<{ option: RefOption }>("ref.update", { id: option.id, expectedVersion: option.version, label, description, parentId: parentField ? parentId || null : undefined, tagPrefix: hasPrefix ? tagPrefix : undefined }, requestId.current)
+        : await write<{ option: RefOption }>("ref.create", { field, label, description, parentId: parentField ? parentId : undefined, tagPrefix: hasPrefix ? tagPrefix : undefined }, requestId.current);
       onSaved(result.option);
     } catch (failure) {
       setError(failureText(failure));
@@ -274,6 +282,17 @@ function OptionForm({ field, option, parents, parentField, defaultParent, onCanc
         </label>
         <input id={`${id}-description`} type="text" value={description} onChange={(event) => setDescription(event.target.value)} autoComplete="off" />
       </div>
+      {hasPrefix && (
+        <div className="field">
+          <label className="label" htmlFor={`${id}-prefix`}>
+            Tag prefix (optional)
+          </label>
+          <input id={`${id}-prefix`} type="text" className="mono" value={tagPrefix} onChange={(event) => setTagPrefix(event.target.value.toUpperCase())} autoComplete="off" maxLength={5} aria-describedby={`${id}-prefix-hint`} />
+          <p className="hint" id={`${id}-prefix-hint`}>
+            2 to 5 letters or digits, such as PC. New items of this type get tags like L1-PC-001. Leave blank for the kind letter (L1-E-001). Tags already given never change.
+          </p>
+        </div>
+      )}
       {moved && option.usage > 0 && (
         <p className="notice plain">
           <Icon name="info" /> {option.usage} {option.usage === 1 ? "record uses" : "records use"} this choice and will appear under the new parent.

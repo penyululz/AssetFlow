@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { DEFAULT_TAG_PREFIXES } from "../../domain/tag-prefixes";
 import manifest from "./reference.json";
 
 type Option = { key: string; label: string; description?: string };
@@ -58,10 +59,11 @@ export async function seedReferenceData(pool: pg.Pool): Promise<{ added: number 
       );
     }
     for (const option of options) {
+      // A product type starts with its tag prefix; like every other value here, it is set only when the choice is first added.
       const result = await client.query(
-        `insert into ref_options (field, seed_key, label, description, parent_id, sort_order)
-         values ($1, $2, $3, $4, (select id from ref_options where seed_key = $5), $6) on conflict (seed_key) do nothing`,
-        [option.field, option.key, option.label, option.description, option.parentKey, option.sort],
+        `insert into ref_options (field, seed_key, label, description, parent_id, sort_order, tag_prefix)
+         values ($1, $2, $3, $4, (select id from ref_options where seed_key = $5), $6, $7) on conflict (seed_key) do nothing`,
+        [option.field, option.key, option.label, option.description, option.parentKey, option.sort, option.field === "product_type" ? (DEFAULT_TAG_PREFIXES[option.key] ?? null) : null],
       );
       added += result.rowCount ?? 0;
     }

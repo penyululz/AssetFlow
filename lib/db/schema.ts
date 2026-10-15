@@ -421,12 +421,16 @@ export const observations = pgTable(
       .references(() => users.id),
     // Set when this entry was made by "Confirm unchanged" from an earlier observation.
     carriedFrom: uuid("carried_from"),
+    // True when nobody looked: the week was submitted without this item being touched, so its last result was
+    // carried over automatically. Such an entry keeps the date and person of the check it was copied from.
+    autoCarried: boolean("auto_carried").notNull().default(false),
     supersededAt: timestamp("superseded_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
     index("observations_inspection_item_idx").on(t.inspectionId, t.itemId),
     index("observations_item_idx").on(t.itemId),
+    check("observations_auto_carried_ck", sql`not ${t.autoCarried} or ${t.carriedFrom} is not null`),
     check("observations_quantity_ck", sql`${t.quantity} >= 1`),
     check("observations_presence_ck", sql`${t.presence} in ('present','missing','loaned','under_repair')`),
     check("observations_condition_ck", sql`${t.condition} in ('working','needs_repair','not_working','incomplete','not_tested')`),
@@ -485,12 +489,19 @@ export const refOptions = pgTable(
     description: text("description"),
     parentId: uuid("parent_id"),
     sortOrder: integer("sort_order").notNull().default(0),
+    // Product types only: the middle part of new asset tags of this type (L1-PC-001). Null keeps the kind letter (L1-E-001).
+    tagPrefix: text("tag_prefix"),
     version: version(),
     archivedAt: archivedAt(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("ref_options_seed_key_uq").on(t.seedKey), index("ref_options_field_idx").on(t.field, t.parentId, t.sortOrder)],
+  (t) => [
+    uniqueIndex("ref_options_seed_key_uq").on(t.seedKey),
+    index("ref_options_field_idx").on(t.field, t.parentId, t.sortOrder),
+    // Two to five capitals or digits, starting with a capital: never one letter, so it cannot be mistaken for E, T or S.
+    check("ref_options_tag_prefix_ck", sql`${t.tagPrefix} is null or (${t.field} = 'product_type' and ${t.tagPrefix} ~ '^[A-Z][A-Z0-9]{1,4}$')`),
+  ],
 );
 
 // Every tag an item has ever had. A tag belongs to one item for good, even after the item is renamed,

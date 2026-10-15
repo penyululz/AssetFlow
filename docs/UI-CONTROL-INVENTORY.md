@@ -943,11 +943,12 @@ Source: `components/PurchasesScreen.tsx` · 40 controls
 
 ### Reference data `/reference`
 
-Source: `components/ReferenceScreen.tsx` · 14 controls
+Source: `components/ReferenceScreen.tsx` · 15 controls
 
 - **Placement before:** As in the source: order and grouping of this screen's controls were not changed
 - **Placement now:** Same order and grouping; restyled with the shared tokens, controls, tables, panels and status treatments
 - **Data scope:** One reference option
+- **Added 15 Oct 2026:** control 15, Tag prefix, on the add and edit form for product types only, after Meaning; and a Tag prefix column in the product type table. Nothing was moved or removed.
 
 | # | Label or accessible name (now) | Kind | Handler or destination | Drawn when | Disabled when | Check |
 |---|---|---|---|---|---|---|
@@ -965,6 +966,7 @@ Source: `components/ReferenceScreen.tsx` · 14 controls
 | 12 | Meaning (optional) | input:text | `onChange={(event) => setDescription(event.target.value)}` | always |  | S |
 | 13 | Saving… \| Save changes \| Add choice | button:submit |  | always | `{busy}` | S |
 | 14 | Cancel | button:button | `onClick={onCancel}` | always |  | S |
+| 15 | Tag prefix (optional) | input:text | `onChange={(event) => setTagPrefix(event.target.value.toUpperCase())}` | `field === "product_type"` |  | S |
 
 ### Reports `/reports` and `/reports/[id]`
 

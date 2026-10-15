@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
+import { TAG_PREFIX } from "@/lib/domain/tag-prefixes";
 import { requireAdministrator } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
@@ -32,6 +33,20 @@ async function checkDuplicate(tx: Tx, field: string, parentId: string | null, la
   if (taken) throw conflict("DUPLICATE_OPTION", `${label} already exists here.`, [{ path: "label", message: `${label} already exists here.` }]);
 }
 
+/** A tag prefix as typed: blank clears it, letters are taken in capitals. Undefined when it was not sent. */
+function parsePrefix(value: unknown, issues: Issue[]): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const prefix = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (prefix === "") return null;
+  if (!TAG_PREFIX.test(prefix)) issues.push({ path: "tagPrefix", message: "Use 2 to 5 letters or digits, starting with a letter, such as PC or LP." });
+  return prefix;
+}
+
+function checkPrefixField(field: string, prefix: string | null | undefined) {
+  if (prefix && field !== "product_type") throw validation([{ path: "tagPrefix", message: "Only product types have a tag prefix." }]);
+}
+
 const record = (tx: Tx, actor: Actor, action: string, option: RefOption, detail: Record<string, unknown> = {}) =>
   tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, detail)
@@ -39,7 +54,7 @@ const record = (tx: Tx, actor: Actor, action: string, option: RefOption, detail:
 
 // ---- ref.create -------------------------------------------------------------
 
-export type RefCreateInput = { field: string; label: string; description: string | null; parentId: string | null };
+export type RefCreateInput = { field: string; label: string; description: string | null; parentId: string | null; tagPrefix: string | null };
 
 export function parseRefCreate(payload: unknown): RefCreateInput {
   const source = (payload ?? {}) as Record<string, unknown>;
@@ -48,21 +63,23 @@ export function parseRefCreate(payload: unknown): RefCreateInput {
   if (typeof source.field !== "string" || !/^[a-z_.]{1,60}$/.test(source.field)) issues.push({ path: "field", message: "Choose which list this belongs to." });
   if (!label) issues.push({ path: "label", message: "Enter the label." });
   if (source.parentId != null && source.parentId !== "" && !isUuid(source.parentId)) issues.push({ path: "parentId", message: "Choose a parent from the list." });
+  const tagPrefix = parsePrefix(source.tagPrefix, issues) ?? null;
   if (issues.length) throw validation(issues);
-  return { field: source.field as string, label, description: clean(source.description, 500) || null, parentId: isUuid(source.parentId) ? source.parentId : null };
+  return { field: source.field as string, label, description: clean(source.description, 500) || null, parentId: isUuid(source.parentId) ? source.parentId : null, tagPrefix };
 }
 
 export async function runRefCreate(tx: Tx, actor: Actor, input: RefCreateInput): Promise<{ option: RefOption }> {
   requireAdministrator(actor, "change reference data");
   const field = rows(await tx.execute(sql`select 1 from ref_fields where key = ${input.field}`)).length;
   if (!field) throw validation([{ path: "field", message: "Choose which list this belongs to." }]);
+  checkPrefixField(input.field, input.tagPrefix);
   await checkParent(tx, input.field, input.parentId);
   await checkDuplicate(tx, input.field, input.parentId, input.label, null);
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into ref_options (field, label, description, parent_id, sort_order)
+      insert into ref_options (field, label, description, parent_id, sort_order, tag_prefix)
       values (${input.field}, ${input.label}, ${input.description}, ${input.parentId},
-        (select coalesce(max(sort_order), -1) + 1 from ref_options where field = ${input.field} and parent_id is not distinct from ${input.parentId}))
+        (select coalesce(max(sort_order), -1) + 1 from ref_options where field = ${input.field} and parent_id is not distinct from ${input.parentId}), ${input.tagPrefix})
       returning id`),
   )[0]!;
   const option = (await getOption(tx, created.id))!;
@@ -72,7 +89,7 @@ export async function runRefCreate(tx: Tx, actor: Actor, input: RefCreateInput):
 
 // ---- ref.update -------------------------------------------------------------
 
-export type RefUpdateInput = { id: string; expectedVersion: number; label: string; description?: string | null; parentId?: string | null; sortOrder?: number };
+export type RefUpdateInput = { id: string; expectedVersion: number; label: string; description?: string | null; parentId?: string | null; sortOrder?: number; tagPrefix?: string | null };
 
 export function parseRefUpdate(payload: unknown): RefUpdateInput {
   const source = (payload ?? {}) as Record<string, unknown>;
@@ -83,6 +100,7 @@ export function parseRefUpdate(payload: unknown): RefUpdateInput {
   if (!label) issues.push({ path: "label", message: "Enter the label." });
   if (source.parentId != null && !isUuid(source.parentId)) issues.push({ path: "parentId", message: "Choose a parent from the list." });
   if (source.sortOrder !== undefined && (!Number.isInteger(source.sortOrder) || (source.sortOrder as number) < 0)) issues.push({ path: "sortOrder", message: "Enter a position of 0 or more." });
+  const tagPrefix = parsePrefix(source.tagPrefix, issues);
   if (issues.length) throw validation(issues);
   return {
     id: source.id as string,
@@ -92,27 +110,32 @@ export function parseRefUpdate(payload: unknown): RefUpdateInput {
     description: source.description === undefined ? undefined : clean(source.description, 500) || null,
     parentId: source.parentId === undefined ? undefined : (source.parentId as string | null),
     sortOrder: source.sortOrder as number | undefined,
+    tagPrefix,
   };
 }
 
 /** Renames, describes, reorders or moves a choice. Its ID and permanent key stay, so every record that uses it follows. */
 export async function runRefUpdate(tx: Tx, actor: Actor, input: RefUpdateInput): Promise<{ option: RefOption }> {
   requireAdministrator(actor, "change reference data");
-  const current = rows<{ field: string; parent_id: string | null; version: number; label: string }>(
-    await tx.execute(sql`select field, parent_id, version, label from ref_options where id = ${input.id} for update`),
+  const current = rows<{ field: string; parent_id: string | null; version: number; label: string; tag_prefix: string | null }>(
+    await tx.execute(sql`select field, parent_id, version, label, tag_prefix from ref_options where id = ${input.id} for update`),
   )[0];
   if (!current) throw notFound("That choice no longer exists.");
   if (current.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this choice. Review the latest version before saving again.");
+  checkPrefixField(current.field, input.tagPrefix);
   const parentId = input.parentId === undefined ? current.parent_id : input.parentId;
   if (parentId !== current.parent_id) await checkParent(tx, current.field, parentId);
   await checkDuplicate(tx, current.field, parentId, input.label, input.id);
+  // A new prefix applies to tags given from now on. Tags already on items never change: a label stuck on a device keeps meaning it.
   await tx.execute(sql`
     update ref_options set label = ${input.label}, parent_id = ${parentId},
       description = ${input.description === undefined ? sql`description` : sql`${input.description}`},
-      sort_order = ${input.sortOrder === undefined ? sql`sort_order` : sql`${input.sortOrder}`}
+      sort_order = ${input.sortOrder === undefined ? sql`sort_order` : sql`${input.sortOrder}`},
+      tag_prefix = ${input.tagPrefix === undefined ? sql`tag_prefix` : sql`${input.tagPrefix}`}
     where id = ${input.id}`);
   const option = (await getOption(tx, input.id))!;
-  await record(tx, actor, "ref.update", option, { from: current.label, movedFrom: parentId !== current.parent_id ? current.parent_id : undefined });
+  const prefixChanged = input.tagPrefix !== undefined && input.tagPrefix !== current.tag_prefix;
+  await record(tx, actor, "ref.update", option, { from: current.label, movedFrom: parentId !== current.parent_id ? current.parent_id : undefined, tagPrefix: prefixChanged ? { from: current.tag_prefix, to: input.tagPrefix } : undefined });
   return { option };
 }
 

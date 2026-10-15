@@ -216,6 +216,9 @@ export function parseReceive(payload: unknown): ReceiveInput {
   return { id: source.id as string, expectedVersion: source.expectedVersion as number, lines };
 }
 
+/** The product type of the record a line was sent from, so the new record's tag uses that type's prefix. */
+const sourceType = async (tx: Tx, itemId: string) => rows<{ id: string | null }>(await tx.execute(sql`select product_type_id as id from items where id = ${itemId}`))[0]?.id ?? null;
+
 /** The destination lab's stock record for this supply, created with its own tag the first time. */
 async function destinationSupply(tx: Tx, actor: Actor, line: LineState, toLabId: string): Promise<string> {
   const existing = rows<{ id: string }>(
@@ -225,7 +228,7 @@ async function destinationSupply(tx: Tx, actor: Actor, line: LineState, toLabId:
   )[0];
   if (existing) return existing.id;
   const lab = rows<{ code: string }>(await tx.execute(sql`select code from labs where id = ${toLabId}`))[0]!;
-  const tag = await allocateTag(tx, toLabId, lab.code, "supply");
+  const tag = await allocateTag(tx, toLabId, lab.code, "supply", await sourceType(tx, line.item_id));
   return rows<{ id: string }>(
     await tx.execute(sql`
       insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, model, product_type_id, split_from_item_id, created_by)
@@ -254,7 +257,7 @@ async function destinationGroup(tx: Tx, actor: Actor, line: LineState, order: Or
     }
   }
   const lab = rows<{ code: string }>(await tx.execute(sql`select code from labs where id = ${order.to_lab_id}`))[0]!;
-  const tag = await allocateTag(tx, order.to_lab_id, lab.code, line.kind as "equipment" | "tool");
+  const tag = await allocateTag(tx, order.to_lab_id, lab.code, line.kind as "equipment" | "tool", await sourceType(tx, line.item_id));
   const created = rows<{ id: string }>(
     await tx.execute(sql`
       insert into items (lab_id, name_id, kind, tracking, quantity, tag, model, product_type_id, purchase_date, teaching_use, core_role, specs, split_from_item_id, created_by)

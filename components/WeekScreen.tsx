@@ -345,7 +345,7 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
           <GroupSummary groups={row.current.groups} total={item.quantity} />
           <span className="muted">
             Checked {formatDateTime(row.current.checkedAt)} by {row.current.checkedBy}
-            {row.current.carried ? ", confirmed unchanged" : ""}
+            {row.current.autoCarried ? ", carried over when the week was submitted, not re-checked" : row.current.carried ? ", confirmed unchanged" : ""}
             {row.uncheckedQuantity > 0 ? `. ${row.uncheckedQuantity} not checked yet` : ""}
           </span>
           {row.overQuantity > 0 && (
@@ -367,6 +367,7 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
           {row.previous ? (
             <span className="muted carried">
               Last checked {formatDate(row.previous.checkedAt)} (week ending {formatDate(row.previous.weekEnding)}): <GroupSummary groups={row.previous.groups} total={item.quantity} />
+              {row.previous.canConfirm ? ". If it is not checked before the week is submitted, this result is carried over and marked as not re-checked." : ". It does not cover every unit, so it cannot be carried over: record what is there now."}
             </span>
           ) : (
             <span className="muted">No earlier result.</span>

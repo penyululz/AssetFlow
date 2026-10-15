@@ -5,7 +5,7 @@ import { requireAdministrator, type LabRef, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
-import { getWeek, type WeekView } from "./inspections";
+import { getWeek, type WeekRow, type WeekView } from "./inspections";
 import { requireLabRead } from "./inventory";
 import { latestAssessments } from "./assessments";
 import { activityBetween, addDays, issuesOpenAsOf, workOrdersOpenAsOf, type ActivityLine, type OpenIssue, type OpenOrder } from "./asof";
@@ -35,10 +35,12 @@ export type WeekReport = {
   progress: WeekView["progress"];
   totals: WeekView["totals"];
   /**
-   * Availability = units checked this week and found present and working, divided by all registered
-   * equipment and tool units in the lab. Supplies are not counted. Unchecked units are not assumed to work.
+   * Availability = units found present and working, divided by all registered equipment and tool units in the lab.
+   * Supplies are not counted. Units checked this week count as found; units nobody touched count with the result
+   * carried over from their last check (`carriedUnits`, absent in reports stored earlier). Units with no result
+   * at all are not assumed to work.
    */
-  availability: { workingUnits: number; eligibleUnits: number; percent: number | null; checkedUnits: number; coveragePercent: number | null; unknownUnits: number };
+  availability: { workingUnits: number; eligibleUnits: number; percent: number | null; checkedUnits: number; carriedUnits?: number; coveragePercent: number | null; unknownUnits: number };
   /** Issues open on the week-ending date, with their age on that date. */
   issues: OpenIssue[];
   /** Work orders that existed and were not finished on the week-ending date, with the status they had then. `overdue` is judged on that date. */
@@ -115,9 +117,39 @@ export async function listChecklistTemplates(tx: Tx, actor: Actor): Promise<Chec
   );
 }
 
+/**
+ * An item nobody touched this week takes the result of its last complete check, marked as carried over and not
+ * re-checked. Submitting stores exactly these rows, and copies the results into the week (see inspection.submit).
+ * An item with no complete earlier result, or one checked only in part, is left as it is: it still needs checking.
+ */
+export function withCarriedOver(rows: WeekRow[]): WeekRow[] {
+  return rows.map((row) =>
+    !row.departed && !row.current && row.previous?.canConfirm
+      ? { ...row, current: { groups: row.previous.groups, checkedAt: row.previous.checkedAt, checkedBy: row.previous.checkedBy, carried: true, autoCarried: true }, uncheckedQuantity: 0 }
+      : row,
+  );
+}
+
+const TOTAL_KEYS = {
+  condition: { working: "working", needs_repair: "needsRepair", not_working: "notWorking", incomplete: "incomplete", not_tested: "notTested" },
+  presence: { present: "present", missing: "missing", loaned: "loaned", under_repair: "underRepair" },
+} as const;
+
 export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekEnding: string): Promise<WeekReport> {
   // getWeek checks the date and that the person may see this lab.
-  const week = await getWeek(tx as never, actor, labId, weekEnding);
+  const checked = await getWeek(tx as never, actor, labId, weekEnding);
+  const reportRows = withCarriedOver(checked.rows);
+  // Carried over: both rows carried over here and rows whose carried result was already stored when the week was submitted.
+  const carriedRows = reportRows.filter((row) => !row.departed && row.current?.autoCarried);
+  const added = reportRows.filter((row, index) => row.current?.autoCarried && !checked.rows[index]!.current);
+  const totals = { ...checked.totals };
+  for (const row of added) {
+    for (const entry of row.current!.groups) {
+      totals[TOTAL_KEYS.condition[entry.condition]] += entry.quantity;
+      totals[TOTAL_KEYS.presence[entry.presence]] += entry.quantity;
+    }
+  }
+  const week = { ...checked, rows: reportRows, totals };
   const state = week.inspection
     ? rows<{ revision: number; no_incidents_declared: boolean; checklist_template_id: string | null }>(
         await tx.execute(sql`select revision, no_incidents_declared, checklist_template_id from inspections where id = ${week.inspection.id}`),
@@ -176,9 +208,12 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     for (const group of row.current?.groups ?? []) if (group.presence === "present" && group.condition === "working") workingUnits += group.quantity;
   }
   const eligible = week.progress.units;
-  const checked = week.progress.checkedUnits;
-  const percent = eligible > 0 && checked > 0 ? round((workingUnits / eligible) * 100) : null;
-  const availability = { workingUnits, eligibleUnits: eligible, percent, checkedUnits: checked, coveragePercent: eligible > 0 ? round((checked / eligible) * 100) : null, unknownUnits: eligible - checked };
+  const carriedUnits = carriedRows.reduce((sum, row) => sum + row.item.quantity, 0);
+  // A carried result that is already stored is counted by getWeek as checked; here it counts as carried, not checked.
+  const checkedUnits = week.progress.checkedUnits - (carriedUnits - added.reduce((sum, row) => sum + row.item.quantity, 0));
+  const known = checkedUnits + carriedUnits;
+  const percent = eligible > 0 && known > 0 ? round((workingUnits / eligible) * 100) : null;
+  const availability = { workingUnits, eligibleUnits: eligible, percent, checkedUnits, carriedUnits, coveragePercent: eligible > 0 ? round((checkedUnits / eligible) * 100) : null, unknownUnits: eligible - known };
 
   const blockers: Gap[] = [];
   const warnings: Gap[] = [];
@@ -194,7 +229,13 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
       blockers.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name}: ${row.item.quantity + row.overQuantity} units were recorded, but the record now holds ${row.item.quantity}. Record what is there now.` });
     }
     if (row.uncheckedQuantity > 0) {
-      blockers.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name}: ${row.uncheckedQuantity === row.item.quantity ? "not checked this week" : `${row.uncheckedQuantity} of ${row.item.quantity} units not checked`}.` });
+      const message =
+        row.uncheckedQuantity < row.item.quantity
+          ? `${row.uncheckedQuantity} of ${row.item.quantity} units not checked`
+          : row.previous
+            ? "not checked this week, and its last result does not cover every unit, so it cannot be carried over"
+            : "not checked this week, and it has no earlier result to carry over";
+      blockers.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name}: ${message}.` });
     }
     const missing = (row.current?.groups ?? []).filter((group) => group.presence === "missing").reduce((sum, group) => sum + group.quantity, 0);
     if (missing > 0) warnings.push({ step: 1, itemId: row.item.id, message: `${row.item.tag} ${row.item.name}: ${missing} missing. This is reported as a discrepancy to follow up, not as a loss.` });
@@ -218,12 +259,15 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
   const headline =
     percent === null
       ? "Availability cannot be stated: nothing has been checked this week."
-      : `${workingUnits} of ${eligible} units checked and working (${percent}%). ${availability.unknownUnits > 0 ? `${availability.unknownUnits} not checked.` : "Every unit was checked."}`;
+      : `${workingUnits} of ${eligible} units ${carriedUnits > 0 ? "working" : "checked and working"} (${percent}%). ${carriedUnits > 0 ? `${carriedUnits} carried over from an earlier check, not re-checked. ` : ""}${availability.unknownUnits > 0 ? `${availability.unknownUnits} not checked.` : carriedUnits > 0 ? "" : "Every unit was checked."}`.trim();
   const attention = [
     ...urgent.slice(0, 4).map((order) => `${order.tag} ${order.itemName}: ${order.title} (${order.priority}, ${order.status}${order.dueDate ? `, due ${order.dueDate}` : ", no due date"}).`),
     ...openIssues.filter((issue) => issue.ageDays >= 14).slice(0, 3).map((issue) => `${issue.tag} ${issue.itemName}: ${issue.summary}, open ${issue.ageDays} days.`),
   ];
 
+  if (carriedRows.length > 0) {
+    warnings.push({ step: 1, message: `${carriedRows.length} ${carriedRows.length === 1 ? "item was" : "items were"} not checked this week. ${carriedRows.length === 1 ? "Its" : "Their"} last result is carried over and marked as not re-checked.` });
+  }
   const assumed = week.rows.filter((row) => row.assumed).length;
   if (assumed > 0) {
     warnings.push({ step: 1, message: `For ${assumed} ${assumed === 1 ? "item" : "items"}, which lab held it and how many units it had on this date are assumed from today's record: the date is before changes to items were kept.` });

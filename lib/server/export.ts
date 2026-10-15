@@ -35,6 +35,9 @@ const ACTIVITY: Record<string, string> = {
   work_created: "Work order created", work_progress: "Work order updated", work_completed: "Work completed", work_cancelled: "Work cancelled", work_reopened: "Work reopened",
 };
 
+const AVAILABILITY_RULE =
+  "Availability counts units found present and working, out of all equipment and tools in the lab. Supplies are not counted. A unit nobody checked this week counts with its last result, carried over and marked as not re-checked; a unit with no result is not assumed to work.";
+
 /** One line per condition group of an item, the same breakdown the screen shows. */
 function findings(report: WeekReport) {
   return report.rows.flatMap((row) =>
@@ -43,7 +46,7 @@ function findings(report: WeekReport) {
           tag: row.item.tag, name: row.item.name, registered: row.item.quantity, units: group.quantity,
           presence: PRESENCE[group.presence] ?? group.presence, condition: CONDITION[group.condition] ?? group.condition,
           note: [group.note, row.departed ? `This item ${row.departed} after it was checked; not counted in the figures.` : null].filter(Boolean).join(" "),
-          checked: displayDate(row.current!.checkedAt), by: `${row.current!.checkedBy}${row.current!.carried ? " (confirmed unchanged)" : ""}`,
+          checked: displayDate(row.current!.checkedAt), by: `${row.current!.checkedBy}${row.current!.autoCarried ? " (carried over, not re-checked)" : row.current!.carried ? " (confirmed unchanged)" : ""}`,
         }))
       : [{ tag: row.item.tag, name: row.item.name, registered: row.item.quantity, units: 0, presence: "", condition: "Not checked this week", note: "", checked: "", by: "" }],
   );
@@ -70,7 +73,7 @@ function templateRows(report: WeekReport) {
       condition: group.presence === "missing" ? "Missing" : (CONDITION[group.condition] ?? ""),
       dateChecked: row.current!.checkedAt,
       ...(index === carrier ? { issueType: issue?.types[0] ?? "", action: work?.title ?? "", priority: work?.priority ?? "", owner: work?.owner ?? "", due: work?.dueDate ?? null, status: work?.status ?? (issue ? "Open" : "") } : {}),
-      remarks: [group.note, row.departed ? `This item ${row.departed} after it was checked; not counted in the figures.` : null].filter(Boolean).join(" "),
+      remarks: [group.note, row.current!.autoCarried ? "Carried over from the last check, not re-checked this week." : null, row.departed ? `This item ${row.departed} after it was checked; not counted in the figures.` : null].filter(Boolean).join(" "),
     }));
   });
   return { assets, rows };
@@ -134,10 +137,11 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     ["Working and present (units)", a.workingUnits],
     ["Registered units", a.eligibleUnits],
     ["Checked this week (units)", a.checkedUnits],
+    ["Carried over, not re-checked (units)", a.carriedUnits ?? 0],
     ["Not checked (units)", a.unknownUnits],
     ["Open issues", report.issues.length],
     ["Open work orders", report.workOrders.length],
-    ["How availability is counted", "Units checked this week and found present and working, out of all equipment and tools in the lab. Supplies are not counted; unchecked units are not assumed to work."],
+    ["How availability is counted", AVAILABILITY_RULE],
   ];
   for (const [label, value] of facts) summary.addRow([label, safeCell(value)]);
   summary.getColumn(1).font = { bold: true };
@@ -296,8 +300,8 @@ export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buf
     for (const entry of report.summary.attention) doc.text(`•  ${entry}`, left + 8, doc.y, { width: width - 8 });
     doc.moveDown(0.3);
     line("Availability", a.percent === null ? "Not available" : `${a.percent}% (${a.workingUnits} of ${a.eligibleUnits} units present and working)`);
-    line("Checked this week", `${a.checkedUnits} of ${a.eligibleUnits} units; ${a.unknownUnits} not checked`);
-    doc.fillColor("#555555").text("Availability counts units checked this week and found present and working, out of all equipment and tools in the lab. Supplies are not counted; unchecked units are not assumed to work.", left, doc.y, { width }).fillColor("#000000");
+    line("Checked this week", `${a.checkedUnits} of ${a.eligibleUnits} units; ${a.carriedUnits ? `${a.carriedUnits} carried over, not re-checked; ` : ""}${a.unknownUnits} not checked`);
+    doc.fillColor("#555555").text(AVAILABILITY_RULE, left, doc.y, { width }).fillColor("#000000");
 
     heading("Equipment and tools");
     table(

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { fridayOnOrAfter, todayIn } from "../../lib/domain/weeks";
-import { ADMIN, apiAs, createLab, createStaff, mutate, signIn, unique } from "./helpers";
+import { fridayOnOrAfter, previousFriday, todayIn } from "../../lib/domain/weeks";
+import { ADMIN, apiAs, createLab, createStaff, mutate, ownerPool, signIn, unique } from "./helpers";
 
 type Item = { item: { id: string; tag: string } };
 const friday = fridayOnOrAfter(todayIn());
@@ -84,4 +84,44 @@ test("the weekly report is completed step by step, unsaved answers survive movin
   expect((await own.get("/api/checklists")).status()).toBe(403);
   await own.dispose();
   await admin.dispose();
+});
+
+test("a week where nothing was touched is submitted with last week's results carried over and marked as not re-checked", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Faulty PC"), tracking: "individual" });
+  // Last week's result can only be recorded for equipment the site had last week, so the PC is dated back.
+  const owner = ownerPool();
+  await owner.query("update item_state_history set valid_from = now() - interval '60 days' where item_id = $1", [pc.item.id]);
+  const powerIssue = (await owner.query("select id from ref_options where seed_key = 'issue_types.power_issue'")).rows[0].id as string;
+  await owner.end();
+  const lastFriday = previousFriday(friday);
+  const earlier = await mutate<{ inspection: { id: string } }>(admin, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
+  await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
+  await mutate(admin, "issue.create", { itemId: pc.item.id, summary: "Fan noise", issueTypeIds: [powerIssue], affectedQuantity: 1, firstIdentified: lastFriday });
+  // This week: only the checklist is answered; the PC is not touched.
+  await mutate(admin, "checklist.saveTemplate", { name: "Carry checklist", labId: lab.id, items: [{ text: "Room locked" }] });
+  const week = await mutate<{ inspection: { id: string } }>(admin, "inspection.open", { labId: lab.id, weekEnding: friday });
+  const shown = (await (await admin.get(`/api/labs/${lab.id}/week/${friday}/report`)).json()) as { report: { checklist: { templateId: string } } };
+  await mutate(admin, "inspection.answer", { inspectionId: week.inspection.id, templateId: shown.report.checklist.templateId, itemKey: "c1", expectedVersion: 0, result: "pass", note: null });
+  await admin.dispose();
+
+  await signIn(page, tech.login, tech.password);
+  await page.goto(`/labs/${lab.id}/week/${friday}`);
+  const row = page.getByTestId("inspect-list").locator(`> li[data-item="${pc.item.tag}"]`);
+  await expect(row.getByTestId("result")).toContainText("Not checked this week");
+  await expect(row.getByTestId("result")).toContainText("If it is not checked before the week is submitted, this result is carried over and marked as not re-checked.");
+
+  await page.getByRole("navigation", { name: "Steps of the weekly report" }).getByRole("button", { name: "Preview and submit" }).click();
+  await expect(page.getByText("Everything needed is in place.")).toBeVisible();
+  const report = page.getByTestId("report");
+  await expect(report).toContainText("Carried over from the last check, not re-checked this week.");
+  await expect(report).toContainText("(carried over, not re-checked)");
+  await expect(page.getByText("1 item was not checked this week. Its last result is carried over and marked as not re-checked.")).toBeVisible();
+  await page.getByRole("button", { name: "Submit for review" }).click();
+  await expect(page.getByTestId("week-status")).toContainText("Waiting for review");
+
+  await page.getByRole("navigation", { name: "Steps of the weekly report" }).getByRole("button", { name: /Inspect/ }).click();
+  await expect(row.getByTestId("result")).toContainText("carried over when the week was submitted, not re-checked");
 });

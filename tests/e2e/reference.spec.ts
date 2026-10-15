@@ -55,6 +55,10 @@ test("an item is classified by group, category and type; changing a parent clear
   );
   expect(saved.rows[0]).toEqual({ g: "IT assets", c: "Computing", t: "Laptop" });
   await expect(row(page, laptop)).toContainText("Laptop");
+  // The tag follows the type's prefix; an item with no type keeps the kind letter.
+  await expect(row(page, laptop)).toContainText(`${lab.code}-LP-001`);
+  await expect(row(page, phone)).toContainText(`${lab.code}-TEL-001`);
+  await expect(row(page, plain)).toContainText(`${lab.code}-E-001`);
 
   await page.getByLabel("Product group").selectOption({ label: "IT assets" });
   await expect(page).toHaveURL(/pgroup=/);
@@ -94,10 +98,18 @@ test("an administrator adds, renames and archives a product type; records that u
   await page.getByRole("button", { name: "Add a choice" }).click();
   await page.getByLabel("Label").fill(label);
   await page.getByLabel("Meaning (optional)").fill("Digital signal capture");
+  // A prefix that is too short is refused and named; typed in lower case it is kept in capitals.
+  await page.getByLabel("Tag prefix (optional)").fill("l");
+  await page.getByRole("button", { name: "Add choice" }).click();
+  await expect(page.getByText("Use 2 to 5 letters or digits, starting with a letter, such as PC or LP.")).toBeVisible();
+  await page.getByLabel("Tag prefix (optional)").fill("la");
+  await expect(page.getByLabel("Tag prefix (optional)")).toHaveValue("LA");
   await page.getByRole("button", { name: "Add choice" }).click();
   await expect(page.getByTestId("toast")).toContainText(`Added ${label}`);
   const line = page.getByTestId("ref-table").locator("tbody tr", { hasText: label });
   await expect(line).toContainText("Laboratory and test equipment");
+  await expect(line).toContainText("LA");
+  expect((await owner.query("select tag_prefix from ref_options where label = $1", [label])).rows[0].tag_prefix).toBe("LA");
 
   await line.getByRole("button", { name: /^Edit/ }).click();
   const renamed = `${label} v2`;

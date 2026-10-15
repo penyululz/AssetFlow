@@ -17,13 +17,18 @@ export type ObservedGroup = { id: string; quantity: number; presence: Presence; 
 export type WeekRow = {
   /** The item as it stood on the report date: `quantity`, `kind` and `tracking` are the values it had then. */
   item: { id: string; tag: string; name: string; kind: Kind; tracking: "individual" | "group"; quantity: number; model: string | null; location: string | null };
-  /** What was actually checked this week. Null until someone checks or confirms it. */
-  current: { groups: ObservedGroup[]; checkedAt: string; checkedBy: string; carried: boolean } | null;
+  /**
+   * What was actually checked this week. Null until someone checks or confirms it. `carried` is set when the result
+   * was copied from an earlier week; `autoCarried` when that happened without anyone looking, because the week
+   * was submitted with the item untouched (the date and person are then those of the check it came from).
+   * `autoCarried` is absent in reports stored earlier.
+   */
+  current: { groups: ObservedGroup[]; checkedAt: string; checkedBy: string; carried: boolean; autoCarried?: boolean } | null;
   /**
    * The most recent earlier result, shown for reference. It does not count as checked this week.
    * The group ids identify exactly what was shown, and are sent back when it is confirmed as unchanged.
    */
-  previous: { weekEnding: string; checkedAt: string; groups: ObservedGroup[]; canConfirm: boolean } | null;
+  previous: { weekEnding: string; checkedAt: string; checkedBy: string; groups: ObservedGroup[]; canConfirm: boolean } | null;
   uncheckedQuantity: number;
   /** Units recorded this week beyond what the record held on the report date. */
   overQuantity: number;
@@ -54,10 +59,10 @@ export type WeekView = {
   totals: { working: number; needsRepair: number; notWorking: number; incomplete: number; notTested: number; present: number; missing: number; loaned: number; underRepair: number };
 };
 
-type ObservationRow = ObservedGroup & { itemId: string; checkedAt: string; checkedBy: string; carried: boolean; weekEnding: string };
+type ObservationRow = ObservedGroup & { itemId: string; checkedAt: string; checkedBy: string; carried: boolean; autoCarried: boolean; weekEnding: string };
 
 const observationColumns = sql`
-  o.id, o.item_id as "itemId", o.quantity, o.presence, o.condition, o.note, u.name as "checkedBy", (o.carried_from is not null) as carried,
+  o.id, o.item_id as "itemId", o.quantity, o.presence, o.condition, o.note, u.name as "checkedBy", (o.carried_from is not null) as carried, o.auto_carried as "autoCarried",
   to_char(o.checked_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "checkedAt", to_char(ins.week_ending, 'YYYY-MM-DD') as "weekEnding"
   from observations o join inspections ins on ins.id = o.inspection_id join users u on u.id = o.checked_by`;
 
@@ -143,7 +148,10 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
   const conditionKey = { working: "working", needs_repair: "needsRepair", not_working: "notWorking", incomplete: "incomplete", not_tested: "notTested" } as const;
   const presenceKey = { present: "present", missing: "missing", loaned: "loaned", under_repair: "underRepair" } as const;
   const latest = (list: ObservationRow[]) => list.reduce((max, entry) => (entry.checkedAt > max ? entry.checkedAt : max), "");
-  const asCurrent = (now: ObservationRow[]) => ({ groups: now.map(group), checkedAt: latest(now), checkedBy: now.at(-1)?.checkedBy ?? "", carried: now.every((entry) => entry.carried) });
+  const asCurrent = (now: ObservationRow[]) => ({
+    groups: now.map(group), checkedAt: latest(now), checkedBy: now.at(-1)?.checkedBy ?? "",
+    carried: now.every((entry) => entry.carried), autoCarried: now.every((entry) => entry.autoCarried),
+  });
 
   let checkedUnits = 0;
   let itemsChecked = 0;
@@ -168,6 +176,7 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
         ? {
             weekEnding: before[0]!.weekEnding,
             checkedAt: latest(before),
+            checkedBy: before.at(-1)!.checkedBy,
             groups: before.map(group),
             // Only a complete earlier result can be confirmed: its groups must still account for every unit.
             canConfirm: before.reduce((sum, entry) => sum + entry.quantity, 0) === item.quantity,

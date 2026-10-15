@@ -6,6 +6,7 @@ import { requireAdministrator, requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, forbidden, notFound, validation, type Issue } from "../errors";
+import { getWeek } from "../inspections";
 import { activeTemplate, buildWeekReport, type ChecklistItem } from "../reports";
 import { editable, touchInspection } from "./inspections";
 
@@ -203,12 +204,26 @@ export async function runSubmit(tx: Tx, actor: Actor, input: SubmitInput) {
       report.blockers.map((gap) => ({ path: `step${gap.step}`, message: gap.message })),
     );
   }
+  // Items nobody touched were shown in the preview with their last result, carried over. Store those results in this
+  // week now, copied as they were (with the date and person of that check) and marked as carried over automatically.
+  const live = new Set((await getWeek(tx as never, actor, inspection.lab_id, inspection.week_ending)).rows.filter((row) => row.current).map((row) => row.item.id));
+  const toCarry = report.rows.filter((row) => row.current?.autoCarried && !live.has(row.item.id));
+  for (const row of toCarry) {
+    const sources = row.current!.groups.map((group) => group.id);
+    const copied = await tx.execute(sql`
+      insert into observations (inspection_id, item_id, quantity, presence, condition, note, checked_at, checked_by, carried_from, auto_carried)
+      select ${inspection.id}, item_id, quantity, presence, condition, note, checked_at, checked_by, id, true
+      from observations where id in (${sql.join(sources.map((id) => sql`${id}::uuid`), sql`, `)}) and item_id = ${row.item.id} and superseded_at is null
+      order by created_at, id`);
+    // The token check above means these are the very results that were previewed; anything else is a fault, not a race.
+    if ((copied as unknown as { rowCount: number }).rowCount !== sources.length) throw new Error(`Carrying over ${row.item.tag} copied ${(copied as unknown as { rowCount: number }).rowCount} of ${sources.length} results.`);
+  }
   const revision = inspection.revision + 1;
   const snapshot = { ...report, inspection: { ...report.inspection!, status: "submitted", revision }, blockers: [] };
   await tx.execute(sql`
     insert into report_revisions (inspection_id, revision, snapshot, submitted_by) values (${inspection.id}, ${revision}, ${JSON.stringify(snapshot)}::jsonb, ${actor.id})`);
   await tx.execute(sql`update inspections set status = 'submitted', revision = ${revision}, submitted_by = ${actor.id}, submitted_at = now() where id = ${inspection.id}`);
-  await audit(tx, actor, "inspection.submit", "inspection", inspection.id, inspection.lab_id, { revision, availability: report.availability.percent });
+  await audit(tx, actor, "inspection.submit", "inspection", inspection.id, inspection.lab_id, { revision, availability: report.availability.percent, carriedOver: toCarry.map((row) => row.item.tag) });
   return { inspectionId: inspection.id, revision, status: "submitted" };
 }
 

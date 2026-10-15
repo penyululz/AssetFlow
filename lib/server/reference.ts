@@ -11,6 +11,8 @@ export type RefOption = {
   description: string | null;
   parentId: string | null;
   sortOrder: number;
+  /** Product types only: the middle part of new asset tags of this type (PC in L1-PC-001), or null for the kind letter. */
+  tagPrefix: string | null;
   archived: boolean;
   version: number;
   /** How many records use this choice (items, for product types). */
@@ -24,7 +26,7 @@ export const PARENT_FIELD: Record<string, string> = { product_category: "product
 
 const columns = sql`
   o.id, o.field, o.seed_key as "seedKey", o.label, o.description, o.parent_id as "parentId", o.sort_order as "sortOrder",
-  (o.archived_at is not null) as archived, o.version,
+  o.tag_prefix as "tagPrefix", (o.archived_at is not null) as archived, o.version,
   (select count(*)::int from items i where i.product_type_id = o.id) as usage`;
 
 export async function getOption(tx: Tx, id: string): Promise<RefOption | null> {

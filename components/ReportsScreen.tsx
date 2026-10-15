@@ -65,12 +65,20 @@ export function ReportView({ report }: { report: WeekReport }) {
             <dt>Checked this week</dt>
             <dd>{a.coveragePercent === null ? "Nothing to check" : `${a.checkedUnits} of ${a.eligibleUnits} units (${a.coveragePercent}%)`}</dd>
           </div>
+          {(a.carriedUnits ?? 0) > 0 && (
+            <div>
+              <dt>Carried over, not re-checked</dt>
+              <dd>{a.carriedUnits} units</dd>
+            </div>
+          )}
           <div>
             <dt>Not checked</dt>
             <dd>{a.unknownUnits} units</dd>
           </div>
         </dl>
-        <p className="hint">Availability counts units checked this week and found present and working, out of all equipment and tools at the site. Supplies are not counted, and unchecked units are not assumed to work.</p>
+        <p className="hint">
+          Availability counts units found present and working, out of all equipment and tools at the site. Supplies are not counted. A unit nobody checked this week counts with its last result, carried over and marked as not re-checked; a unit with no result is not assumed to work.
+        </p>
       </section>
 
       <section className="card stack" aria-labelledby="equipment-title">
@@ -98,9 +106,10 @@ export function ReportView({ report }: { report: WeekReport }) {
                   <td data-label="Units" className="num">{row.item.quantity}</td>
                   <td data-label="This week">
                     {row.current ? <GroupSummary groups={row.current.groups} total={row.item.quantity} /> : <span className="muted">Not checked this week</span>}
+                    {row.current?.autoCarried && <span className="muted"> Carried over from the last check, not re-checked this week.</span>}
                     {row.departed && <span className="muted"> This item {row.departed} after it was checked; it is not counted in the figures.</span>}
                   </td>
-                  <td data-label="Checked">{row.current ? `${formatDate(row.current.checkedAt)}, ${row.current.checkedBy}${row.current.carried ? " (confirmed unchanged)" : ""}` : ""}</td>
+                  <td data-label="Checked">{row.current ? `${formatDate(row.current.checkedAt)}, ${row.current.checkedBy}${row.current.autoCarried ? " (carried over, not re-checked)" : row.current.carried ? " (confirmed unchanged)" : ""}` : ""}</td>
                 </tr>
               ))}
             </tbody>

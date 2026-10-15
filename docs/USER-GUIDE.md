@@ -12,7 +12,7 @@ A guide for using AssetFlow day to day. The desktop opens into one local workspa
 
 ## Every day
 
-**Add an item.** Inventory, Add item (or Ctrl+K). Choose equipment, tool or supply. A single asset is one record; a set of identical things is one record with a quantity; a supply is counted in stock. A tag is given automatically unless you type one.
+**Add an item.** Inventory, Add item (or Ctrl+K). Choose equipment, tool or supply. A single asset is one record; a set of identical things is one record with a quantity; a supply is counted in stock. A tag is given automatically unless you type one. The tag starts with the site's code, then the product type's tag prefix, then a number: a desktop computer in site L1 becomes L1-PC-001 and a laptop L1-LP-001, each counting on by itself. An item with no product type, or a type without a prefix, gets the kind letter instead (L1-E-001 for equipment, T for tools, S for supplies). An administrator sets or changes a type's prefix under Reference data, Product types; a change applies to tags given from then on, and tags already on items never change.
 
 **Find an item.** Search by name, tag, serial, model, IP address or AnyDesk ID. Filter by lab, kind, condition, place. Save a set of filters as a view.
 
@@ -30,7 +30,7 @@ A guide for using AssetFlow day to day. The desktop opens into one local workspa
 
 Reporting weeks end on Friday.
 
-1. **Check.** Labs, the week. For each item record whether it is present and its condition. Units you did not check stay "not checked"; nothing is assumed. An earlier result can be confirmed as unchanged, which says exactly that.
+1. **Check.** Labs, the week. For each item record whether it is present and its condition. An earlier result can be confirmed as unchanged, which says you looked and it is as it was. An item nobody touches before the week is submitted takes its last result automatically, and the report marks it "carried over, not re-checked", with the date and person of that last check. An item with no earlier result, or one whose last result does not cover every unit, still has to be checked before the week can be submitted.
 2. **Maintenance and incidents.** Review what was raised, resolved and worked on during the week, or confirm there was nothing.
 3. **Checklist.** Answer the lab's checklist; a "fail" or "not applicable" needs a note.
 4. **Preview and submit.** The preview is the report. Submitting stores exactly what you previewed; if anything changed in the meantime you are shown the new preview first.

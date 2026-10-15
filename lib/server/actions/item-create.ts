@@ -167,19 +167,28 @@ export async function resolveName(tx: Tx, actor: Actor, name: string): Promise<s
   throw new Error(`Could not resolve item name ${normalized}`);
 }
 
-export async function allocateTag(tx: Tx, labId: string, labCode: string, kind: Kind): Promise<string> {
+/**
+ * The next free tag in a site. A product type with a tag prefix has its own sequence (L1-PC-001, L1-PC-002),
+ * shared by every type with the same prefix; anything else counts on by kind (L1-E-001).
+ */
+export async function allocateTag(tx: Tx, labId: string, labCode: string, kind: Kind, productTypeId: string | null = null): Promise<string> {
+  const prefix = productTypeId
+    ? (rows<{ prefix: string | null }>(await tx.execute(sql`select tag_prefix as prefix from ref_options where id = ${productTypeId} and field = 'product_type'`))[0]?.prefix ?? null)
+    : null;
+  // The counter for a prefix is kept beside the kind counters under its own key. Prefixes are at least two characters, so "prefix:PC" never meets "equipment".
+  const counter = prefix ? `prefix:${prefix}` : kind;
   for (let attempt = 0; attempt < 500; attempt++) {
     // The counter row stays locked until commit, so two saves can never draw the same number.
     const next = rows<{ n: number }>(
       await tx.execute(sql`
-        insert into tag_counters (lab_id, kind, last_number) values (${labId}, ${kind}, 1)
+        insert into tag_counters (lab_id, kind, last_number) values (${labId}, ${counter}, 1)
         on conflict (lab_id, kind) do update set last_number = tag_counters.last_number + 1
         returning last_number as n`),
     )[0]!.n;
-    const candidate = formatTag(labCode, kind, next);
+    const candidate = formatTag(labCode, kind, next, prefix);
     if (!(await tagOwner(tx, candidate))) return candidate;
   }
-  throw new Error(`No free tag found for site ${labCode} ${kind}`);
+  throw new Error(`No free tag found for site ${labCode} ${prefix ?? kind}`);
 }
 
 export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput): Promise<{ item: ItemRow }> {
@@ -205,7 +214,7 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
     if (owner) throw duplicateTag(input.tag, owner);
     tag = input.tag;
   } else {
-    tag = await allocateTag(tx, lab.id, lab.code, input.kind);
+    tag = await allocateTag(tx, lab.id, lab.code, input.kind, productTypeId);
   }
 
   const created = rows<{ id: string }>(
