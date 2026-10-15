@@ -45,6 +45,8 @@ The default project and the desktop open without accounts. `lib/server/local-wor
 - **Background work** (`lib/server/jobs.ts`): imports and large exports run as jobs with progress, cancel and resume, each step with its own identity.
 - **Files** (`lib/server/files.ts`): uploaded files are stored by their SHA-256 in the data folder.
 - **Workbook import** (`workbook*.ts`): reads the workbook in a worker with strict limits, shows what will be recorded, then records items, weekly results, issues and work orders, each once.
+- **Asset tags** (`allocateTag` in `actions/item-create.ts`): the site code, then the product type's tag prefix (`ref_options.tag_prefix`) or the kind letter, then a number from a per-site counter for that prefix or kind. A tag, once given, is reserved for its item for good (`item_tags`).
+- **Weekly submission** (`buildWeekReport` in `reports.ts`, `runSubmit` in `actions/workflow.ts`): the preview and the submission build the same report and compare a content token, so what is stored is what was seen. An item nobody touched takes its last complete result (`withCarriedOver`). On submit, that result is copied into the week with `observations.auto_carried`, keeping the original check's date and person.
 
 ## Data
 

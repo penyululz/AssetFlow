@@ -8,16 +8,16 @@ Other people do not connect to it. They are given what it produces: the week's r
 
 ## What it does
 
-- **Inventory**: equipment, tools and supplies per lab, each with an asset ID, serial number, product type, custom fields, where it is kept, and parts fitted inside other equipment.
-- **Weekly inspection**: every item checked for presence and condition, a checklist, a preview, then submission and review. A submitted report is stored and never rewritten.
-- **Issues and work orders**: problems found and the work to deal with them, with priority, owner, due date and status, and their history as it was on any past date.
+- **Inventory**: equipment, tools and supplies per lab, each with an asset ID, serial number, product type, custom fields, where it is kept, and parts fitted inside other equipment. Asset IDs follow the product type: a desktop computer in lab L1 is L1-PC-001, a laptop L1-LP-001; the prefixes can be changed under Reference data.
+- **Weekly inspection**: every item checked for presence and condition, a checklist, a preview, then submission and review. An item nobody checked that week keeps its last result, marked "carried over, not re-checked". A submitted report is stored and never rewritten.
+- **Issues and work orders**: problems found and the work to deal with them, with priority, owner, due date and status, and their history as it was on any past date. A work order's status can be moved on from the weekly report itself.
 - **Assessments**: dated condition assessments with photos or PDFs as evidence.
 - **Reports**: the weekly report and any-period report on screen, as Excel and as PDF.
 - **Excel in and out, in one format**: the program makes a workbook for a lab and a week, listing what the lab has; someone fills it in away from the computer; importing it records the results and raises the issues and work orders its rows report. The week's Excel report is written in that same layout (an `Asset_Register` tab and a `WEEK` tab, followed by the summaries), so a report reads like the workbook and can be imported elsewhere. Older weekly-report workbooks are read too.
 - **Stock** of supplies by movement, **transfers** between labs, **check-outs**, **licences**, **purchase requests**, **saved views**, **bulk actions**.
 - **Backup and restore** from the File menu, to any folder or USB drive.
 
-Unknown is never shown as healthy: an item that has not been checked is reported as not checked, not as working.
+Unknown is never shown as healthy: an item with no result is reported as not checked, not as working, and a result carried over from an earlier week is always marked as such.
 
 ## Install (Windows 10 or later, 64-bit)
 
@@ -50,7 +50,7 @@ More: [installing, updating, backing up, moving to another computer](docs/INSTAL
 
 | Area | State |
 |---|---|
-| The application (inventory, weekly reports, import, issues, reports, …) | 350+ automated server and unit tests and 100+ browser tests pass against PostgreSQL 17 |
+| The application (inventory, weekly reports, import, issues, reports, …) | 420+ automated server and unit tests and 100+ browser tests pass against PostgreSQL 17 |
 | The engine (set-up, start, stop, backup, restore) | Tested for real in a throwaway folder, including from the packaged program (`scripts/standalone-smoke.ts`) |
 | The desktop window and the installer | Built and started by the authors; not yet widely used. Please report what happens |
 

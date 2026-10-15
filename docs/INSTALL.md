@@ -4,7 +4,7 @@ AssetFlow is one program on one computer. Windows 10 or later, 64-bit. It needs 
 
 ## Install
 
-1. Run `AssetFlow-Setup-<version>.exe` and click through. Windows asks once for an administrator, to put the program in Program Files. If SmartScreen appears (the installer is not code-signed), choose **More info**, then **Run anyway**.
+1. Run `AssetFlow-Setup-<version>.exe` and click through. Windows asks once for an administrator, to put the program in Program Files. If SmartScreen appears (the installer is not code-signed), choose **More info**, then **Run anyway**. It appears only for an installer that was downloaded; one built or copied on the same computer usually opens without it.
 2. Open **AssetFlow** from the Start menu or the desktop. A small "Starting" window shows for a minute or two the first time, while the program makes its database. Later starts are quicker.
 3. The program opens directly into **Your workspace**, without creating an account or signing in. Add your labs and begin: see the [user guide](USER-GUIDE.md).
 
@@ -43,7 +43,12 @@ A backup is never written over; each one is a new folder.
 
 ## Update
 
-Run the newer installer over the old one. Your records are not in the program's folder and are not touched. The first start after an update brings the database up to date; take a backup first if the records matter to you.
+Close AssetFlow first, then run the newer installer over the old one. Your records are not in the program's folder and are not touched. The first start after an update brings the database up to date; take a backup first if the records matter to you.
+
+Version 3.1.1 adds, on the first start after updating:
+- **Tag prefixes.** Each product type gets a starting prefix, such as PC for desktop computers and LP for laptops, for the tags of items added from then on. Tags already on items do not change.
+- **Weekly carry-over.** A week can be submitted with items nobody checked; they keep their last result, marked "carried over, not re-checked".
+- **Work status in the weekly report.** Work orders can be moved on from step 2 of the weekly report.
 
 Version 3.0.2 opens existing records without the old email or password. Existing authors and report history are kept; new changes are recorded as **Local workspace**.
 
