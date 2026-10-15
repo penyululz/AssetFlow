@@ -42,10 +42,13 @@ foreach ($tool in $tools) {
     if (-not (Test-Path $zip)) { throw "$($tool.Name) is missing: $($tool.Exe). Download $($tool.Url) into .tools\downloads\$($tool.Zip) and run this again." }
     Warn "$($tool.Name) not found; extracting $zip"
     New-Item -ItemType Directory -Force $tool.Into | Out-Null
-    Expand-Archive -Path $zip -DestinationPath $tool.Into -Force
-    # The Node zip unpacks into a versioned folder; the project expects its contents directly in .tools\node.
-    $nested = Get-ChildItem $tool.Into -Directory -Filter "node-v*-win-x64" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($tool.Name -eq "Node.js" -and $nested) { Get-ChildItem $nested.FullName -Force | Move-Item -Destination $tool.Into; Remove-Item $nested.FullName }
+    # Windows' own tar reads zips far faster than Expand-Archive. The Node zip has a versioned top folder the
+    # project does not use (stripped); the PostgreSQL zip carries pgAdmin, which nothing here needs (skipped).
+    $tarArgs = @("-xf", $zip, "-C", $tool.Into)
+    if ($tool.Name -eq "Node.js") { $tarArgs += @("--strip-components", "1") }
+    if ($tool.Name -eq "PostgreSQL") { $tarArgs += @("--exclude", "pgsql/pgAdmin 4", "--exclude", "pgsql/StackBuilder") }
+    & tar @tarArgs
+    if ($LASTEXITCODE -ne 0) { throw "Extracting $zip failed (tar exit code $LASTEXITCODE)." }
     if (-not (Test-Path $tool.Exe)) { throw "Extracted $zip but $($tool.Exe) is still missing. Check the zip's layout." }
   }
 }
