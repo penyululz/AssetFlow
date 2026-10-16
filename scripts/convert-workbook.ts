@@ -48,8 +48,8 @@ read.register.forEach((row, index) => {
   set("Item", row.item);
   set("Asset ID", row.assetId);
   set("Kind", row.kind === "tool" ? "Tool" : "Equipment");
-  // A type from the list where the workbook's word is one; otherwise the workbook's own word, for a person to replace.
-  set("Product type", productTypeOf(row.type, lists)?.label ?? row.type);
+  // A type from the list where the workbook's word (or the item's exact name) gives one; otherwise the workbook's own word, for a person to replace.
+  set("Product type", productTypeOf(row.type, lists, row.item)?.choice.label ?? row.type);
   set("Brand / model", row.model);
   set("Serial number", row.serial);
   set("Quantity", row.baseline);

@@ -115,4 +115,31 @@ export function mapRow(row: { fault: string | null; action: string | null; owner
   return { issueType, unknownFault, action, workTitle, priority, owner, ownerAmbiguous, resolved: ["resolved", "closed", "completed", "done", "fixed"].includes(key(row.status)), unavailable };
 }
 
-export const productTypeOf = (text: string | null, lists: Lists) => (text ? (byLabel(lists.productTypes, text) ?? null) : null);
+/**
+ * Equipment-type words of the labs' own workbooks that stand for exactly one product type. Group words such as
+ * Cable, Network device, Hand tool or Power accessory each cover several types, so they are not listed here.
+ */
+const TYPES: Record<string, string> = {
+  "pc desktop": "product_type.computing.desktop_computer",
+  "desktop pc": "product_type.computing.desktop_computer",
+  desktop: "product_type.computing.desktop_computer",
+  pc: "product_type.computing.desktop_computer",
+  notebook: "product_type.computing.laptop",
+  "laptop computer": "product_type.computing.laptop",
+  switch: "product_type.networking.network_switch",
+  "access point": "product_type.networking.wireless_access_point",
+};
+
+/**
+ * The product type a register row's item is given, and what decided it. In order:
+ *   1. the equipment type is the label of a product type in use;
+ *   2. the equipment type is one of the workbooks' own words listed above;
+ *   3. the item's own name is exactly the label of a product type (a "Router" listed under "Network device").
+ * Otherwise none: nothing is guessed from part of a name. The import preview shows the result for every item.
+ */
+export function productTypeOf(text: string | null, lists: Lists, itemName: string | null = null): { choice: Choice; by: "type" | "name" } | null {
+  const stated = text ? (lists.productTypes.find((choice) => key(choice.label) === key(text)) ?? bySeed(lists.productTypes, TYPES[key(text)])) : undefined;
+  if (stated) return { choice: stated, by: "type" };
+  const named = itemName ? lists.productTypes.find((choice) => key(choice.label) === key(itemName)) : undefined;
+  return named ? { choice: named, by: "name" } : null;
+}

@@ -169,7 +169,7 @@ export type WorkbookPreview = {
   rooms: { room: string; items: number; suggestedLabId: string | null }[];
   weeks: { sheet: string; weekEnding: string | null; dateNote: string | null; nameDate: string | null; statedDate: string | null; checkedDates: string[]; preparedBy: string | null; rows: number; skipped: number }[];
   /** `since` is the date the register gives for the item, if it gives one. Without it, a new record starts with the first imported week that lists the item, as an assumption. `tag` is its asset ID if the workbook gives one; "" means the lab's next ID is given automatically. */
-  items: { room: string; item: string; tag: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null }[];
+  items: { room: string; item: string; tag: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null; productType?: string | null; productTypeBy?: "type" | "name" | null }[];
   /** What the fault and action columns will be recorded as. Nothing is raised for a row the workbook marks as resolved. */
   work: { sheet: string; row: number; room: string; item: string; tag: string | null; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; priority: string | null; due: string | null; owner: string | null; ownerKnown: boolean; ownerAmbiguous: boolean; resolved: boolean }[];
   workCount: number;
@@ -230,7 +230,11 @@ registerJob<{ fileId: string }, never>("workbook.read", {
       // A lab is suggested only when its code or its name is exactly the room's name. The administrator still confirms it.
       rooms: book.rooms.map((room) => ({ room, items: items.filter((item) => item.room === room).length, suggestedLabId: labs.find((lab) => lower(lab.code) === lower(room) || lower(lab.name) === lower(room))?.id ?? null })),
       weeks: book.weeks.map(({ rows: entries, ...week }) => ({ ...week, rows: entries.length })),
-      items: items.map(({ model: _model, detail: _detail, ...item }) => item),
+      // The product type each new record would be given, and whether the equipment type or the item's name decided it.
+      items: items.map(({ model: _model, detail: _detail, ...item }) => {
+        const found = productTypeOf(item.type, lists, item.item);
+        return { ...item, productType: found?.choice.label ?? null, productTypeBy: found?.by ?? null };
+      }),
       work: work.slice(0, 2000),
       workCount: work.length,
       problems: problems.slice(0, 300),
@@ -412,7 +416,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
         const firstSeen = chosen.filter((week) => week.rows.some((row) => plan.tagOf(row) !== null && pairKey(row.room, row.item, plan.tagOf(row)!) === pair)).map((week) => addDays(payload.weeks[week.sheet]!, -6)).sort()[0];
         const since = spec.since ?? firstSeen;
         const detail = spec.detail;
-        const productType = productTypeOf(spec.type, lists);
+        const productType = productTypeOf(spec.type, lists, spec.item)?.choice;
         const create =
           spec.quantity < 1
             ? null

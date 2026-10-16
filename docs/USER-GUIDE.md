@@ -53,7 +53,7 @@ AssetFlow runs on one computer. For checks done away from it (in the lab, by som
 2. **Asset_Register tab.** One row per record. Add a row for anything new. Leave Asset ID empty for something new: the lab's next ID is given on import and can be changed on the record afterwards. An ID is never reused for a different asset.
 3. **WEEK tab.** For each row choose the Condition and enter the Date checked. If some of a quantity differ, use one row for each (8 Working, 2 Not working), with the same Item and Asset ID. A row with no Condition is left out and said; it is never taken to be working.
 4. **When something is wrong.** Issue type raises an issue against the asset for the row's quantity. Action needed, Priority, Owner and Due date raise a work order. A problem already open from an earlier week is not raised again.
-5. **Import.** Import a workbook shows, before anything is saved: the records that will be made, the asset ID each gets, what every fault and action will be recorded as, and every row that cannot be used and why. Imported weeks are drafts: open each one, check it, and submit it yourself.
+5. **Import.** Import a workbook shows, before anything is saved: the records that will be made, the asset ID each gets, the product type each gets (from the equipment type, such as "PC / desktop" for a desktop computer, or from the item's name when that is exactly a product type, such as "Router"), what every fault and action will be recorded as, and every row that cannot be used and why. Imported weeks are drafts: open each one, check it, and submit it yourself.
 
 What an import never does: change or overwrite an existing record or result, submit a week, resolve an issue, or close a work order.
 

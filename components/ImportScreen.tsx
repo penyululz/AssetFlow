@@ -16,7 +16,8 @@ type Preview = {
   fileName: string;
   rooms: { room: string; items: number; suggestedLabId: string | null }[];
   weeks: { sheet: string; weekEnding: string | null; dateNote: string | null; preparedBy: string | null; rows: number; skipped: number }[];
-  items: { room: string; item: string; tag?: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null }[];
+  /** `productType` and `productTypeBy` are absent from a workbook read before they were shown. */
+  items: { room: string; item: string; tag?: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null; productType?: string | null; productTypeBy?: "type" | "name" | null }[];
   work?: { sheet: string; row: number; room: string; item: string; tag?: string | null; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; priority?: string | null; due?: string | null; owner: string | null; ownerKnown: boolean; ownerAmbiguous?: boolean; resolved: boolean }[];
   workCount?: number;
   problems: { sheet: string; row: number | null; message: string }[];
@@ -335,7 +336,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
 
       <section className="card stack" aria-labelledby="import-items">
         <h2 id="import-items">5. Items</h2>
-        <p className="muted">An item the site already has a record of (the same asset ID, or the same name where the workbook gives no ID) is used as it is. A record is made for each of the others, with the quantity shown, marked as something the site already had. Where the workbook gives no asset ID, the site&apos;s next one is given; it can be changed on the record afterwards.</p>
+        <p className="muted">An item the site already has a record of (the same asset ID, or the same name where the workbook gives no ID) is used as it is. A record is made for each of the others, with the quantity shown, marked as something the site already had. Where the workbook gives no asset ID, the site&apos;s next one is given; it can be changed on the record afterwards. That ID starts with the product type&apos;s tag prefix, such as PC for a desktop computer. The product type comes from the equipment type, or from the item&apos;s name when that is exactly a product type; otherwise none is given and the ID uses the kind letter.</p>
         {toMake.length === 0 ? (
           <p className="muted">Choose a site for a room to see its items.</p>
         ) : (
@@ -345,6 +346,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                 <th scope="col">Room</th>
                 <th scope="col">Item</th>
                 <th scope="col">Asset ID</th>
+                <th scope="col">Product type, if a record is made</th>
                 <th scope="col">Register baseline</th>
                 <th scope="col">Most logged in a week</th>
                 <th scope="col">Quantity if a record is made</th>
@@ -357,6 +359,15 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                   <td data-label="Room">{item.room}</td>
                   <td data-label="Item">{item.item}</td>
                   <td data-label="Asset ID">{item.tag || "Given automatically"}</td>
+                  <td data-label="Product type, if a record is made">
+                    {item.productType === undefined
+                      ? "Read the workbook again to see this"
+                      : item.productType
+                        ? `${item.productType}${item.productTypeBy === "name" ? " (from the item's name)" : item.type && item.type.toLowerCase() !== item.productType.toLowerCase() ? ` (from “${item.type}”)` : ""}`
+                        : item.type
+                          ? `None: “${item.type}” is not one product type`
+                          : "None"}
+                  </td>
                   <td data-label="Register baseline">{item.baseline ?? "Not in the register"}</td>
                   <td data-label="Most logged in a week">{item.largestWeek || "None"}</td>
                   <td data-label="Quantity if a record is made">
