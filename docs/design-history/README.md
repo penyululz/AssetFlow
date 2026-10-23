@@ -6,24 +6,26 @@ All names and records in the pictures are made up: test sites such as "Fixture N
 
 Some older pictures have a small round "N" or "Compiling" badge in the bottom-left corner. That badge came from the developer preview they were taken in; it is not part of the program. In some full-page pictures the sidebar stops partway down. That is how a full-page capture draws a sidebar fixed to the window; on screen it runs the full height.
 
-## Layers for Photoshop (`layers/`)
+## Screen parts for Figma or Photoshop (`parts/`)
 
-The design-process page, from the black-and-white mock layout to the final version in five steps, is split into 43 pieces. Each piece is its own PNG with a see-through background: the background, title, subtitle, logo, lines, and for each step its number, label, title, top picture, bottom picture, notes and arrow. The files are numbered from the back layer to the front.
+Each part of a screen is its own PNG with a see-through background: the sidebar, each menu item, the top bar, the search box, each button, each card, the table, single table rows, tags and status labels. Every part is drawn at 3 times screen size, so it stays sharp when enlarged or printed.
 
-There are two sets of the same 43 pieces:
+| Folder | Screen | Parts |
+|---|---|---|
+| `1-prototype-home-mock` | Home, black-and-white mock layout | 29 |
+| `1-prototype-inventory-mock` | Inventory, black-and-white mock layout | 32 |
+| `2-final-home-light` | Home, final version, light | 38 |
+| `2-final-home-dark` | Home, final version, dark | 38 |
+| `2-final-inventory-light` | Inventory, final version, light | 40 |
+| `2-final-inventory-dark` | Inventory, final version, dark | 40 |
 
-- **`layers/full-size/`**: every file is 3600 × 1738 pixels with the piece in its place. In Photoshop, use **File → Scripts → Load Files into Stack** and pick them all: they line up into the full design, one layer per file, ready to move, hide or restyle.
-- **`layers/cut-out/`**: every file is cut to the piece's own size, for placing pieces one at a time in your own layout.
+In every folder:
 
-Pieces are drawn at twice screen size, so they stay sharp in print. The full-size screenshots behind the small pictures are the numbered files below.
+- `00-whole-screen.png` is the complete screen, for reference and for lining parts up.
+- The numbered files are the parts, from the back (the sidebar) to the front (small labels). Big parts contain their smaller parts too: the sidebar file includes its menu items, and a card includes its buttons. The smaller parts are there so you can move or change them on their own.
+- `positions.csv` gives each part's place on the screen (x, y, width and height in screen pixels; multiply by 3 for the PNG's pixels).
 
-| Step | Pictures used |
-|---|---|
-| 1. Prototype: black-and-white mock layout | 04 and 05 |
-| 2. Brand and style | 06 and 08 |
-| 3. Redesign built | 09 and 10 |
-| 4. AssetFlow and tickets | 13 and 16 |
-| 5. Final version | 19 and 18 |
+The page background is a flat colour, not a file: `#F2F5F3` in light and `#121613` in dark. Made-up sample data is used throughout.
 
 ## 1. Where it started (10 October 2026)
 
