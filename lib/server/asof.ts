@@ -49,7 +49,7 @@ const issueRef = sql`'ISS-' || lpad(s.number::text, greatest(5, length(s.number:
 const orderRef = sql`'WO-' || lpad(w.number::text, greatest(5, length(w.number::text)), '0')`;
 
 /** Units of an issue still outstanding after these events: resolutions count only since the latest reopening. */
-function outstandingAfter(affected: number, events: IssueEvent[]): number {
+export function outstandingAfter(affected: number, events: Pick<IssueEvent, "kind" | "quantity">[]): number {
   let outstanding = affected;
   for (const event of events) {
     if (event.kind === "reopened") outstanding = affected;

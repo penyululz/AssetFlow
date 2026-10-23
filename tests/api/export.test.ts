@@ -48,7 +48,7 @@ describe("scenario Y: exports come from the stored report and agree with it", ()
     const { meta, report } = await getRevision(t.db, t.admin, inspectionId);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((await reportToExcel(meta, report)) as unknown as ArrayBuffer);
-    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Asset_Register", `WEEK ${W}`, "Equipment", "Issues", "Work orders", "Activity", "Assessments", "Checklist"]);
+    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Asset_Register", `WEEK ${W}`, "Equipment", "Asset details", "Issues", "Issue history", "Work orders", "Work order progress", "Activity", "Assessments", "Checklist"]);
 
     const summary = Object.fromEntries(book.getWorksheet("Summary")!.getSheetValues().slice(1).map((row) => [(row as unknown[])[1], (row as unknown[])[2]]));
     expect(summary["Availability (%)"]).toBe(report.availability.percent);

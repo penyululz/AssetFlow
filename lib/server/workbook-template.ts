@@ -26,7 +26,11 @@ import { rows, type Tx } from "./db";
 import { notFound, validation } from "./errors";
 import { loadLists } from "./workbook-map";
 
-export type TemplateAsset = { lab: string; item: string; tag: string; kind: string; type: string | null; model: string | null; serial: string | null; quantity: number; location: string | null; since: string | null };
+export type TemplateAsset = {
+  lab: string; item: string; tag: string; kind: string; type: string | null; model: string | null; serial: string | null; quantity: number; location: string | null; since: string | null;
+  /** The specification and note columns. Filled only in an export of a report that recorded them. */
+  cpu?: string | null; ram?: string | null; storage?: string | null; os?: string | null; ipAddress?: string | null; teachingUse?: string | null; notes?: string | null;
+};
 export type TemplateData = {
   week: string;
   labs: string[];
@@ -256,8 +260,12 @@ export function addTemplateTabs(book: ExcelJS.Workbook, data: { week: string; pr
   register.getRow(1).values = REGISTER_COLUMNS;
   head(register, 1);
   data.assets.forEach((asset, index) => {
-    register.getRow(2 + index).values = [asset.lab, asText(asset.item), asText(asset.tag), asset.kind === "tool" ? "Tool" : "Equipment", asText(asset.type), asText(asset.model), asText(asset.serial), asset.quantity, asText(asset.location), day(asset.since), "Yes"];
+    register.getRow(2 + index).values = [
+      asset.lab, asText(asset.item), asText(asset.tag), asset.kind === "tool" ? "Tool" : "Equipment", asText(asset.type), asText(asset.model), asText(asset.serial), asset.quantity, asText(asset.location), day(asset.since), "Yes",
+      asText(asset.cpu), asText(asset.ram), asText(asset.storage), asText(asset.os), asText(asset.ipAddress), asText(asset.teachingUse), asText(asset.notes),
+    ];
     register.getCell(2 + index, 10).numFmt = "dd/mm/yyyy";
+    register.getRow(2 + index).alignment = { vertical: "top", wrapText: true };
   });
   if (data.assets.length) register.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REGISTER_COLUMNS.length } };
   register.pageSetup.printTitlesRow = "1:1";

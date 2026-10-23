@@ -7,6 +7,7 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, forbidden, notFound, validation, type Issue } from "../errors";
 import { getWeek } from "../inspections";
+import { buildReportDetails } from "../report-details";
 import { activeTemplate, buildWeekReport, type ChecklistItem } from "../reports";
 import { editable, touchInspection } from "./inspections";
 
@@ -219,7 +220,10 @@ export async function runSubmit(tx: Tx, actor: Actor, input: SubmitInput) {
     if ((copied as unknown as { rowCount: number }).rowCount !== sources.length) throw new Error(`Carrying over ${row.item.tag} copied ${(copied as unknown as { rowCount: number }).rowCount} of ${sources.length} results.`);
   }
   const revision = inspection.revision + 1;
-  const snapshot = { ...report, inspection: { ...report.inspection!, status: "submitted", revision }, blockers: [] };
+  // The fuller record for the Excel file is gathered now and kept with the report, so it never changes afterwards.
+  // It is not shown on the preview, so it is not part of the preview token: a change to it does not refuse a submission.
+  const details = await buildReportDetails(tx, inspection.lab_id, report);
+  const snapshot = { ...report, details, inspection: { ...report.inspection!, status: "submitted", revision }, blockers: [] };
   await tx.execute(sql`
     insert into report_revisions (inspection_id, revision, snapshot, submitted_by) values (${inspection.id}, ${revision}, ${JSON.stringify(snapshot)}::jsonb, ${actor.id})`);
   await tx.execute(sql`update inspections set status = 'submitted', revision = ${revision}, submitted_by = ${actor.id}, submitted_at = now() where id = ${inspection.id}`);

@@ -35,6 +35,18 @@ const ACTIVITY: Record<string, string> = {
   work_created: "Work order created", work_progress: "Work order updated", work_completed: "Work completed", work_cancelled: "Work cancelled", work_reopened: "Work reopened",
 };
 
+const KIND: Record<string, string> = { equipment: "Equipment", tool: "Tool", supply: "Supply" };
+const LIFECYCLE: Record<string, string> = { active: "In use", retired: "Retired", disposed: "Disposed", lost: "Lost" };
+const ISSUE_STEP: Record<string, string> = { raised: "Reported", partly_resolved: "Partly resolved", resolved: "Resolved", reopened: "Reopened" };
+const DETAILS_RECORDED =
+  "Recorded when the week was submitted and kept with this report: item details and custom fields, and every issue and work order open at some point in the week, with their history up to the week-ending date. Owners, priorities and due dates are as they were at submission.";
+const NOT_RECORDED =
+  "This report was submitted before AssetFlow kept item details, custom fields, and issue and work order history with weekly reports, so they are not in this file. Reports submitted from now on include them.";
+
+/** A custom field's answer in words. */
+const answerText = (answer: { kind: string; value: string } | undefined) =>
+  !answer ? "" : answer.kind === "yes_no" ? (answer.value === "yes" ? "Yes" : answer.value === "no" ? "No" : answer.value) : answer.kind === "date" ? displayDate(answer.value) : answer.value;
+
 const AVAILABILITY_RULE =
   "Availability counts units found present and working, out of all equipment and tools in the lab. Supplies are not counted. A unit nobody checked this week counts with its last result, carried over and marked as not re-checked; a unit with no result is not assumed to work.";
 
@@ -58,13 +70,27 @@ const AVAILABILITY: Record<string, string> = { present: "Available", missing: "M
 /** The report as rows of the import workbook: one register row per record, one weekly row per finding. */
 function templateRows(report: WeekReport) {
   const lab = report.lab.code;
-  const assets = report.rows.map((row) => ({ lab, item: row.item.name, tag: row.item.tag, kind: row.item.kind, type: null, model: row.item.model, serial: null, quantity: row.item.quantity, location: row.item.location, since: null }));
+  const recorded = new Map((report.details?.items ?? []).map((item) => [item.itemId, item]));
+  const assets = report.rows.map((row) => {
+    const detail = recorded.get(row.item.id);
+    return {
+      lab, item: row.item.name, tag: row.item.tag, kind: row.item.kind, type: detail?.productType ?? null, model: row.item.model, serial: detail?.serial ?? null, quantity: row.item.quantity,
+      location: row.item.location, since: detail?.inLabSince ?? null, cpu: detail?.cpu, ram: detail?.ram, storage: detail?.storage, os: detail?.os, ipAddress: detail?.ipAddress, teachingUse: detail?.teachingUse, notes: detail?.notes,
+    };
+  });
   const rows = report.rows.flatMap((row): FilledWeekRow[] => {
     // What is open against the record is written once, on the finding it most plainly belongs to: the first that is not simply working.
-    const issue = report.issues.find((one) => one.tag === row.item.tag);
-    const work = report.workOrders.find((one) => one.tag === row.item.tag);
+    const issues = report.issues.filter((one) => one.tag === row.item.tag);
+    const orders = report.workOrders.filter((one) => one.tag === row.item.tag);
+    const [issue] = issues;
+    const [work] = orders;
+    // The columns hold one issue and one work order, as the import reads them; any others open on the record are named in the remarks.
+    const others = (from: number) => {
+      const named = [...issues.slice(from).map((one) => `${one.ref} ${one.summary}`), ...orders.slice(from).map((one) => `${one.ref} ${one.title} (${one.status})`)];
+      return named.length ? `${from ? "Also open" : "Open"}: ${named.join("; ")}.` : null;
+    };
     const base = { lab, item: row.item.name, tag: row.item.tag, issueType: "", action: "", priority: "", owner: "", due: null as string | null, status: "" };
-    if (!row.current) return [{ ...base, quantity: row.item.quantity, availability: "", condition: "", dateChecked: null, remarks: "Not checked this week." }];
+    if (!row.current) return [{ ...base, quantity: row.item.quantity, availability: "", condition: "", dateChecked: null, remarks: ["Not checked this week.", others(0)].filter(Boolean).join(" ") }];
     const carrier = Math.max(0, row.current.groups.findIndex((group) => group.presence !== "present" || group.condition !== "working"));
     return row.current.groups.map((group, index) => ({
       ...base,
@@ -73,7 +99,10 @@ function templateRows(report: WeekReport) {
       condition: group.presence === "missing" ? "Missing" : (CONDITION[group.condition] ?? ""),
       dateChecked: row.current!.checkedAt,
       ...(index === carrier ? { issueType: issue?.types[0] ?? "", action: work?.title ?? "", priority: work?.priority ?? "", owner: work?.owner ?? "", due: work?.dueDate ?? null, status: work?.status ?? (issue ? "Open" : "") } : {}),
-      remarks: [group.note, row.current!.autoCarried ? "Carried over from the last check, not re-checked this week." : null, row.departed ? `This item ${row.departed} after it was checked; not counted in the figures.` : null].filter(Boolean).join(" "),
+      remarks: [
+        group.note, row.current!.autoCarried ? "Carried over from the last check, not re-checked this week." : null, row.departed ? `This item ${row.departed} after it was checked; not counted in the figures.` : null,
+        index === carrier ? others(1) : null,
+      ].filter(Boolean).join(" "),
     }));
   });
   return { assets, rows };
@@ -142,6 +171,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     ["Open issues", report.issues.length],
     ["Open work orders", report.workOrders.length],
     ["How availability is counted", AVAILABILITY_RULE],
+    ["Item details, issue and work order history", report.details ? DETAILS_RECORDED : NOT_RECORDED],
   ];
   for (const [label, value] of facts) summary.addRow([label, safeCell(value)]);
   summary.getColumn(1).font = { bold: true };
@@ -160,24 +190,111 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     ],
     findings(report),
   );
-  sheet(
-    "Issues",
-    [
-      { header: "Issue", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
-      { header: "Types", key: "types", width: 28 }, { header: "First noticed", key: "first", width: 14 }, { header: "Age at report (days)", key: "ageDays", width: 12, numeric: true },
-      { header: "Affected", key: "affected", width: 10, numeric: true }, { header: "Outstanding", key: "outstanding", width: 12, numeric: true },
-    ],
-    report.issues.map((issue) => ({ ...issue, types: issue.types.join(", "), first: displayDate(issue.firstIdentified) })),
-  );
-  sheet(
-    "Work orders",
-    [
-      { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
-      { header: "Priority", key: "priority", width: 12 }, { header: "Status", key: "status", width: 22 }, { header: "Waiting on", key: "holdReason", width: 34 },
-      { header: "Owner", key: "owner", width: 22 }, { header: "Due", key: "due", width: 14 }, { header: "Overdue at report", key: "overdue", width: 12 },
-    ],
-    report.workOrders.map((order) => ({ ...order, owner: order.owner ?? "Not assigned", due: order.dueDate ? displayDate(order.dueDate) : "No date set", overdue: order.overdue ? "Yes" : "No" })),
-  );
+  const details = report.details;
+  const notRecorded = (name: string) => addSheet(book, name, [{ header: "Not recorded in this report", key: "note", width: 110 }], [{ note: NOT_RECORDED }]);
+  if (details) {
+    // One column for every custom field answered on any item, in the order they first appear.
+    const customLabels = [...new Set(details.items.flatMap((item) => item.custom.map((answer) => answer.label)))];
+    const byId = new Map(report.rows.map((row) => [row.item.id, row.item]));
+    sheet(
+      "Asset details",
+      [
+        { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "name", width: 32 }, { header: "Kind", key: "kind", width: 12 }, { header: "Product type", key: "productType", width: 22 },
+        { header: "Brand / model", key: "model", width: 24 }, { header: "Serial number", key: "serial", width: 20 }, { header: "Units", key: "units", width: 8, numeric: true },
+        { header: "Location", key: "location", width: 18 }, { header: "Place", key: "place", width: 26 }, { header: "In lab since", key: "since", width: 14 }, { header: "Purchase date", key: "purchased", width: 14 },
+        { header: "CPU", key: "cpu", width: 18 }, { header: "RAM", key: "ram", width: 12 }, { header: "Storage", key: "storage", width: 14 }, { header: "Operating system", key: "os", width: 18 },
+        { header: "Graphics", key: "gpu", width: 16 }, { header: "Screen", key: "screen", width: 14 }, { header: "Network", key: "network", width: 14 }, { header: "Other specifications", key: "otherSpecs", width: 24 },
+        { header: "IP address", key: "ipAddress", width: 16 }, { header: "AnyDesk ID", key: "anydeskId", width: 14 }, { header: "Teaching use", key: "teachingUse", width: 22 }, { header: "Core role", key: "coreRole", width: 18 },
+        { header: "Status", key: "lifecycle", width: 12 }, { header: "Notes", key: "notes", width: 40 },
+        ...customLabels.map((label, index) => ({ header: label, key: `custom${index}`, width: 18 })),
+      ],
+      details.items.map(({ custom, ...item }) => {
+        const listed = byId.get(item.itemId);
+        return {
+          ...item, name: listed?.name ?? "", kind: KIND[listed?.kind ?? ""] ?? listed?.kind ?? "", units: listed?.quantity ?? "", since: displayDate(item.inLabSince), purchased: displayDate(item.purchaseDate),
+          lifecycle: LIFECYCLE[item.lifecycle] ?? item.lifecycle,
+          ...Object.fromEntries(customLabels.map((label, index) => [`custom${index}`, answerText(custom.find((answer) => answer.label === label))])),
+        };
+      }),
+    );
+    sheet(
+      "Issues",
+      [
+        { header: "Issue", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
+        { header: "Types", key: "types", width: 28 }, { header: "First noticed", key: "first", width: 14 }, { header: "Age at report (days)", key: "ageDays", width: 12, numeric: true },
+        { header: "Affected", key: "affected", width: 10, numeric: true }, { header: "Outstanding", key: "outstanding", width: 12, numeric: true },
+        { header: "At the end of the week", key: "state", width: 16 }, { header: "Reported by", key: "reportedBy", width: 22 }, { header: "Recorded", key: "recorded", width: 18 },
+        { header: "Work orders", key: "workOrders", width: 18 }, { header: "Latest note", key: "latest", width: 44 },
+      ],
+      details.issues.map(({ history: _history, ...issue }) => ({
+        ...issue, types: issue.types.join(", "), first: displayDate(issue.firstIdentified), recorded: displayDate(issue.recordedAt, true), workOrders: issue.workOrders.join(", "),
+        state: issue.outstanding === 0 ? "Resolved" : issue.outstanding < issue.affected ? "Partly resolved" : "Open",
+        latest: [..._history].reverse().find((step) => step.note && step.kind !== "raised")?.note ?? "",
+      })),
+    );
+    sheet(
+      "Issue history",
+      [
+        { header: "Issue", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 36 },
+        { header: "Date and time", key: "at", width: 18 }, { header: "What happened", key: "what", width: 18 }, { header: "Units", key: "quantity", width: 8, numeric: true },
+        { header: "Note", key: "note", width: 44 }, { header: "By", key: "by", width: 22 }, { header: "During this week", key: "inWeek", width: 12 },
+      ],
+      details.issues.flatMap((issue) => issue.history.map((step) => ({
+        ref: issue.ref, tag: issue.tag, itemName: issue.itemName, summary: issue.summary, at: displayDate(step.at, true), what: ISSUE_STEP[step.kind] ?? step.kind,
+        quantity: step.quantity ?? "", note: step.kind === "raised" ? "" : (step.note ?? ""), by: step.by, inWeek: step.inWeek ? "Yes" : "No",
+      }))),
+    );
+    sheet(
+      "Work orders",
+      [
+        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
+        { header: "Priority", key: "priority", width: 12 }, { header: "Status", key: "status", width: 22 }, { header: "Waiting on", key: "holdReason", width: 34 },
+        { header: "Owner", key: "owner", width: 22 }, { header: "Due", key: "due", width: 14 }, { header: "Overdue at report", key: "overdue", width: 12 },
+        { header: "Still open at the end of the week", key: "open", width: 14 }, { header: "Description", key: "description", width: 44 }, { header: "Issue", key: "issue", width: 12 },
+        { header: "Actions needed", key: "actions", width: 30 }, { header: "Created", key: "created", width: 18 }, { header: "Created by", key: "createdBy", width: 22 },
+        { header: "Needs a test", key: "requiresTest", width: 10 }, { header: "Test result", key: "testResult", width: 14 }, { header: "Outcome", key: "outcome", width: 20 },
+        { header: "Completion note", key: "completionNote", width: 40 }, { header: "Completed", key: "completed", width: 18 }, { header: "Completed by", key: "completedBy", width: 22 },
+      ],
+      details.workOrders.map(({ history: _history, ...order }) => ({
+        ...order, owner: order.owner ?? "Not assigned", due: order.dueDate ? displayDate(order.dueDate) : "No date set", overdue: order.overdue ? "Yes" : "No", open: order.openAtEnd ? "Yes" : "No",
+        actions: order.actions.join("; "), created: displayDate(order.createdAt, true), requiresTest: order.requiresTest ? "Yes" : "No", testResult: order.testResult ?? "",
+        completed: displayDate(order.completedAt, true),
+      })),
+    );
+    sheet(
+      "Work order progress",
+      [
+        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 36 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 28 },
+        { header: "Date and time", key: "at", width: 18 }, { header: "From", key: "from", width: 20 }, { header: "To", key: "to", width: 20 },
+        { header: "Note", key: "note", width: 44 }, { header: "By", key: "by", width: 22 }, { header: "During this week", key: "inWeek", width: 12 },
+      ],
+      details.workOrders.flatMap((order) => order.history.map((step) => ({
+        ref: order.ref, title: order.title, tag: order.tag, itemName: order.itemName, at: displayDate(step.at, true), from: step.from ?? "Created", to: step.to, note: step.note ?? "", by: step.by, inWeek: step.inWeek ? "Yes" : "No",
+      }))),
+    );
+  } else {
+    notRecorded("Asset details");
+    sheet(
+      "Issues",
+      [
+        { header: "Issue", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
+        { header: "Types", key: "types", width: 28 }, { header: "First noticed", key: "first", width: 14 }, { header: "Age at report (days)", key: "ageDays", width: 12, numeric: true },
+        { header: "Affected", key: "affected", width: 10, numeric: true }, { header: "Outstanding", key: "outstanding", width: 12, numeric: true },
+      ],
+      report.issues.map((issue) => ({ ...issue, types: issue.types.join(", "), first: displayDate(issue.firstIdentified) })),
+    );
+    notRecorded("Issue history");
+    sheet(
+      "Work orders",
+      [
+        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
+        { header: "Priority", key: "priority", width: 12 }, { header: "Status", key: "status", width: 22 }, { header: "Waiting on", key: "holdReason", width: 34 },
+        { header: "Owner", key: "owner", width: 22 }, { header: "Due", key: "due", width: 14 }, { header: "Overdue at report", key: "overdue", width: 12 },
+      ],
+      report.workOrders.map((order) => ({ ...order, owner: order.owner ?? "Not assigned", due: order.dueDate ? displayDate(order.dueDate) : "No date set", overdue: order.overdue ? "Yes" : "No" })),
+    );
+    notRecorded("Work order progress");
+  }
   sheet(
     "Activity",
     [

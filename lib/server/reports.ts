@@ -9,6 +9,7 @@ import { getWeek, type WeekRow, type WeekView } from "./inspections";
 import { requireLabRead } from "./inventory";
 import { latestAssessments } from "./assessments";
 import { activityBetween, addDays, issuesOpenAsOf, workOrdersOpenAsOf, type ActivityLine, type OpenIssue, type OpenOrder } from "./asof";
+import type { ReportDetails } from "./report-details";
 
 export type ChecklistItem = { key: string; text: string; required: boolean };
 export type ChecklistAnswer = ChecklistItem & {
@@ -56,6 +57,11 @@ export type WeekReport = {
    * and nothing is put in its place. Reports stored before this was added have none.
    */
   assessments?: AssessmentLine[];
+  /**
+   * The fuller record kept for the Excel file: item details, and every issue and work order of the week with its
+   * history. Gathered only when the week is submitted (see report-details.ts); previews and reports stored earlier have none.
+   */
+  details?: ReportDetails;
   noIncidentsDeclared: boolean;
   checklist: { templateId: string; name: string; version: number; items: ChecklistAnswer[] } | null;
   summary: { status: "GOOD" | "WATCH" | "CRITICAL" | "UNAVAILABLE"; headline: string; attention: string[] };
