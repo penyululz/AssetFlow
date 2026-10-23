@@ -6,17 +6,24 @@ All names and records in the pictures are made up: test sites such as "Fixture N
 
 Some older pictures have a small round "N" or "Compiling" badge in the bottom-left corner. That badge came from the developer preview they were taken in; it is not part of the program. In some full-page pictures the sidebar stops partway down. That is how a full-page capture draws a sidebar fixed to the window; on screen it runs the full height.
 
-## The whole process in one picture
+## Layers for Photoshop (`layers/`)
 
-`00-design-process-overview.png` puts the five steps side by side, from the black-and-white mock layout to the final version, with a short note under each. It is 3600 × 1744 pixels, sharp enough to print across the width of an A4 page in a report.
+The design-process page, from the black-and-white mock layout to the final version in five steps, is split into 43 pieces. Each piece is its own PNG with a see-through background: the background, title, subtitle, logo, lines, and for each step its number, label, title, top picture, bottom picture, notes and arrow. The files are numbered from the back layer to the front.
 
-| Step | Shown in the overview |
+There are two sets of the same 43 pieces:
+
+- **`layers/full-size/`**: every file is 3600 × 1738 pixels with the piece in its place. In Photoshop, use **File → Scripts → Load Files into Stack** and pick them all: they line up into the full design, one layer per file, ready to move, hide or restyle.
+- **`layers/cut-out/`**: every file is cut to the piece's own size, for placing pieces one at a time in your own layout.
+
+Pieces are drawn at twice screen size, so they stay sharp in print. The full-size screenshots behind the small pictures are the numbered files below.
+
+| Step | Pictures used |
 |---|---|
-| 1. Prototype: black-and-white mock layout | Pictures 04 and 05 |
-| 2. Brand and style | Pictures 06 and 08 |
-| 3. Redesign built | Pictures 09 and 10 |
-| 4. AssetFlow and tickets | Pictures 13 and 16 |
-| 5. Final version | Pictures 19 and 18 |
+| 1. Prototype: black-and-white mock layout | 04 and 05 |
+| 2. Brand and style | 06 and 08 |
+| 3. Redesign built | 09 and 10 |
+| 4. AssetFlow and tickets | 13 and 16 |
+| 5. Final version | 19 and 18 |
 
 ## 1. Where it started (10 October 2026)
 
