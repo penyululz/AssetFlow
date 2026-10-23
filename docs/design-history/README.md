@@ -6,6 +6,18 @@ All names and records in the pictures are made up: test sites such as "Fixture N
 
 Some older pictures have a small round "N" or "Compiling" badge in the bottom-left corner. That badge came from the developer preview they were taken in; it is not part of the program. In some full-page pictures the sidebar stops partway down. That is how a full-page capture draws a sidebar fixed to the window; on screen it runs the full height.
 
+## The whole process in one picture
+
+`00-design-process-overview.png` puts the five steps side by side, from the black-and-white mock layout to the final version, with a short note under each. It is 3600 × 1744 pixels, sharp enough to print across the width of an A4 page in a report.
+
+| Step | Shown in the overview |
+|---|---|
+| 1. Prototype: black-and-white mock layout | Pictures 04 and 05 |
+| 2. Brand and style | Pictures 06 and 08 |
+| 3. Redesign built | Pictures 09 and 10 |
+| 4. AssetFlow and tickets | Pictures 13 and 16 |
+| 5. Final version | Pictures 19 and 18 |
+
 ## 1. Where it started (10 October 2026)
 
 The program was still called "Asset Management". It had a blue accent, yellow tag labels and a first version of the grouped sidebar.
@@ -24,8 +36,8 @@ No mock-up or prototype pictures were made at the time: the redesign went straig
 
 | Picture | What it shows |
 |---|---|
-| `04-mockup-home-wireframe.png` | Home layout in greys: sidebar in groups, one find field, Add item at the top, totals as a quiet strip, this week's inspections first |
-| `05-mockup-inventory-wireframe.png` | Inventory layout in greys: filters as one toolbar, then a full-width table |
+| `04-mockup-home-wireframe.png` | Home layout in black and white: sidebar in groups, one find field, Add item at the top, totals as a quiet strip, this week's inspections first |
+| `05-mockup-inventory-wireframe.png` | Inventory layout in black and white: filters as one toolbar, then a full-width table |
 
 ## 3. The brand (12 October 2026)
 
