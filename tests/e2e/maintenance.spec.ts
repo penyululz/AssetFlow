@@ -19,6 +19,8 @@ test("the menu reads as numbered steps (set up, add items, keep them working, mo
   // The group headings are decorative (hidden from screen readers), and on a phone the sidebar itself is folded away,
   // so the menu is read from the page's markup rather than from what is visible.
   const headings = page.locator('nav[aria-label="Main"] .nav-heading');
+  // Background work is not in the menu; its page still opens from where work is started.
+  await expect(page.locator('nav[aria-label="Main"] a[href="/jobs"]')).toHaveCount(0);
   await expect(headings).toHaveText([/^1\s*Set up where things are$/, /^2\s*Add your items$/, /^3\s*Keep them working$/, /^4\s*Move and lend$/, /^5\s*Records$/]);
 
   await expect(page.locator('nav[aria-label="Main"] a[href="/maintenance"]')).toHaveText(/Needs maintenance/);

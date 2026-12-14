@@ -94,7 +94,7 @@ export function ImportScreen({ job }: { job?: string }) {
           {importing.error && <p className="notice" role="status">{importing.error}</p>}
           {importing.job ? <JobProgress job={importing.job} /> : !importing.error && <div className="skeleton" role="status" aria-busy="true" aria-label="Loading" />}
           {importing.job && <JobCancel job={importing.job} onChanged={() => undefined} />}
-          {importing.job && jobOpen(importing.job) && <p className="muted">You can leave this page. The import carries on, and its result will be here and on the Background work page.</p>}
+          {importing.job && jobOpen(importing.job) && <p className="muted">You can leave this page. The import carries on, and its result will be here and on the <Link href="/jobs">Background work</Link> page.</p>}
           {importing.job && (importing.job.status === "failed" || importing.job.status === "cancelled") && (
             <p className="notice" role="status">
               <Icon name="info" /> What had been imported before it stopped is kept. Importing the same workbook again carries on without repeating anything.

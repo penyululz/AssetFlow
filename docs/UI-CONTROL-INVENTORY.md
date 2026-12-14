@@ -169,6 +169,12 @@ The phone's bottom bar keeps the same four entries (Home, Inventory, Issues, Sit
 
 The group headings now read as numbered steps: 1 Set up where things are, 2 Add your items, 3 Keep them working, 4 Move and lend, 5 Records. Configuration stays unnumbered. No entry was renamed, moved or removed. The page header keeps the short names (Sites and places, Inventory, Maintenance, Movement, Records). Numbers are given after hidden parts are left out, so they never skip.
 
+### Background work and the local footer (14 December 2026, owner's request)
+
+The owner asked for these two to leave the sidebar. This is a removal from the menu at the owner's explicit request, not a move.
+- **Background work.** The menu entry (and so its command-palette entry) is gone. The `/jobs` page, its route and every control on it are kept, because the finished monthly Excel is downloaded there. It is reached from the "Open it" link of the export notice on the Reports period screen, from the Import page's note (its "Background work" words are now a link, added for this), or by address.
+- **Local workspace footer.** On this computer's own workspace the footer showed only "Local workspace" and "Local — this computer", with no control in it. It is no longer drawn there. With accounts, the name, role and Sign out are unchanged.
+
 ## 5c. IT-only fields (14 December 2026, owner's request)
 
 IP address, AnyDesk ID and the computer specifications (and Add computer specifications) are still in Add item and Edit item, and IP address and AnyDesk ID are still columns in Add multiple. They are now drawn only for IT equipment (`showsItFields` in `lib/client/item-kind.ts`):

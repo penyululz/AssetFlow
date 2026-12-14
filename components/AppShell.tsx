@@ -256,7 +256,8 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       entries: [
         { href: "/reports", label: "Reports", icon: "file" },
         { href: "/licences", label: "Licences", icon: "key" },
-        { href: "/jobs", label: "Background work", icon: "clock" },
+        // Background work (/jobs) is not in the menu (owner's request, 14 Dec 2026). It opens from where work is started:
+        // the "Open it" link after a monthly export, and the Import page.
       ],
     },
   ];
@@ -289,6 +290,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   // Where the person is, for the header: the group and the screen, taken from the same list the sidebar draws.
   const here = (() => {
     if (pathname === "/notifications") return { group: "Records", page: "Notifications" };
+    if (pathname === "/jobs") return { group: "Records", page: "Background work" };
     for (const group of navGroups) {
       const entry = group.entries.find((candidate) => isCurrentPath(candidate.href));
       if (entry) return { group: group.crumb ?? group.heading ?? "", page: pathname.startsWith("/inventory/") ? "Inventory › Asset" : entry.label };
@@ -490,13 +492,16 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
               </button>
             </li>
           </ul>
-          <div className="nav-user">
-            <span className="nav-user-name">{user.name}</span>
-            <span className="nav-user-role">{user.localWorkspace ? "Local — this computer" : user.role}</span>
-            {!user.localWorkspace && <button type="button" className="button quiet" onClick={signOut}>
-              Sign out
-            </button>}
-          </div>
+          {/* Who is signed in, and Sign out. On this computer's own workspace nobody signs in, so there is nothing to show. */}
+          {!user.localWorkspace && (
+            <div className="nav-user">
+              <span className="nav-user-name">{user.name}</span>
+              <span className="nav-user-role">{user.role}</span>
+              <button type="button" className="button quiet" onClick={signOut}>
+                Sign out
+              </button>
+            </div>
+          )}
         </nav>
         <dialog className="drawer" ref={drawerRef} aria-label="Menu" data-testid="drawer" onClick={(event) => event.target === event.currentTarget && drawerRef.current?.close()}>
           <div className="drawer-body">
@@ -521,13 +526,15 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
                 </Fragment>
               ))}
             </ul>
-            <div className="drawer-user">
-              <span className="nav-user-name">{user.name}</span>
-              <span className="nav-user-role">{user.localWorkspace ? "Local — this computer" : user.role}</span>
-              {!user.localWorkspace && <button type="button" className="button" onClick={signOut}>
-                Sign out
-              </button>}
-            </div>
+            {!user.localWorkspace && (
+              <div className="drawer-user">
+                <span className="nav-user-name">{user.name}</span>
+                <span className="nav-user-role">{user.role}</span>
+                <button type="button" className="button" onClick={signOut}>
+                  Sign out
+                </button>
+              </div>
+            )}
           </div>
         </dialog>
         <div className="shell-main">
