@@ -1,6 +1,6 @@
 /** Assessment extras: evidence attached to an assessment, one finding for many items, and the assessment in the weekly report. */
 import { mkdtempSync, rmSync } from "node:fs";
-import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
+import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";

@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
+import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
 import { reportToExcel, reportToPdf, safeCell } from "@/lib/server/export";
 import { buildWeekReport, getRevision } from "@/lib/server/reports";
 import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";

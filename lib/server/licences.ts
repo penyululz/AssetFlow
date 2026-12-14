@@ -12,7 +12,6 @@ export const LICENCE_FACETS = [
   "lifecycle_status", "entitlement_type", "allocation_basis", "commercial_model", "term_type",
   "billing_frequency", "plan_scope", "acquisition_channel", "license_family", "program_tags",
 ] as const;
-export type LicenceFacet = (typeof LICENCE_FACETS)[number];
 export const MULTI_FACETS: readonly string[] = ["program_tags"];
 export const ACTIVE_STATUS = "lifecycle_status.active";
 /** The reference-data field that holds a facet's choices. */

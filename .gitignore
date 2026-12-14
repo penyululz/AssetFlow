@@ -16,7 +16,6 @@ release/
 .verify-output.txt
 .files/
 engine-dist/
-dist/
 desktop/node_modules/
 .team/
 .google/

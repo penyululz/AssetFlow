@@ -3,7 +3,7 @@
  * N03 and N09 are in checkouts.test.ts; N01, N02 and N04 are in tests/unit/save-hook.test.ts.
  */
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
+import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
 import type { Assessment } from "@/lib/server/assessments";
 import type { Actor } from "@/lib/server/auth";
 import { reconcile } from "@/lib/server/backlog";

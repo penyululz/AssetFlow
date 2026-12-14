@@ -196,15 +196,6 @@ export async function getTicket(tx: Tx, actor: Actor, id: string): Promise<Ticke
   return found;
 }
 
-/** Checks a device's held IDs in one query, using the same visibility rule as ticket lists and details. */
-export async function visibleTicketIds(tx: Tx, actor: Actor, ids: string[]): Promise<string[]> {
-  if (ids.length === 0) return [];
-  const sites = await supportSites(tx, actor);
-  return rows<{ id: string }>(
-    await tx.execute(sql`select t.id from tickets t where t.id in (${uuids(ids)}) and ${visibleSql(actor, sites)}`),
-  ).map((ticket) => ticket.id);
-}
-
 export type TicketComment = { id: string; author: string; authorId: string; body: string; internal: boolean; at: string; attachments: TicketFile[] };
 export type TicketFile = { id: string; fileId: string; name: string; mime: string; size: number; internal: boolean };
 export type TicketEvent = { id: number; kind: string; actor: string; at: string; note: string | null; detail: Record<string, unknown> | null; internal: boolean };
@@ -223,7 +214,7 @@ export type TicketLink = {
 const CONVERSATION_PAGE = 50;
 
 /** A page of the conversation, oldest first. Internal notes are left out unless the person handles the ticket. */
-export async function ticketConversation(tx: Tx, actor: Actor, ticket: Ticket, after?: string): Promise<{ comments: TicketComment[]; nextCursor: string | null }> {
+export async function ticketConversation(tx: Tx, ticket: Ticket, after?: string): Promise<{ comments: TicketComment[]; nextCursor: string | null }> {
   const hide = ticket.canSupport ? sql`` : sql`and not m.internal`;
   const offset = Math.max(Number.parseInt(after ?? "0", 10) || 0, 0);
   const found = rows<Omit<TicketComment, "attachments">>(
@@ -275,7 +266,7 @@ export async function ticketDetail(tx: Tx, actor: Actor, id: string) {
       )
     : [];
   const files = (await ticketFiles(tx, ticket, sql`x.comment_id is null`)).map(({ commentId: _commentId, ...file }) => file);
-  return { ticket, files, links, events, conversation: await ticketConversation(tx, actor, ticket) };
+  return { ticket, files, links, events, conversation: await ticketConversation(tx, ticket) };
 }
 
 export type TicketOptions = {

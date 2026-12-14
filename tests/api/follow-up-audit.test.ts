@@ -3,7 +3,7 @@
  * Races are made deterministic by holding a row lock from a second connection while the request runs.
  */
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
+import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
 import { changePassword, hashPassword, signIn, type Actor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
 import { issueSummary, listIssues, page } from "@/lib/server/issues";

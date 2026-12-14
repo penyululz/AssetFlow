@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { packBackup } from "../lib/server/backup-pack";
+import { BACKUP_FILE_EXTENSION, packBackup } from "../lib/server/backup-pack";
 import {
   accessToken, backupFolder, backupNowAsked, BACKUPS_KEPT, clearBackupNow, GoogleLinkLost, readClient, readLink, readStatus,
   trimDriveBackups, unseal, uploadFile, writeLink, writeStatus, type Fetch,
@@ -81,13 +81,13 @@ export async function autoBackupTick(deps: AutoBackupDeps): Promise<{ made?: str
   // After a failed upload, wait an hour, unless a new backup was just made.
   if (!result.made && ago(now, status.lastErrorAt) < HOUR) return result;
 
-  const locked = path.join(os.tmpdir(), `assetflow-upload-${process.pid}-${Date.now()}.afbackup`);
+  const locked = path.join(os.tmpdir(), `assetflow-upload-${process.pid}-${Date.now()}${BACKUP_FILE_EXTENSION}`);
   try {
     await packBackup(latest, locked, unseal(link.password));
     const token = await accessToken(fetcher, client, link);
     const folderId = await backupFolder(fetcher, token, link.folderId);
     if (folderId !== link.folderId) writeLink({ ...link, folderId });
-    const name = `AssetFlow backup ${path.basename(latest).slice(AUTOMATIC_PREFIX.length)}.afbackup`;
+    const name = `AssetFlow backup ${path.basename(latest).slice(AUTOMATIC_PREFIX.length)}${BACKUP_FILE_EXTENSION}`;
     await uploadFile(fetcher, token, folderId, locked, name);
     await trimDriveBackups(fetcher, token, folderId);
     writeStatus({ lastUploadAt: now.toISOString(), lastUploadName: name, lastUploadEmail: link.email, uploadPending: undefined, lastError: undefined, lastErrorAt: undefined });
