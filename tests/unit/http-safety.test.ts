@@ -5,7 +5,7 @@ const incoming = vi.hoisted(() => ({ host: "127.0.0.1:3100" }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: incoming.host }), cookies: async () => ({ get: () => undefined }) }));
 vi.mock("@/lib/server/db", () => ({ getDb: () => ({}) }));
 
-beforeEach(() => { vi.stubEnv("AM_MODE", "local"); vi.stubEnv("AM_REQUIRE_LOGIN", "0"); incoming.host = "127.0.0.1:3100"; });
+beforeEach(() => { vi.stubEnv("AM_REQUIRE_LOGIN", "0"); incoming.host = "127.0.0.1:3100"; });
 afterEach(() => vi.unstubAllEnvs());
 
 describe("the local workspace's request boundary", () => {
@@ -34,7 +34,7 @@ describe("the local workspace's request boundary", () => {
   });
 
   test("keeps configured account workspaces reachable by their own hostname", async () => {
-    vi.stubEnv("AM_MODE", "cloud");
+    vi.stubEnv("AM_REQUIRE_LOGIN", "1");
     incoming.host = "team.example.org";
     const response = await publicRoute(new Request("https://team.example.org/api/setup", { method: "POST", headers: { origin: "https://team.example.org" } }), async () => ({ ok: true }));
     expect(response.status).toBe(200);

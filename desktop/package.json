@@ -1,7 +1,7 @@
 {
   "name": "asset-management-desktop",
   "productName": "AssetFlow",
-  "version": "3.1.1",
+  "version": "3.2.0",
   "description": "AssetFlow: assets, weekly checks and reports, on one computer",
   "author": "AssetFlow contributors",
   "license": "MIT",
@@ -20,7 +20,7 @@
     "appId": "org.assetmanagement.desktop",
     "productName": "AssetFlow",
     "directories": { "output": "../dist/installer", "buildResources": "build" },
-    "files": ["standalone.mjs", "ui/starting.html", "package.json"],
+    "files": ["standalone.mjs", "ui/starting.html", "ui/password.html", "ui/password.js", "ui/password-preload.cjs", "package.json"],
     "extraResources": [{ "from": "../dist/stage", "to": ".", "filter": ["app/**/*"] }],
     "win": { "icon": "build/icon.ico", "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {

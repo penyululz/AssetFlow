@@ -5,7 +5,7 @@
  * The core of the app (sites, places, inventory, inspections, issues and work orders, reports) cannot be hidden.
  */
 export const OPTIONAL_PARTS = [
-  { key: "tickets", label: "Tickets", href: "/tickets", hint: "Support requests raised by staff or by a team workspace." },
+  { key: "tickets", label: "Tickets", href: "/tickets", hint: "Support requests raised by staff." },
   { key: "transfers", label: "Transfers", href: "/transfers", hint: "Moving items between sites." },
   { key: "checkouts", label: "Checkouts", href: "/checkouts", hint: "Lending equipment to people." },
   { key: "procurement", label: "Procurement", href: "/purchases", hint: "Purchase requests and deliveries." },

@@ -4,8 +4,8 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue } from "../errors";
 import { getItemRow, type ItemRow } from "../inventory";
+import { UUID } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const cleanNote = (value: unknown) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 300) || null : null);
 
 export type MoveInput = { itemId: string; quantity: number; note: string | null };

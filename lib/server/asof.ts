@@ -15,16 +15,16 @@
  */
 import { sql, type SQL } from "drizzle-orm";
 import { NEEDS_REASON, TERMINAL, COMPLETED } from "@/lib/domain/work-status";
+import { timeZone } from "@/lib/domain/zone";
 import { rows, type Tx } from "./db";
 
-export const ZONE = "Asia/Kuala_Lumpur";
 const DAY = 86_400_000;
-const localDate = (column: string) => sql.raw(`to_char((${column} at time zone '${ZONE}')::date, 'YYYY-MM-DD')`);
-const onOrBefore = (column: string, date: string) => sql`(${sql.raw(column)} at time zone ${ZONE})::date <= ${date}::date`;
+const localDate = (column: string) => sql`to_char((${sql.raw(column)} at time zone ${timeZone()})::date, 'YYYY-MM-DD')`;
+const onOrBefore = (column: string, date: string) => sql`(${sql.raw(column)} at time zone ${timeZone()})::date <= ${date}::date`;
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 export const addDays = (date: string, count: number) => new Date(Date.parse(`${date}T00:00:00Z`) + count * DAY).toISOString().slice(0, 10);
 /** The instant a calendar day ends in the reporting time zone. */
-export const endOfDay = (date: string) => sql`((${date}::date + 1)::timestamp at time zone ${ZONE})`;
+export const endOfDay = (date: string) => sql`((${date}::date + 1)::timestamp at time zone ${timeZone()})`;
 /** True when the item (an SQL expression for its id) was in the lab at the end of that day. */
 export const inLabAtEndOf = (item: SQL, labId: string, date: string) => sql`exists (
   select 1 from item_state_history h where h.item_id = ${item} and h.lab_id = ${labId}
@@ -133,7 +133,7 @@ export async function workOrdersOpenAsOf(tx: Tx, labId: string, asOf: string): P
  * later does not move its past with it.
  */
 export async function activityBetween(tx: Tx, labId: string, from: string, to: string): Promise<ActivityLine[]> {
-  const inRange = (column: string) => sql`(${sql.raw(column)} at time zone ${ZONE})::date between ${from}::date and ${to}::date`;
+  const inRange = (column: string) => sql`(${sql.raw(column)} at time zone ${timeZone()})::date between ${from}::date and ${to}::date`;
   const issueEvents = rows<{ kind: string; quantity: number | null; note: string | null; on: string; by: string; at: string; ref: string; tag: string; itemName: string; summary: string; affected: number; firstIdentified: string }>(
     await tx.execute(sql`
       select e.kind, e.quantity, e.note, ${localDate("e.at")} as "on", u.name as by, to_char(e.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') as at,

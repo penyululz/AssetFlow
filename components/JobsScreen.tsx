@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
 import { saveFailureText, useSaveSettled } from "@/lib/client/save";
-import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { useForm } from "./useForm";
 
@@ -100,7 +99,6 @@ export function JobCancel({ job, onChanged }: { job: Job; onChanged: () => void 
 
 /** The list of background work: imports and exports that are going or have finished. */
 export function JobsScreen() {
-  const shell = useShell();
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {

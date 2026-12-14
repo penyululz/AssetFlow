@@ -1,3 +1,5 @@
+> **ABANDONED (14 December 2026).** The owner chose to remove the team workspace completely: no hosted workspace, no pairing, no sync, no email queue. This plan is kept for history only. Automatic backups now go to each computer's own Google Drive instead (`docs/GOOGLE-DRIVE.md`).
+
 # AssetFlow: fully functional offline app, with optional cloud sharing
 
 Prepared 12 October 2026. This is an implementation plan, not a record of completed changes.

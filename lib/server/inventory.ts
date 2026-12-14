@@ -6,6 +6,7 @@ import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 import { forbidden, notFound } from "./errors";
+import { iso } from "./query-helpers";
 
 /** One inventory row as every screen and every write result shows it. */
 export type ItemRow = {
@@ -64,8 +65,6 @@ export type ItemRow = {
   wholeSite: boolean;
 };
 
-const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
-
 const itemColumns = sql`
   i.id, i.tag, n.name, i.lab_id as "labId", l.code as "labCode", l.name as "labName",
   i.kind, i.tracking, i.quantity, i.stock_unit as "stockUnit", i.model, i.location, i.serial,
@@ -92,13 +91,21 @@ const itemColumns = sql`
     select jsonb_build_object('id', i.place_id, 'path', string_agg(up.name, ' › ' order by up.depth desc), 'storage', coalesce(bool_or(t.seed_key = 'location_type.store_room'), false))
     from up left join ref_options t on t.id = up.type_id) end as place,
   i.whole_site as "wholeSite"`;
-const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
-  left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id
-  left join lateral (
+const latestAssessment = sql`left join lateral (
     -- the latest applicable assessment: assessment time, then when it was recorded, then id, so ties always fall the same way
     select a.id, a.assessed_at, a.assessed_quantity, a.pool_revision from assessments a where a.item_id = i.id and a.superseded_at is null
     order by a.assessed_at desc, a.created_at desc, a.id desc limit 1
   ) la on true`;
+const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
+  left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id
+  ${latestAssessment}`;
+/**
+ * Just enough to filter, count and order a list. The latest assessment is looked up only when a filter asks
+ * about it: looking it up for every item before keeping one page was most of the time a list took.
+ */
+const pickJoins = (withLatest: boolean) => sql`from items i join item_names n on n.id = i.name_id
+  left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id
+  ${withLatest ? latestAssessment : sql``}`;
 
 const terminalWork = sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `);
 /** An item needs maintenance while something about it is still open: the Maintenance page lists these. */
@@ -197,15 +204,31 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery)
   const q = query.q?.trim();
   if (q) {
     const pattern = likePattern(q);
-    filters.push(sql`(n.name ilike ${pattern} or i.tag ilike ${pattern} or i.serial ilike ${pattern}
-      or i.model ilike ${pattern} or i.ip_address ilike ${pattern} or i.anydesk_id ilike ${pattern})`);
+    if (q.length >= 3) {
+      // One lookup per field, so each uses its own search index (migration 0031). Joined by "or" in a single
+      // lookup, the database judges five index reads dearer than reading every item, and reads every item.
+      const field = (column: string) => sql`select s.id from items s where ${sql.raw(`s.${column}`)} ilike ${pattern}`;
+      filters.push(sql`i.id in (
+        ${sql.join(["tag", "serial", "model", "ip_address", "anydesk_id"].map(field), sql` union all `)}
+        union all select s.id from items s where s.name_id in (select m.id from item_names m where m.name ilike ${pattern}))`);
+    } else {
+      // The search indexes work on three letters at a time, so one or two letters are looked for in one pass.
+      filters.push(sql`(n.name ilike ${pattern} or i.tag ilike ${pattern} or i.serial ilike ${pattern}
+        or i.model ilike ${pattern} or i.ip_address ilike ${pattern} or i.anydesk_id ilike ${pattern})`);
+    }
   }
   const where = sql.join(filters, sql` and `);
-  const total = Number(rows<{ n: string }>(await db.execute(sql`select count(*) as n ${itemJoins} where ${where}`))[0]?.n ?? 0);
+  const withLatest = Boolean(
+    query.needsMaintenance || query.conditions?.length || query.physicalConditions?.length || query.issueTypes?.length || query.actions?.length,
+  );
+  const order = ORDER[query.sort ?? "newest"];
+  const total = Number(rows<{ n: string }>(await db.execute(sql`select count(*) as n ${pickJoins(withLatest)} where ${where}`))[0]?.n ?? 0);
+  // The page is chosen first, by id, and only its rows get their full details.
   const items = rows<ItemRow>(
     await db.execute(sql`
-      select ${itemColumns} ${itemJoins} where ${where}
-      order by ${ORDER[query.sort ?? "newest"]} limit ${limit} offset ${offset}`),
+      select ${itemColumns} ${itemJoins}
+      where i.id in (select i.id ${pickJoins(withLatest)} where ${where} order by ${order} limit ${limit} offset ${offset})
+      order by ${order}`),
   );
   const nextCursor = offset + items.length < total ? String(offset + items.length) : null;
   return { items, nextCursor, total, changeCursor };

@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, read } from "@/lib/client/api";
+import { read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import { todayIn } from "@/lib/domain/weeks";
-import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
+import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { Checkout, CheckoutRequest } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";

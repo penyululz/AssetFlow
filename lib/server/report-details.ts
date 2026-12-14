@@ -17,8 +17,10 @@ import { sql } from "drizzle-orm";
 import { TERMINAL } from "@/lib/domain/work-status";
 import { fieldsFor, type CustomField, type FieldKind } from "./custom-fields";
 import { rows, type Tx } from "./db";
-import { addDays, endOfDay, issuesOpenAsOf, outstandingAfter, workOrdersOpenAsOf, ZONE } from "./asof";
+import { addDays, endOfDay, issuesOpenAsOf, outstandingAfter, workOrdersOpenAsOf } from "./asof";
+import { timeZone } from "@/lib/domain/zone";
 import type { WeekReport } from "./reports";
+import { iso } from "./query-helpers";
 
 export type ItemRecord = {
   itemId: string;
@@ -98,9 +100,8 @@ export type WorkOrderRecord = {
 
 export type ReportDetails = { items: ItemRecord[]; issues: IssueRecord[]; workOrders: WorkOrderRecord[] };
 
-const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
-const onOrBefore = (column: string, date: string) => sql`(${sql.raw(column)} at time zone ${ZONE})::date <= ${date}::date`;
-const localDay = (value: string) => new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value));
+const onOrBefore = (column: string, date: string) => sql`(${sql.raw(column)} at time zone ${timeZone()})::date <= ${date}::date`;
+const localDay = (value: string) => new Intl.DateTimeFormat("en-CA", { timeZone: timeZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value));
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 const uuids = (ids: string[]) => sql`(${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`;
 const numbers = (refs: Iterable<string>, prefix: string) => [...new Set([...refs].map((ref) => new RegExp(`^${prefix}-(\\d+)$`).exec(ref)?.[1]).filter((value): value is string => Boolean(value)).map(Number))];

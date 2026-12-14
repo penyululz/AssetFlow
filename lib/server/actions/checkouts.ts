@@ -11,9 +11,8 @@ import { checkedOutUnits, listCheckouts, listRequests, type Checkout, type Check
 import { rows, type Tx } from "../db";
 import { conflict, forbidden, notFound, validation, type Issue as FieldIssue } from "../errors";
 import { requireLabRead } from "../inventory";
+import { isUuid } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const blank = (value: unknown) => value == null || value === "";
 const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);
 const stale = (what: string) => conflict("VERSION_CONFLICT", `Someone else changed this ${what}. Review the latest version before saving again.`);

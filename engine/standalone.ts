@@ -12,6 +12,10 @@
  *   standalone-backup <folder> a backup of the records and uploaded files into a new folder, while it runs.
  *   standalone-restore <folder> puts a backup in place of the records. What was there is kept beside it,
  *                              under another name, and is put back if the restore does not succeed.
+ *   standalone-unlock <file> <folder> unlocks a backup copy downloaded from Google Drive into a new folder,
+ *                              with the backup password read from its input. The folder can then be restored.
+ *
+ * While it runs, `standalone` also makes the daily automatic backup (auto-backup.ts).
  *
  * Other people do not connect to it. They are given what it exports: the week's report and the lists, as
  * Excel or PDF.
@@ -21,6 +25,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import pg from "pg";
+import { unpackBackup } from "../lib/server/backup-pack";
+import { startAutoBackups } from "./auto-backup";
 import { backup, restore, verifyBackup } from "./backup";
 import { init, runApp } from "./cli";
 import { paths, readSettings, writeSettings, type Settings } from "./config";
@@ -108,9 +114,11 @@ export async function runStandalone() {
   say("STATUS Starting AssetFlow");
   const app = runApp(config);
   let stopping = false;
+  let stopBackups = () => undefined as void;
   const stop = (code = 0) => {
     if (stopping) return;
     stopping = true;
+    stopBackups();
     app.kill();
     try {
       stopServer();
@@ -142,6 +150,8 @@ export async function runStandalone() {
     await new Promise((resolve) => setTimeout(resolve, 700));
   }
   say(`READY http://127.0.0.1:${config.ports.app}`);
+  const backupsDir = process.env.AM_BACKUPS_DIR ?? path.join(os.homedir(), "Documents", "Asset Management backups");
+  stopBackups = startAutoBackups({ backupsDir, makeBackup: (folder) => backup(config, loadAdminSecrets(), undefined, folder) });
 }
 
 const need = (): Settings => {
@@ -150,6 +160,17 @@ const need = (): Settings => {
   if (!config) throw new Error("AssetFlow has not been started on this computer yet, so there is nothing here.");
   return config;
 };
+
+/** Unlocks a backup copy from Google Drive into the new `folder`, and checks it as a restore would. */
+export async function standaloneUnlock(file: string, folder: string, password: string) {
+  const done = await unpackBackup(file, folder, password);
+  try {
+    return { ...done, manifest: await verifyBackup(folder) };
+  } catch (error) {
+    rmSync(folder, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 /** A backup into `folder`, which must not exist yet. AssetFlow must be open (its database running). */
 export async function standaloneBackup(folder: string) {

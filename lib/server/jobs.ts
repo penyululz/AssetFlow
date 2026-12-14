@@ -13,6 +13,7 @@ import { sql } from "drizzle-orm";
 import { loadActor, type Actor } from "./auth";
 import { getDb, rows, type Db, type Tx } from "./db";
 import { AppError, conflict, forbidden, notFound, validation } from "./errors";
+import { isUuid, iso } from "./query-helpers";
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export type Job = {
@@ -77,7 +78,6 @@ export function registerJob<P, S>(kind: string, definition: JobKind<P, S>) {
 const kindOf = (kind: string) => kinds.get(kind) as unknown as JobKind | undefined;
 
 const STALE = sql`interval '90 seconds'`;
-const iso = (column: ReturnType<typeof sql>) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
 type Row = Omit<Job, "title" | "file" | "mine"> & { payload: unknown; fileId: string | null; fileName: string | null; ownerId: string };
 const select = sql`
@@ -104,8 +104,6 @@ export async function getJob(tx: Tx, actor: Actor, id: string): Promise<Job> {
 }
 
 // ---- asking for a job, and asking it to stop --------------------------------
-
-const isUuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 export type JobStartInput = { kind: string; payload: unknown };
 export function parseJobStart(payload: unknown): JobStartInput {

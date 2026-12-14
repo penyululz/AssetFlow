@@ -12,6 +12,7 @@ import { requireAdministrator } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict, notFound, pgCode, validation, type Issue } from "./errors";
+import { isUuid } from "./query-helpers";
 
 export const FIELD_KINDS = ["text", "number", "date", "yes_no", "choice"] as const;
 export type FieldKind = (typeof FIELD_KINDS)[number];
@@ -117,8 +118,6 @@ export async function customValues(tx: Tx, productTypeId: string | null, stored:
 }
 
 // ---- managing the fields ----------------------------------------------------
-
-const isUuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 type Body = { label: string; kind: FieldKind; choices: string[]; required: boolean; sortOrder: number };
 function parseBody(source: Record<string, unknown>, issues: Issue[], kindFixed?: FieldKind): Body {

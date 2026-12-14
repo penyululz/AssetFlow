@@ -12,7 +12,6 @@ import { fileBytes, requireFileRead, storeFile, useFileStore, type FileStore } f
 import { homeSummary } from "@/lib/server/home";
 import { listInventory } from "@/lib/server/inventory";
 import { listReference, type RefOption } from "@/lib/server/reference";
-import { deliverOutbox, MAX_EMAIL_ATTEMPTS, type EmailMessage } from "@/lib/server/email";
 import { getTicket, listTickets, ticketAssets, ticketCounts, ticketDetail, ticketOptions, ticketsForWork, type Ticket } from "@/lib/server/tickets";
 import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
@@ -343,10 +342,6 @@ describe("queues, search and what the database itself refuses", () => {
     await expect(t.db.execute(sql`delete from ticket_events where ticket_id = ${made.id}`)).rejects.toThrow();
     await expect(t.db.execute(sql`delete from tickets where id = ${made.id}`)).rejects.toThrow();
   });
-
-  test("a local workspace queues no email", async () => {
-    expect(Number((await t.db.execute(sql`select count(*)::int as n from email_outbox`)).rows[0]?.n)).toBe(0);
-  });
 });
 
 describe("the way back from work to its tickets", () => {
@@ -360,63 +355,6 @@ describe("the way back from work to its tickets", () => {
     expect(await ticketsForWork(t.db, techB, { workOrderIds: [order.id] })).toEqual({});
     expect(await ticketsForWork(t.db, approver, { workOrderIds: [order.id] })).toEqual({});
     expect(await ticketsForWork(t.db, t.admin, {})).toEqual({});
-  });
-});
-
-describe("email alerts in a shared workspace", () => {
-  const cloud = async <R>(run: () => Promise<R>): Promise<R> => {
-    process.env.AM_MODE = "cloud";
-    try {
-      return await run();
-    } finally {
-      delete process.env.AM_MODE;
-    }
-  };
-  const queued = async (userId: string) =>
-    (await t.db.execute(sql`select subject, body, status, attempts from email_outbox where user_id = ${userId} order by created_at, id`)).rows as { subject: string; body: string; status: string; attempts: number }[];
-
-  test("a reply queues one email for the requester however often the save is sent; an internal note queues none and its words go nowhere", async () => {
-    const made = (await raise(alice, { labId: labA })).ticket;
-    const before = (await queued(alice.id)).length;
-    const requestId = randomUUID();
-    await cloud(async () => {
-      await mutate(t.db, techA, "ticket.comment", { ticketId: made.id, body: "We will be there at two." }, requestId);
-      await mutate(t.db, techA, "ticket.comment", { ticketId: made.id, body: "We will be there at two." }, requestId);
-      await mutate(t.db, techA, "ticket.comment", { ticketId: made.id, body: "Secret: the unit is under recall.", internal: true });
-    });
-    const mine = (await queued(alice.id)).slice(before);
-    expect(mine).toHaveLength(1);
-    expect(mine[0]).toMatchObject({ status: "queued", attempts: 0 });
-    expect(mine[0]!.subject).toContain(made.ref);
-    const everything = JSON.stringify((await t.db.execute(sql`select subject, body from email_outbox`)).rows);
-    expect(everything).not.toContain("recall");
-    // The reply's own words are not in the email either: it points back into the application.
-    expect(everything).not.toContain("at two");
-    expect(mine[0]!.body).toContain("Replies to this email are not read");
-  });
-
-  test("sending marks a message as sent once; a failure is kept and retried; after the last attempt it is given up on, not lost", async () => {
-    await t.db.execute(sql`update email_outbox set status = 'sent', sent_at = now() where status = 'queued'`);
-    const made = (await raise(alice, { labId: labA })).ticket;
-    await cloud(() => mutate(t.db, techA, "ticket.comment", { ticketId: made.id, body: "First." }));
-    const sent: EmailMessage[] = [];
-    const down = { name: "down", send: async () => { throw new Error("connection refused"); } };
-    expect(await deliverOutbox(t.db, down)).toEqual({ sent: 0, retry: 1, failed: 0 });
-    expect((await queued(alice.id)).at(-1)).toMatchObject({ status: "queued", attempts: 1 });
-
-    const up = { name: "up", send: async (message: EmailMessage) => void sent.push(message) };
-    expect(await deliverOutbox(t.db, up)).toEqual({ sent: 1, retry: 0, failed: 0 });
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ to: alice.login });
-    expect(sent[0]!.text).toContain(`/tickets/${made.id}`);
-    // Nothing is left to send, so a second pass sends nothing again.
-    expect(await deliverOutbox(t.db, up)).toEqual({ sent: 0, retry: 0, failed: 0 });
-    expect(sent).toHaveLength(1);
-
-    await cloud(() => mutate(t.db, techA, "ticket.comment", { ticketId: made.id, body: "Second." }));
-    for (let attempt = 1; attempt < MAX_EMAIL_ATTEMPTS; attempt++) expect(await deliverOutbox(t.db, down)).toMatchObject({ retry: 1 });
-    expect(await deliverOutbox(t.db, down)).toEqual({ sent: 0, retry: 0, failed: 1 });
-    expect((await queued(alice.id)).at(-1)).toMatchObject({ status: "failed", attempts: MAX_EMAIL_ATTEMPTS });
   });
 });
 

@@ -251,6 +251,33 @@ A requester's account always sees Tickets. The choice is stored as the `hiddenPa
 
 The problem links in the error summaries of Add item, Edit item and Add multiple (both its first-step and its grid summary) moved into one component, `components/ErrorSummary.tsx`. The markup, ids, test ids and the focus-on-click behaviour are unchanged. The control comparison therefore lists them once, under `ErrorSummary.tsx`, instead of under each panel.
 
+## 5h. Team workspace removed; Google Drive backups and time zone added (14 December 2026, owner's request)
+
+The owner asked to remove the team workspace completely ("Remove it completely", then "Everything team-related"). This is the one place controls were **removed** rather than moved; each was removed on purpose and is listed here.
+
+**Removed**
+
+| Where | Control | Why |
+|---|---|---|
+| Sidebar, Records group | Team workspace (`/team`, local workspace) | Owner's request: no team workspace exists or is planned |
+| Sidebar, Records group | Paired computers (`/devices`, account mode) | Same |
+| Settings | Team workspace card and its link "Connect to a team workspace" | Same |
+| `/team` screen | Every control: the workspace address field and Link, Approve-code steps, Sync now, Send again / Discard for refused changes, New ticket and Reply on the team copy, Unlink | The screen is gone |
+| `/devices` screen | Approve (a pairing code), Revoke (a paired computer) | The screen is gone |
+| Help menu | "Works offline. It connects to a team workspace only if you link one under Settings." | Now "Works offline. Only a linked Google Drive receives backups." |
+
+**Added**
+
+| Where | Control | What it does |
+|---|---|---|
+| Settings, main form | Time zone for dates and reporting weeks (select) | Was the fixed fact "Time zone … This is fixed in this version."; now chosen from the computer's list and saved with Save settings |
+| Settings, Google Drive backups | Client ID, Client secret, Save the sign-in key | Stores the Google sign-in key made once in Google Cloud |
+| Settings, Google Drive backups | Backup password, Backup password again, Sign in with Google | Opens Google's sign-in in the computer's browser; the password locks the Drive copies |
+| Settings, Google Drive backups | Change the sign-in key | Forgets the stored key (only when not linked) |
+| Settings, Google Drive backups | Back up now, Unlink | Asks for a backup within a minute; forgets the link and cancels it at Google |
+| File menu (window) | Unlock a Drive backup… | Unlocks a downloaded `.afbackup` file into a folder for Put a backup back… |
+| Password window (window) | Backup password, Cancel, Unlock | Asked by Unlock a Drive backup… |
+
 ## 6. Preservation boundaries outside the screens
 
 **Desktop File menu** (`desktop/standalone.mjs`, not edited): File › Back up the records…, Put a backup back…, Open the backups folder, Open the records folder, Close AssetFlow (Alt+F4); View › reload, reset zoom, zoom in, zoom out, full screen; Help › version line and the offline note.
@@ -1127,7 +1154,7 @@ Source: `components/ReportsScreen.tsx` · 12 controls
 
 ### Settings `/settings`
 
-Source: `components/SettingsScreen.tsx` · 6 controls
+Source: `components/SettingsScreen.tsx`, `components/GoogleDriveSection.tsx` · 8 rows (the team workspace card was removed, §5h)
 
 - **Placement before:** As in the source: order and grouping of this screen's controls were not changed
 - **Placement now:** Same order and grouping; restyled with the shared tokens, controls, tables, panels and status treatments
@@ -1141,6 +1168,8 @@ Source: `components/SettingsScreen.tsx` · 6 controls
 | 4 | Currency offered first for costs | input:text | `onChange={(event) => set({ defaultCurrency: event.target.value.toUpperCase().slice(0, 3) })}` | always |  | S |
 | 5 | Suggest a due date this many days after equipment is handed out | input:text | `onChange={(event) => set({ checkoutDueDays: event.target.value })}` | always |  | S |
 | 6 | Saving… \| Save settings | button:submit |  | always | `{form.busy}` | S |
+| 7 | Time zone for dates and reporting weeks | select | `onChange={(event) => set({ timeZone: event.target.value })}` | always |  | §5h |
+| 8 | Google Drive backups controls (see §5h) | GoogleDriveSection | `/api/google` | always (administrators) |  | §5h |
 
 ### Stock panel and Transfer dialog
 

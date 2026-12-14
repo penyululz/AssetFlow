@@ -2,6 +2,7 @@
  * Reporting weeks end on Friday. Dates are plain calendar dates (YYYY-MM-DD) in
  * the reporting time zone; no clock time or zone conversion is involved here.
  */
+import { timeZone as currentTimeZone } from "./zone";
 const DAY = 86_400_000;
 const parse = (date: string) => new Date(`${date}T00:00:00Z`);
 const format = (date: Date) => date.toISOString().slice(0, 10);
@@ -25,7 +26,7 @@ export const previousFriday = (friday: string) => format(new Date(parse(friday).
 export const nextFriday = (friday: string) => format(new Date(parse(friday).getTime() + 7 * DAY));
 
 /** Today's calendar date in the reporting time zone. */
-export function todayIn(timeZone = "Asia/Kuala_Lumpur", now = new Date()): string {
+export function todayIn(timeZone = currentTimeZone(), now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 

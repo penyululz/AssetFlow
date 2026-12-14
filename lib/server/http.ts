@@ -2,8 +2,8 @@ import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { actorFromToken, SESSION_ABSOLUTE_DAYS, type Actor } from "./auth";
 import { getDb, type Db } from "./db";
-import { deviceSession, type DeviceSession } from "./devices";
-import { accountsRequired, localWorkspaceActor, workspaceMode } from "./local-workspace";
+import { accountsRequired, localWorkspaceActor } from "./local-workspace";
+import { loadTimeZone } from "./settings";
 import { AppError, errorResponse, forbidden, sessionExpired } from "./errors";
 
 export const SESSION_COOKIE = "lr3_session";
@@ -45,26 +45,15 @@ async function checkOrigin(request: Request) {
   if (!host || originHost !== host) throw forbidden("This request did not come from the AssetFlow page.", "BAD_ORIGIN");
 }
 
-/** The token a paired device sends in place of a session cookie. */
-async function bearer(): Promise<string | undefined> {
-  const sent = (await headers()).get("authorization");
-  return sent && /^Bearer\s+\S+$/i.test(sent) ? sent.replace(/^Bearer\s+/i, "") : undefined;
-}
-
-/** The paired device this request comes from, with its lease, or null when it comes from a browser. */
-export async function currentDevice(db: Db = getDb()): Promise<DeviceSession | null> {
-  if (!accountsRequired()) return null;
-  return deviceSession(db, await bearer());
-}
-
 export async function currentActor(db: Db = getDb()): Promise<Actor | null> {
+  // Every page and request starts here, so the reporting time zone is put in force here, before anything counts
+  // a date, but only after the request has passed the host check: a refused request never reaches the database.
   if (!accountsRequired()) {
     checkLocalHost(await headers());
+    await loadTimeZone(db);
     return localWorkspaceActor(db);
   }
-  // A device signs in with its own token. A token that is wrong or revoked is refused: it never falls back to a cookie.
-  const deviceToken = await bearer();
-  if (deviceToken) return (await deviceSession(db, deviceToken))?.actor ?? null;
+  await loadTimeZone(db);
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   return actorFromToken(db, token);
 }
@@ -145,8 +134,8 @@ export async function setSessionCookie(response: NextResponse, token: string) {
   // The application is reached only from this computer's own window, over 127.0.0.1. The cookie never travels on a network.
   response.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
-    // A shared workspace is reached over the internet and only ever over HTTPS: its cookie is never sent in the clear.
-    secure: workspaceMode() === "cloud",
+    // Only ever served over http on this computer (127.0.0.1), so the cookie cannot be "secure"-only.
+    secure: false,
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_ABSOLUTE_DAYS * 24 * 60 * 60,

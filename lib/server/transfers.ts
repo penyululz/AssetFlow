@@ -3,6 +3,7 @@ import { visibleLabs, type LabRef, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 import { forbidden, notFound } from "./errors";
+import { iso } from "./query-helpers";
 
 export type TransferLine = {
   id: string;
@@ -47,8 +48,6 @@ export type TransferOrder = {
   /** How units that did not arrive were accounted for, oldest first. */
   resolutions: { kind: "returned_to_sender" | "never_dispatched" | "written_off" | "reported_lost"; quantity: number; note: string; lineId: string; actor: string; at: string }[];
 };
-
-const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
 
 async function load(tx: Tx, where: ReturnType<typeof sql>, limit: number | null): Promise<TransferOrder[]> {
   const orders = rows<Omit<TransferOrder, "lines" | "fromLab" | "toLab" | "resolutions"> & { fromId: string; fromCode: string; fromName: string; toId: string; toCode: string; toName: string }>(

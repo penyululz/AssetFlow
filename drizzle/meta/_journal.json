@@ -218,6 +218,27 @@
       "when": 1797229738658,
       "tag": "0030_delete_archived",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797232485224,
+      "tag": "0031_search_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797233908854,
+      "tag": "0032_remove_team_workspace",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797234482776,
+      "tag": "0033_time_zone_setting",
+      "breakpoints": true
     }
   ]
 }

@@ -10,6 +10,7 @@ import { requireLabRead } from "./inventory";
 import { latestAssessments } from "./assessments";
 import { activityBetween, addDays, issuesOpenAsOf, workOrdersOpenAsOf, type ActivityLine, type OpenIssue, type OpenOrder } from "./asof";
 import type { ReportDetails } from "./report-details";
+import { iso } from "./query-helpers";
 
 export type ChecklistItem = { key: string; text: string; required: boolean };
 export type ChecklistAnswer = ChecklistItem & {
@@ -337,7 +338,6 @@ export type RevisionMeta = {
   inspectionStatus: string;
 };
 
-const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
 const metaColumns = sql`
   r.inspection_id as "inspectionId", ins.lab_id as "labId", l.code || ' – ' || l.name as lab, to_char(ins.week_ending, 'YYYY-MM-DD') as "weekEnding",
   l.code as "labCode", r.revision, su.name as "submittedBy", r.submitted_by as "submittedById", ${iso("r.submitted_at")} as "submittedAt",

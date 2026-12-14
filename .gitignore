@@ -19,4 +19,5 @@ engine-dist/
 dist/
 desktop/node_modules/
 .team/
+.google/
 MOVE-MANIFEST.txt

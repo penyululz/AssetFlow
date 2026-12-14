@@ -7,11 +7,12 @@ import type { ItemRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
+import { timeZone } from "@/lib/domain/zone";
 import { AttentionList } from "./NotificationsScreen";
 
-/** Friday that ends the current reporting week, in Malaysia time. */
+/** Friday that ends the current reporting week, in the reporting time zone. */
 function weekEnding(): string {
-  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kuala_Lumpur" }));
+  const now = new Date(new Date().toLocaleString("en-US", { timeZone: timeZone() }));
   now.setDate(now.getDate() + ((5 - now.getDay() + 7) % 7));
   const month = now.toLocaleString("en-GB", { month: "short" });
   return `Fri ${String(now.getDate()).padStart(2, "0")}-${month}-${now.getFullYear()}`;

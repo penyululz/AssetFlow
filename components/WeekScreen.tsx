@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
+import { useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { Condition, ObservedGroup, Presence, WeekRow, WeekView } from "@/lib/client/types";

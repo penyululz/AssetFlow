@@ -74,7 +74,7 @@ export function runApp(config: Settings): ChildProcess {
     // Its output goes where ours goes. Its input is nobody's: whoever started us may be talking to us on ours.
     stdio: ["ignore", "inherit", "inherit"],
     windowsHide: true,
-    env: { ...process.env, AM_MODE: "local", AM_REQUIRE_LOGIN: "0", NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
+    env: { ...process.env, AM_REQUIRE_LOGIN: "0", NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
   });
 }
 
@@ -90,8 +90,15 @@ async function main(command: string | undefined) {
     if (!process.argv[3]) throw new Error("Say which backup folder to restore.");
     const done = await standalone.standaloneRestore(process.argv[3]);
     console.log(`Restored the backup made at ${done.madeAt}.${done.keptDatabase ? ` What was here before is kept as the database ${done.keptDatabase}${done.keptFiles ? ` and the folder ${done.keptFiles}` : ""}.` : ""}`);
+  } else if (command === "standalone-unlock") {
+    if (!process.argv[3] || !process.argv[4]) throw new Error("Say which locked backup file to unlock, and which new folder to unlock it into.");
+    // The password comes on the input, never on the command line, where other programs could read it.
+    let password = "";
+    for await (const chunk of process.stdin) password += String(chunk);
+    const done = await standalone.standaloneUnlock(process.argv[3], process.argv[4], password.replace(/\r?\n$/, ""));
+    console.log(`Unlocked ${done.files} files into ${process.argv[4]}, a backup made at ${done.manifest.madeAt}.`);
   } else {
-    console.log("Usage: standalone | standalone-backup <folder> | standalone-restore <folder>");
+    console.log("Usage: standalone | standalone-backup <folder> | standalone-restore <folder> | standalone-unlock <file> <folder>");
     process.exitCode = 1;
   }
 }

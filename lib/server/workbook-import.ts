@@ -23,6 +23,7 @@
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { normalizeName } from "@/lib/domain/names";
+import { timeZone } from "@/lib/domain/zone";
 import { isDate, isFriday } from "@/lib/domain/weeks";
 import { requireAdministrator } from "./access";
 import type { Actor } from "./auth";
@@ -36,8 +37,8 @@ import type { EnsureWorkResult } from "./actions/import-work";
 import { executeMutation, lookupMutation } from "./mutations";
 import { readWorkbook, type EntryRow, type RegisterRow, type Workbook } from "./workbook";
 import { loadLists, mapRow, productTypeOf, type Lists, type Mapped } from "./workbook-map";
+import { isUuid } from "./query-helpers";
 
-const isUuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const lower = (text: string) => text.toLowerCase();
 /**
  * A room and an item, and its asset ID if it has its own, as one key. Encoded as a list, so "Lab|A" + "B" and
@@ -287,7 +288,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     // Two rooms may be the same lab, but then an item named in both could not be told apart.
     if (new Set(Object.values(rooms)).size !== Object.keys(rooms).length) throw validation([{ path: "rooms", message: "Each room must be a different lab: two rooms cannot be imported into one lab." }]);
     const weeks = Object.fromEntries(Object.entries((source.weeks ?? {}) as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""));
-    const today = rows<{ today: string }>(await tx.execute(sql`select to_char((now() at time zone 'Asia/Kuala_Lumpur')::date, 'YYYY-MM-DD') as today`))[0]!.today;
+    const today = rows<{ today: string }>(await tx.execute(sql`select to_char((now() at time zone ${timeZone()})::date, 'YYYY-MM-DD') as today`))[0]!.today;
     for (const [sheet, date] of Object.entries(weeks)) {
       if (!isDate(date) || !isFriday(date)) throw validation([{ path: "weeks", message: `${sheet}: reporting weeks end on a Friday.` }]);
       if (addDays(date, -6) > today) throw validation([{ path: "weeks", message: `${sheet}: that week has not started yet.` }]);
@@ -305,7 +306,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     const wanted = plan.items.filter((item) => payload.rooms[item.room]);
     const chosen = book.weeks.filter((week) => sheets.has(week.sheet)).sort((a, b) => payload.weeks[a.sheet]!.localeCompare(payload.weeks[b.sheet]!));
     const lists = await loadLists(db);
-    const today = state?.effectiveDate ?? rows<{ today: string }>(await db.execute(sql`select to_char((now() at time zone 'Asia/Kuala_Lumpur')::date, 'YYYY-MM-DD') as today`))[0]!.today;
+    const today = state?.effectiveDate ?? rows<{ today: string }>(await db.execute(sql`select to_char((now() at time zone ${timeZone()})::date, 'YYYY-MM-DD') as today`))[0]!.today;
 
     // The rows of a tab that are about one record, and what each of them reports.
     const rowsOf = (sheet: string, key: string) => chosen.find((week) => week.sheet === sheet)!.rows.filter((row) => payload.rooms[row.room] && plan.tagOf(row) !== null && pairKey(row.room, row.item, plan.tagOf(row)!) === key);

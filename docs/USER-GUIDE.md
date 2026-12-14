@@ -66,9 +66,21 @@ Nobody else connects to the program. They are given files:
 - **The week's report.** Reports, open the submitted week, **Download Excel** or **Download PDF**. The Excel file starts with a **Summary**, then an **Asset_Register** tab and a **WEEK** tab laid out exactly like the workbook you fill in (same columns, same words), then the detail: equipment, **Asset details** (product type, serial number, specifications, IP address, notes and every custom field), issues and their **Issue history**, work orders and their **Work order progress** (every status change, with its date, note and who made it), the week's activity, assessments and the checklist. The issues and work orders tabs list everything that was open at some point in the week, not only what was still open at its end. These details are kept with the report when the week is submitted, so later edits to a record do not change it. Reports submitted before 23 October 2026 do not have them, and their file says "Not recorded in this report". Because it is in the workbook's own layout, it can be imported into another copy of AssetFlow as it is.
 - **A period report.** Reports, Period: any range of weeks for a lab, as Excel or PDF, with a summary across the weeks.
 - **A backup**, when someone needs everything on another computer: see [installing and backing up](INSTALL.md).
+## Backups by themselves, and Google Drive
+
+- **Every day** AssetFlow makes a backup by itself while it is open, in `Documents\Asset Management backups\Automatic`. The newest 14 are kept; backups you make yourself with File → Back up the records… are never removed.
+- **Google Drive (optional).** Under **Settings → Google Drive backups**, sign in with the Google account whose Drive should hold the backups: a personal Gmail or a work account. Each computer signs in with its own account, so each person's backups go to their own Drive. Choose a **backup password** first and write it down: the copies in Drive are locked with it and cannot be opened without it. The copies go to the folder **AssetFlow backups**; the newest 14 are kept there.
+- **Back up now** under Settings makes one within a minute. Settings also shows when the last backup was made and when the last copy reached Drive, and says plainly if something did not work.
+- **Getting a Drive copy back:** download it from Drive, choose **File → Unlock a Drive backup…**, type the backup password, then **File → Put a backup back…** and pick the unlocked folder.
+- The first time, an administrator enters the **Google sign-in key** (made once in Google Cloud; see [Google Drive](GOOGLE-DRIVE.md)).
+
+## Time zone
+
+Dates are shown, and each Friday's week ends, in the organisation's time zone. Malaysia time is the starting value; an administrator can choose another under **Settings → Time zone for dates and reporting weeks**. Reports already submitted keep the dates they were filed with.
+
 ## The screen
 
 - The menu is on the left. The button at its top, beside the name, folds it to icons and back; the choice is remembered.
 - On a wide screen (1920 × 1080 and up) pages use the full width: tables show more columns without scrolling sideways, and panels sit side by side.
-- **File** menu at the top of the window: back up, put a backup back, open the backups folder, open the records folder.
+- **File** menu at the top of the window: back up, put a backup back, unlock a Drive backup, open the backups folder, open the records folder.
 - Closing the window stops the program.

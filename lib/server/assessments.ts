@@ -1,8 +1,10 @@
+import { timeZone } from "@/lib/domain/zone";
 import { sql, type SQL } from "drizzle-orm";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
 import { requireLabRead } from "./inventory";
+import { iso } from "./query-helpers";
 
 export type AssessmentGroup = {
   quantity: number;
@@ -44,8 +46,6 @@ export type Assessment = {
   attachments: Attachment[];
 };
 export type Attachment = { id: string; fileId: string; name: string; mime: string; size: number; caption: string | null; addedBy: string; addedAt: string };
-
-const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
 
 type Row = Omit<Assessment, "groups" | "actions" | "issueTypes" | "workOrders" | "recommendation" | "attachments"> & { labels: Record<string, string>; recommendationNow: string | null };
 
@@ -133,7 +133,7 @@ export async function readAssessment(tx: Tx, id: string): Promise<Assessment> {
 export async function latestAssessments(tx: Tx, itemIds: string[], asOf?: string): Promise<Map<string, Assessment>> {
   const ids = itemIds.filter((id) => /^[0-9a-f-]{36}$/i.test(id));
   if (ids.length === 0) return new Map();
-  const cutoff = asOf ? sql`and (a.assessed_at at time zone 'Asia/Kuala_Lumpur')::date <= ${asOf}::date` : sql``;
+  const cutoff = asOf ? sql`and (a.assessed_at at time zone ${timeZone()})::date <= ${asOf}::date` : sql``;
   const picked = rows<{ id: string }>(
     await tx.execute(sql`
       select distinct on (a.item_id) a.id from assessments a

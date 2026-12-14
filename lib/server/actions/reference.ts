@@ -6,9 +6,8 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue } from "../errors";
 import { getOption, PARENT_FIELD, type RefOption } from "../reference";
+import { isUuid } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const clean = (value: unknown, max: number) => (typeof value === "string" ? tidyName(value).slice(0, max) : "");
 
 /** A parent must be an active choice in the field one level up; fields without a hierarchy take no parent. */

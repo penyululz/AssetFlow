@@ -1,5 +1,6 @@
 "use client";
 
+import { setTimeZone } from "@/lib/domain/zone";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -46,6 +47,8 @@ const timeOf = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-di
 
 export function AppShell({ summary: initial, children }: { summary: HomeSummary; children: ReactNode }) {
   const [summary, setSummary] = useState(initial);
+  // Dates on every screen are shown, and weeks counted, in the organisation's time zone (Settings).
+  setTimeZone(summary.settings.timeZone);
   // The shell stays mounted from page to page, so settings saved since it first loaded (for example the parts shown in the menu)
   // are taken from each newly served page rather than kept from the first one.
   useEffect(() => setSummary((current) => ({ ...current, settings: initial.settings })), [initial.settings]);
@@ -261,12 +264,6 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       ],
     },
   ];
-  // Pairing a computer exists only where there are accounts to pair it with: never in the local workspace.
-  const devicesEntry: NavEntry[] = user.localWorkspace ? [] : [{ href: "/devices", label: "Paired computers", icon: "monitor" }];
-  const records = staffGroups[staffGroups.length - 1]!;
-  // On this computer, the way to an organisation's team workspace, if one is linked or is to be.
-  if (user.localWorkspace) records.entries.push({ href: "/team", label: "Team workspace", short: "Team", icon: "people" });
-  if (devicesEntry.length) records.entries.push(...devicesEntry);
   // Parts the organisation does not use are left out of the menu (Settings). A requester's account is only ever shown its tickets.
   const hidden = hiddenHrefs(summary.settings.hiddenParts);
   // Steps are numbered after hiding, so the numbers never skip.
@@ -274,7 +271,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     .map((group) => ({ ...group, entries: group.entries.filter((entry) => !hidden.has(entry.href)) }))
     .filter((group) => group.entries.length > 0)
     .map((group, index) => (group.heading ? { ...group, step: index } : group));
-  const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry, ...devicesEntry] }] : shownGroups;
+  const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry] }] : shownGroups;
   const adminEntries: NavEntry[] =
     user.role === "administrator"
       ? [

@@ -27,7 +27,7 @@ beforeEach(async () => {
     destroy() { this.destroyed = true; this.emit("closed"); }
   }
   vi.doMock("../../desktop/node_modules/electron/index.js", () => ({
-    app, dialog, BrowserWindow: Window,
+    app, dialog, BrowserWindow: Window, ipcMain: { on() {}, removeListener() {} },
     Menu: { buildFromTemplate: (items) => items, setApplicationMenu: (items) => { menu = items; } },
     session: { defaultSession: { webRequest: { onBeforeRequest() {} }, setSpellCheckerEnabled() {}, setPermissionRequestHandler() {} } },
     shell: { showItemInFolder() {}, openPath: async () => {} },
@@ -36,7 +36,7 @@ beforeEach(async () => {
   vi.doMock("node:child_process", () => ({ spawn: vi.fn(() => {
     const child = Object.assign(new EventEmitter(), {
       stdout: new EventEmitter(), stderr: new EventEmitter(),
-      stdin: Object.assign(new EventEmitter(), { write: vi.fn(() => setImmediate(() => child.emit("exit", 0))) }), kill: vi.fn(),
+      stdin: Object.assign(new EventEmitter(), { write: vi.fn(() => setImmediate(() => child.emit("exit", 0))), end: vi.fn() }), kill: vi.fn(),
     });
     children.push(child);
     return child;

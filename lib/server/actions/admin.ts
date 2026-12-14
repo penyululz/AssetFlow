@@ -4,9 +4,7 @@ import { requireAdministrator, type LabRef } from "../access";
 import { hashPassword, passwordIssue, type Actor, type Role } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, pgCode, validation, type Issue } from "../errors";
-
-const isUuid = (value: unknown): value is string =>
-  typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+import { isUuid } from "../query-helpers";
 
 // ---- lab.create -------------------------------------------------------------
 

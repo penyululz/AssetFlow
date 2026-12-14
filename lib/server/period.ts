@@ -12,12 +12,12 @@ import { isDate, nextFriday, fridayOnOrAfter, weekLabel } from "@/lib/domain/wee
 import type { LabRef } from "./access";
 import type { Actor } from "./auth";
 import { reconcile, type Backlog } from "./backlog";
+import { timeZone } from "@/lib/domain/zone";
 import { rows, type Tx } from "./db";
 import { notFound, validation } from "./errors";
 import { requireLabRead } from "./inventory";
 import type { WeekReport } from "./reports";
 
-const ZONE = "Asia/Kuala_Lumpur";
 const DAY = 86_400_000;
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -81,7 +81,6 @@ export async function buildPeriodReport(tx: Tx, actor: Actor, labId: string, fro
   const lab = rows<LabRef>(await tx.execute(sql`select id, code, name from labs where id = ${labId}`))[0];
   if (!lab) throw notFound("That lab no longer exists.");
   await requireLabRead(tx, actor, labId);
-  const localDate = (column: string) => sql.raw(`to_char((${column} at time zone '${ZONE}')::date, 'YYYY-MM-DD')`);
 
   // ---- weeks: one line per Friday in the period, figures only from stored reports ----
   const stored = rows<{ id: string; weekEnding: string; status: PeriodWeek["status"]; revision: number | null; snapshot: WeekReport | null }>(
@@ -146,7 +145,7 @@ export async function buildPeriodReport(tx: Tx, actor: Actor, labId: string, fro
     lab,
     from,
     to,
-    timeZone: ZONE,
+    timeZone: timeZone(),
     generatedAt: new Date().toISOString(),
     weeks,
     coverage: {

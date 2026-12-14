@@ -8,9 +8,8 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
 import { listIssues, listWorkOrders, type Issue, type WorkOrder } from "../issues";
+import { isUuid } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);
 const uuidList = (value: unknown) => (Array.isArray(value) && value.every(isUuid) ? [...new Set(value as string[])] : null);
 const stale = (what: string) => conflict("VERSION_CONFLICT", `Someone else changed this ${what}. Review the latest version before saving again.`);

@@ -5,6 +5,7 @@ import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
 import { requireLabRead } from "./inventory";
+import { iso, uuids } from "./query-helpers";
 
 /** The ten licence facets. All take one choice except programme tags. A licence must have a lifecycle status. */
 export const LICENCE_FACETS = [
@@ -65,9 +66,6 @@ export type Seat = {
   releasedBy: string | null;
   releaseNote: string | null;
 };
-
-const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
-const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => sql`${id}::uuid`), sql`, `)})`;
 
 export type LicenceQuery = {
   labId?: string;

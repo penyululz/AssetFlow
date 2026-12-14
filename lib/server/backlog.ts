@@ -13,12 +13,12 @@
  */
 import { sql } from "drizzle-orm";
 import { TERMINAL } from "@/lib/domain/work-status";
-import { ZONE } from "./asof";
+import { timeZone } from "@/lib/domain/zone";
 import { rows, type Tx } from "./db";
 
 const DAY = 86_400_000;
 const ms = (column: string) => sql.raw(`(extract(epoch from ${column}) * 1000)::float8`);
-const dateOf = (instant: number) => new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
+const dateOf = (instant: number) => new Intl.DateTimeFormat("en-CA", { timeZone: timeZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
 
 export type IssueLine = { ref: string; tag: string; itemName: string; summary: string; firstIdentified: string; raisedInPeriod: boolean; reopened: number; resolved: number; movedIn: number; movedOut: number; openAtEnd: boolean; ageDays: number | null };
 export type OrderLine = { ref: string; title: string; tag: string; itemName: string; priority: string; owner: string | null; createdOn: string; createdInPeriod: boolean; movedIn: number; movedOut: number; statusAtEnd: string; openAtEnd: boolean; dueDate: string | null; overdueAtEnd: boolean; finishedOn: string | null };
@@ -33,8 +33,8 @@ export async function reconcile(tx: Tx, labId: string, from: string, to: string)
   // The period is [start, end): from the first instant of the first day to the first instant after the last day.
   const bounds = rows<{ start: number; end: number }>(
     await tx.execute(sql`
-      select (extract(epoch from (${from}::date::timestamp at time zone ${ZONE})) * 1000)::float8 as start,
-             (extract(epoch from ((${to}::date + 1)::timestamp at time zone ${ZONE})) * 1000)::float8 as end`),
+      select (extract(epoch from (${from}::date::timestamp at time zone ${timeZone()})) * 1000)::float8 as start,
+             (extract(epoch from ((${to}::date + 1)::timestamp at time zone ${timeZone()})) * 1000)::float8 as end`),
   )[0]!;
   const { start, end } = bounds;
   // Items that were in this lab at any time before the period ended. Only their records can matter.
@@ -76,7 +76,7 @@ export async function reconcile(tx: Tx, labId: string, from: string, to: string)
     await tx.execute(sql`
       select s.id, s.item_id as "itemId", 'ISS-' || lpad(s.number::text, greatest(5, length(s.number::text)), '0') as ref, i.tag, n.name as "itemName", s.summary,
         to_char(s.first_identified, 'YYYY-MM-DD') as "firstIdentified",
-        (extract(epoch from (s.first_identified::timestamp at time zone ${ZONE})) * 1000)::float8 as exists
+        (extract(epoch from (s.first_identified::timestamp at time zone ${timeZone()})) * 1000)::float8 as exists
       from issues s join items i on i.id = s.item_id join item_names n on n.id = i.name_id
       where s.item_id in ${everHere} and s.first_identified <= ${to}::date order by s.first_identified, s.number`),
   );

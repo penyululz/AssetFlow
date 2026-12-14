@@ -13,11 +13,9 @@ import { notify } from "../attention";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, forbidden, notFound, validation, type Issue as FieldIssue } from "../errors";
-import { workspaceMode } from "../local-workspace";
 import { getTicket, TICKET_STATUSES, TICKET_TRANSITIONS, type Ticket, type TicketStatus } from "../tickets";
+import { isUuid } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const line = (value: unknown, max: number) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);
 /** Longer text keeps its line breaks; only the ends are trimmed. */
 const prose = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim().slice(0, max) || null : null);
@@ -68,18 +66,13 @@ const touch = async (tx: Tx, id: string) => {
 };
 
 /**
- * Tells one person, in the application, and in a shared workspace queues the same words for email.
+ * Tells one person, in the application.
  * The text given here is always safe for the person it goes to: callers never pass the body of an internal note.
  * One message per event and person, however often the save is retried.
  */
 async function tell(tx: Tx, actor: Actor, userId: string | null | undefined, kind: string, title: string, ticketId: string, eventKey: string) {
   if (!userId || userId === actor.id) return;
   await notify(tx, actor, userId, kind, title, hrefOf(ticketId), eventKey);
-  if (workspaceMode() !== "cloud") return; // a local workspace neither needs nor attempts email
-  await tx.execute(sql`
-    insert into email_outbox (user_id, event_key, subject, body, href)
-    values (${userId}, ${eventKey}, ${title.slice(0, 200)}, ${`${title}\n\nOpen AssetFlow to read and reply. Replies to this email are not read.`}, ${hrefOf(ticketId)})
-    on conflict (user_id, event_key) do nothing`);
 }
 
 /** The people who handle a ticket that nobody has been given yet: administrators, and the site's technicians. */

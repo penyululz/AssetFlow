@@ -24,10 +24,6 @@ export function nameList(names: string[]): string {
  * a role added later sees nothing until it is listed here.
  */
 export const seesAllSites = (actor: Pick<Actor, "role">) => actor.role === "administrator" || actor.role === "approver";
-/** Staff who handle tickets. Approvers use ticketing as requesters. */
-export const isSupport = (actor: Pick<Actor, "role">) => actor.role === "administrator" || actor.role === "technician";
-/** An account for submitting and following tickets only: no inventory, stock, reports or settings. */
-export const isRequester = (actor: Pick<Actor, "role">) => actor.role === "requester";
 
 /**
  * Labs the user may see: every active lab for administrators and approvers, assigned labs for technicians.

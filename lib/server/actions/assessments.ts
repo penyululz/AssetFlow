@@ -7,9 +7,8 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
 import { exclusive, optionsOf, type Option } from "./issues";
+import { isUuid } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const optional = (value: unknown) => (isUuid(value) ? value : null);
 const blank = (value: unknown) => value == null || value === "";
 const text = (value: unknown, max: number) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);

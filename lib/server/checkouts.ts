@@ -4,6 +4,7 @@ import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict } from "./errors";
+import { iso, uuids } from "./query-helpers";
 
 export type Checkout = {
   id: string;
@@ -57,9 +58,6 @@ export type CheckoutRequest = {
   version: number;
   createdAt: string;
 };
-
-const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
-const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => sql`${id}::uuid`), sql`, `)})`;
 
 /** Labs whose records a person may see; null means every lab. */
 async function labScope(tx: Tx, actor: Actor): Promise<SQL | null> {

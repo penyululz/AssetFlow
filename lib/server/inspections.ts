@@ -1,3 +1,4 @@
+import { timeZone } from "@/lib/domain/zone";
 import { sql, type SQL } from "drizzle-orm";
 import { isDate, isFriday, weekLabel } from "@/lib/domain/weeks";
 import type { Kind } from "@/lib/domain/tags";
@@ -71,7 +72,7 @@ const uuidList = (ids: string[]) => sql`(${sql.join(ids.map((id) => sql`${id}::u
 
 /** The moment a week's equipment list is taken at, as an SQL expression. */
 export const rosterMoment = (weekEnding: SQL | string) =>
-  sql`least(clock_timestamp(), ((${weekEnding}::date + 1)::timestamp at time zone 'Asia/Kuala_Lumpur'))`;
+  sql`least(clock_timestamp(), ((${weekEnding}::date + 1)::timestamp at time zone ${timeZone()}))`;
 
 /** Condition selecting the rows of item_state_history (alias h) in force at `moment` that describe an item a lab has to inspect. */
 export const onRoster = (labId: string, moment: SQL) => sql`

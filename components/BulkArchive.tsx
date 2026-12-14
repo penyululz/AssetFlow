@@ -70,8 +70,6 @@ export function startArchive(userId: string, items: ItemRow[]): boolean {
   return true;
 }
 
-export const archiveUnfinished = (userId: string) => Boolean(getDraft<Job>(userId, KEY)?.entries.some((entry) => entry.state === "waiting" || entry.state === "unknown"));
-
 /** The archive job, if there is one. Rendered by the inventory page outside its list, so an empty list does not hide it. */
 export function BulkArchiveJob({ userId, onChanged }: { userId: string; onChanged: () => void }) {
   const job = useSyncExternalStore(onDrafts, () => getDraft<Job>(userId, KEY), () => undefined);

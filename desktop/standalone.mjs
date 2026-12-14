@@ -6,9 +6,10 @@
  * stops both. There is nothing to set up, nobody to connect to, and no administrator prompt.
  *
  * The records are in %LOCALAPPDATA%\AssetManagement. Backups go where the person chooses (Documents by
- * default) from the File menu.
+ * default) from the File menu, and a daily automatic one goes to Documents\Asset Management backups\Automatic
+ * (and to the linked Google Drive, if there is one; the engine does that, not this window).
  */
-import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -46,6 +47,7 @@ function startEngine(onStatus) {
       log.end();
       return reject(new Error("Part of AssetFlow is missing from this installation. Install it again."));
     }
+    env.AM_BACKUPS_DIR ??= backupsFolder(); // where the engine puts the daily automatic backups
     const child = spawn(node, [cli, "standalone"], { env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     engine = child;
     // stdout carries the status protocol; stderr can arrive between fragments of a stdout line.
@@ -102,10 +104,11 @@ function stopEngine() {
   });
 }
 
-/** One of the host program's other commands (a backup, a restore), run to its end. */
-function runCommand(args) {
+/** One of the host program's other commands (a backup, a restore), run to its end. `input` goes to it privately. */
+function runCommand(args, input = "") {
   return new Promise((resolve) => {
     const child = spawn(node, [cli, ...args], { env, windowsHide: true });
+    child.stdin.end(input);
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
@@ -143,7 +146,13 @@ function showMain() {
   main.webContents.on("will-navigate", (event, target) => {
     if (!stay(target)) event.preventDefault();
   });
-  main.webContents.setWindowOpenHandler(({ url }) => (stay(url) ? { action: "allow" } : { action: "deny" }));
+  main.webContents.setWindowOpenHandler(({ url }) => {
+    if (stay(url)) return { action: "allow" };
+    // The one exception: Google's sign-in page, when linking Google Drive under Settings. It opens in the
+    // computer's own browser, never in this window, so this window's network lock stays as it is.
+    if (isGoogleSignIn(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
   main.once("ready-to-show", () => {
     main.show();
     if (splash && !splash.isDestroyed()) splash.destroy();
@@ -174,6 +183,58 @@ async function backUp() {
   const result = await runCommand(["standalone-backup", folder]);
   if (!result.ok) return void dialog.showMessageBox(main, { type: "error", message: "The backup was not made.", detail: result.output || "Nothing was changed." });
   const answer = await dialog.showMessageBox(main, { type: "info", message: "Backup made.", detail: `${folder}\n\nIt holds all the records and uploaded files as they are now. Copy the whole folder somewhere safe, such as a USB drive.`, buttons: ["OK", "Show the folder"], defaultId: 0 });
+  if (answer.response === 1) shell.showItemInFolder(folder);
+}
+
+/** Google's sign-in page for installed programs, and nothing else from Google. */
+function isGoogleSignIn(target) {
+  try {
+    const url = new URL(target);
+    return url.protocol === "https:" && url.host === "accounts.google.com" && url.pathname === "/o/oauth2/v2/auth";
+  } catch {
+    return false;
+  }
+}
+
+/** Asks for the backup password in a small window of its own. Resolves to null if it is closed instead. */
+function askPassword() {
+  return new Promise((resolve) => {
+    const prompt = new BrowserWindow({
+      parent: main, modal: true, width: 460, height: 300, resizable: false, minimizable: false, maximizable: false, title: "Backup password", autoHideMenuBar: true, show: false,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(import.meta.dirname, "ui", "password-preload.cjs") },
+    });
+    prompt.setMenu(null);
+    let answered = false;
+    const answer = (event, value) => {
+      if (event.sender !== prompt.webContents) return;
+      answered = true;
+      ipcMain.removeListener("assetflow-password", answer);
+      resolve(typeof value === "string" && value ? value : null);
+      if (!prompt.isDestroyed()) prompt.close();
+    };
+    ipcMain.on("assetflow-password", answer);
+    prompt.on("closed", () => {
+      ipcMain.removeListener("assetflow-password", answer);
+      if (!answered) resolve(null);
+    });
+    prompt.once("ready-to-show", () => prompt.show());
+    void prompt.loadFile(path.join(import.meta.dirname, "ui", "password.html"));
+  });
+}
+
+/** Unlocks a backup downloaded from Google Drive into a folder that File → Put a backup back… can use. */
+async function unlockDriveBackup() {
+  const chosen = await dialog.showOpenDialog(main, { title: "Choose the backup downloaded from Google Drive", defaultPath: app.getPath("downloads"), filters: [{ name: "Locked AssetFlow backup", extensions: ["afbackup"] }], properties: ["openFile"], buttonLabel: "Unlock" });
+  if (chosen.canceled || !chosen.filePaths[0]) return;
+  const file = chosen.filePaths[0];
+  const password = await askPassword();
+  if (!password) return;
+  mkdirSync(backupsFolder(), { recursive: true });
+  let folder = path.join(backupsFolder(), `Unlocked ${path.basename(file, path.extname(file))}`);
+  if (existsSync(folder)) folder = `${folder} ${stamp()}`;
+  const result = await runCommand(["standalone-unlock", file, folder], password);
+  if (!result.ok) return void dialog.showMessageBox(main, { type: "error", message: "The backup was not unlocked.", detail: result.output || "Nothing was changed." });
+  const answer = await dialog.showMessageBox(main, { type: "info", message: "Backup unlocked.", detail: `${folder}\n\nTo use it, choose File → Put a backup back… and pick this folder.`, buttons: ["OK", "Show the folder"], defaultId: 0 });
   if (answer.response === 1) shell.showItemInFolder(folder);
 }
 
@@ -226,6 +287,7 @@ function setMenu() {
         submenu: [
           { label: "Back up the records…", enabled: !!origin && !maintenance, click: () => void maintain(backUp) },
           { label: "Put a backup back…", enabled: !!origin && !maintenance, click: () => void maintain(restoreBackup) },
+          { label: "Unlock a Drive backup…", enabled: !!origin && !maintenance, click: () => void maintain(unlockDriveBackup) },
           { type: "separator" },
           { label: "Open the backups folder", click: () => (mkdirSync(backupsFolder(), { recursive: true }), void shell.openPath(backupsFolder())) },
           { label: "Open the records folder", click: () => void shell.openPath(dataDir) },
@@ -234,7 +296,7 @@ function setMenu() {
         ],
       },
       { label: "View", submenu: [{ role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
-      { label: "Help", submenu: [{ label: `AssetFlow ${app.getVersion()}`, enabled: false }, { label: "Works offline. It connects to a team workspace only if you link one under Settings.", enabled: false }] },
+      { label: "Help", submenu: [{ label: `AssetFlow ${app.getVersion()}`, enabled: false }, { label: "Works offline. Only a linked Google Drive receives backups.", enabled: false }] },
     ]),
   );
 }

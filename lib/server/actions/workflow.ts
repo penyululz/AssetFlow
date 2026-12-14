@@ -10,9 +10,8 @@ import { getWeek } from "../inspections";
 import { buildReportDetails } from "../report-details";
 import { activeTemplate, buildWeekReport, type ChecklistItem } from "../reports";
 import { editable, touchInspection } from "./inspections";
+import { isUuid } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);
 
 const audit = (tx: Tx, actor: Actor, action: string, entity: string, id: string, labId: string | null, detail: Record<string, unknown>) =>

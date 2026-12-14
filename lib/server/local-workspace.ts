@@ -4,19 +4,10 @@ import { hashPassword, loadActor, type Actor } from "./auth";
 import { rows, type Db } from "./db";
 
 /**
- * Where this copy is running:
- *  - "local": one computer, one workspace, no account (the desktop program and the default project);
- *  - "cloud": the shared workspace of an organisation, reached over the internet by invited staff.
- * Said outright by AM_MODE, never guessed from what else happens to be configured.
+ * Whether people sign in. AssetFlow is one workspace on one computer, opened without an account, unless
+ * AM_REQUIRE_LOGIN=1 asks for the staff-account workflow (the tests use it).
  */
-export const workspaceMode = (): "local" | "cloud" => (process.env.AM_MODE === "cloud" ? "cloud" : "local");
-
-/**
- * Whether people sign in. A local workspace opens without an account unless AM_REQUIRE_LOGIN=1 asks for the
- * staff-account workflow. A cloud workspace always requires an account, whatever else is set: it must never
- * fall back to the automatic local administrator.
- */
-export const accountsRequired = () => workspaceMode() === "cloud" || process.env.AM_REQUIRE_LOGIN === "1";
+export const accountsRequired = () => process.env.AM_REQUIRE_LOGIN === "1";
 export const LOCAL_WORKSPACE_ID = "00000000-0000-4000-8000-000000000001";
 
 /**
@@ -25,8 +16,6 @@ export const LOCAL_WORKSPACE_ID = "00000000-0000-4000-8000-000000000001";
  * Creation is atomic and serialised across requests/processes, including the first startup.
  */
 export async function localWorkspaceActor(db: Db): Promise<Actor> {
-  // Closed, not open, if this is ever reached in a shared workspace.
-  if (workspaceMode() === "cloud") throw new Error("A shared workspace has no local administrator.");
   const existing = await loadActor(db, LOCAL_WORKSPACE_ID);
   if (existing?.role === "administrator" && !existing.mustChangePassword) return existing;
   const passwordHash = await hashPassword(randomBytes(32).toString("base64url"));

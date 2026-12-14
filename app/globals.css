@@ -646,8 +646,6 @@ form.toolbar { display: block; }
 p.picked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 10px; border: 1px solid var(--am-border); border-radius: var(--am-radius); }
 @media (min-width: 1024px) { .tickets tbody th { min-width: 260px; } .tickets td { white-space: nowrap; } }
 
-/* ---- team workspace: the pairing code is read off one screen and typed into another ---- */
-.pairing-code { font: 600 28px/36px var(--am-mono); letter-spacing: 0.12em; padding: 8px 16px; background: var(--am-surface-subtle); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel); align-self: flex-start; user-select: all; }
 .total-value.total-small { font-size: 15px; line-height: 32px; }
 .metrics li > .total-label, .metrics li > .total-value, .metrics li > .total-scope { padding: 0 16px; }
 .metrics li > .total-label { padding-top: 12px; }

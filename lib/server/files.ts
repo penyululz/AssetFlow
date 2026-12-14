@@ -51,8 +51,8 @@ const diskPath = (sha256: string) => path.join(/* turbopackIgnore: true */ files
 
 /**
  * Where the bytes of a file are kept, by their SHA-256. Records about files are always in the database; only
- * the bytes go through here. A local workspace keeps them on this computer's disk. A shared workspace will keep
- * them in private storage by supplying another implementation: nothing that calls storeFile or fileBytes changes.
+ * the bytes go through here. They are kept on this computer's disk; another implementation could keep them
+ * elsewhere without anything that calls storeFile or fileBytes changing.
  */
 export type FileStore = {
   name: string;
@@ -78,9 +78,8 @@ export const diskStore: FileStore = {
   get: (sha256) => readFile(diskPath(sha256)).catch(() => null),
 };
 
-let store: FileStore = diskStore;
 /** The store in use. Only start-up code and tests change it. */
-export const fileStore = () => store;
+let store: FileStore = diskStore;
 export function useFileStore(next: FileStore): () => void {
   const previous = store;
   store = next;

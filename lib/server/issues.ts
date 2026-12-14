@@ -1,9 +1,11 @@
+import { timeZone } from "@/lib/domain/zone";
 import { sql, type SQL } from "drizzle-orm";
 import { TERMINAL } from "@/lib/domain/work-status";
 import { isDate, todayIn } from "@/lib/domain/weeks";
 import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
+import { iso, uuids } from "./query-helpers";
 
 export type Issue = {
   id: string;
@@ -66,9 +68,6 @@ export function page<T extends { cursor: string }>(list: T[], limit: number): { 
   return list.length > limit ? { rows: list.slice(0, limit), nextCursor: list[limit - 1]!.cursor } : { rows: list, nextCursor: null };
 }
 
-const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
-const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => sql`${id}::uuid`), sql`, `)})`;
-
 /** Issues and work orders follow their item: whoever may see the item's lab may see them. */
 async function labScope(db: Tx, actor: Actor, labId?: string): Promise<SQL | null> {
   const labs = (await visibleLabs(db, actor)).map((lab) => lab.id);
@@ -90,7 +89,7 @@ export async function listIssues(db: Tx, actor: Actor, query: IssueQuery): Promi
   if (query.ids) filters.push(query.ids.length ? sql`s.id in ${uuids(query.ids)}` : sql`false`);
   if (isDate(query.asOf)) {
     // As of a report date: identified on or before it, and not yet resolved on it.
-    filters.push(sql`s.first_identified <= ${asOf}::date and (s.resolved_at is null or (s.resolved_at at time zone 'Asia/Kuala_Lumpur')::date > ${asOf}::date)`);
+    filters.push(sql`s.first_identified <= ${asOf}::date and (s.resolved_at is null or (s.resolved_at at time zone ${timeZone()})::date > ${asOf}::date)`);
   }
   const after = /^(\d{4}-\d{2}-\d{2})\|(\d{1,9})$/.exec(query.after ?? "");
   if (after) filters.push(sql`(s.first_identified, s.number) > (${after[1]}::date, ${Number(after[2])})`);

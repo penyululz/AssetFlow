@@ -2,10 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import Link from "next/link";
 import { OPTIONAL_PARTS, type PartKey } from "@/lib/domain/parts";
+import { timeZoneNames } from "@/lib/domain/zone";
 import { useShell } from "./AppShell";
-import { Icon } from "./Icon";
+import { GoogleDriveSection } from "./GoogleDriveSection";
 import { useForm } from "./useForm";
 
 type Settings = { organisationName: string; licenceWarningDays: number; defaultCurrency: string; checkoutDueDays: number | null; timeZone: string; hiddenParts: PartKey[] };
@@ -21,6 +21,7 @@ export function SettingsScreen() {
     defaultCurrency: current.defaultCurrency,
     checkoutDueDays: current.checkoutDueDays === null ? "" : String(current.checkoutDueDays),
     hiddenParts: current.hiddenParts as PartKey[],
+    timeZone: current.timeZone,
   });
   const [issues, setIssues] = useState<{ path: string; message: string }[]>([]);
   const value = form.value;
@@ -36,15 +37,6 @@ export function SettingsScreen() {
           <p className="muted">These apply to everyone. Each change is recorded with who made it.</p>
         </div>
       </header>
-      {shell.user.localWorkspace && (
-        <section className="card stack" aria-labelledby="settings-team" data-testid="settings-team">
-          <h2 id="settings-team">Team workspace</h2>
-          <p className="muted">This computer works on its own. To see and raise your organisation&apos;s team tickets here, link it to the team workspace. Nothing is sent until you do, and your local records are never shared.</p>
-          <Link className="button start" href="/team">
-            <Icon name="people" /> Connect to a team workspace
-          </Link>
-        </section>
-      )}
       <form
         className="card stack"
         noValidate
@@ -54,7 +46,7 @@ export function SettingsScreen() {
           setIssues([]);
           void form.save<{ settings: Settings }>(
             "settings.update",
-            { organisationName: value.organisationName, licenceWarningDays: whole(value.licenceWarningDays), defaultCurrency: value.defaultCurrency, checkoutDueDays: whole(value.checkoutDueDays), hiddenParts: value.hiddenParts },
+            { organisationName: value.organisationName, licenceWarningDays: whole(value.licenceWarningDays), defaultCurrency: value.defaultCurrency, checkoutDueDays: whole(value.checkoutDueDays), hiddenParts: value.hiddenParts, timeZone: value.timeZone },
             () => {
               shell.toast({ message: "Settings saved." });
               router.refresh(); // every screen reads the settings from the page it was served with
@@ -99,6 +91,22 @@ export function SettingsScreen() {
             </span>
             {errorFor("checkoutDueDays") && <span className="error-text">{errorFor("checkoutDueDays")}</span>}
           </div>
+          <div className="field">
+            <label className="label" htmlFor="settings-zone">
+              Time zone for dates and reporting weeks
+            </label>
+            <select id="settings-zone" value={value.timeZone} onChange={(event) => set({ timeZone: event.target.value })} aria-describedby="settings-zone-hint" aria-invalid={Boolean(errorFor("timeZone")) || undefined}>
+              {timeZoneNames().map((zone) => (
+                <option key={zone} value={zone}>
+                  {zone.replace(/_/g, " ")}
+                </option>
+              ))}
+            </select>
+            <span className="hint" id="settings-zone-hint">
+              Decides which day an entry counts on and when each Friday&apos;s week ends. Reports already submitted keep the dates they were filed with.
+            </span>
+            {errorFor("timeZone") && <span className="error-text">{errorFor("timeZone")}</span>}
+          </div>
         </div>
         <fieldset className="field" aria-describedby="settings-parts-hint">
           <legend className="label">Parts of the app shown in the menu</legend>
@@ -121,10 +129,6 @@ export function SettingsScreen() {
         </fieldset>
         <dl className="facts">
           <div>
-            <dt>Time zone for dates and reporting weeks</dt>
-            <dd>{current.timeZone}. This is fixed in this version.</dd>
-          </div>
-          <div>
             <dt>Reporting weeks</dt>
             <dd>End on Friday.</dd>
           </div>
@@ -136,6 +140,7 @@ export function SettingsScreen() {
           </button>
         </div>
       </form>
+      <GoogleDriveSection />
     </div>
   );
 }

@@ -2,14 +2,22 @@
 
 ## What the program exposes
 
-The local workspace exposes nothing on the network. Unless you explicitly link a team workspace under Settings, the program sends nothing to, and fetches nothing from, another computer:
+The local workspace exposes nothing on the network. Unless you explicitly link a Google account under Settings → Google Drive backups, the program sends nothing to, and fetches nothing from, another computer:
 
 - The application and its database listen on `127.0.0.1` only (the computer talking to itself), on two ports chosen when the program starts.
 - The window cancels every request that is not to `127.0.0.1` or one of the program's own files, and the browser engine's background network features (update checks, reporting, look-ups, spell-check downloads) are switched off.
 - The screens load no fonts, scripts or images from outside; there is no telemetry and no update check.
 - No Windows service is installed and no firewall rule is made. When the window is closed, nothing is running.
 
-The local workspace works the same with the network cable unplugged. Linking a team workspace enables HTTPS requests from the local engine to that workspace (plain HTTP is accepted only on loopback for development). The window itself continues to load only local content. The device key is protected with Windows DPAPI; the team's cached tickets and pending changes are stored separately from the local records. A change of role or site access rebuilds that cache on the next successful sync.
+The local workspace works the same with the network cable unplugged.
+
+**Google Drive backups (optional).** Linking a Google account lets the program's own engine and application, never the window, make HTTPS requests to `oauth2.googleapis.com` and `www.googleapis.com`:
+
+- Signing in happens in the computer's own web browser. The window only hands that one Google sign-in address to the browser; AssetFlow never sees the Google password. The answer comes back to a one-off address on `127.0.0.1` that exists only during sign-in, protected by PKCE and a random state value.
+- AssetFlow asks only for `drive.file`: it can see the files it put in the Drive and nothing else there.
+- What is uploaded is a backup locked with the backup password (scrypt and AES-256-GCM, in 1 MiB frames, each checked on unlocking). Google, or anyone who gets the file, cannot read it without the password.
+- Google's long-lived key and the backup password are kept sealed with Windows DPAPI, so only the same Windows account on the same computer can use them. Unlinking forgets them and asks Google to cancel the key.
+- The team workspace that existed until 14 December 2026 (linking, pairing, sync, email) was removed; nothing else contacts another computer.
 
 ## Who can get at the records
 

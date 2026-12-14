@@ -22,9 +22,8 @@ import { readTransfer, type TransferOrder } from "../transfers";
 import { allocateTag } from "./item-create";
 import { inTransit, versionConflict } from "./item-edit";
 import { insufficient } from "./stock";
+import { isUuid } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const text = (value: unknown) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 300) || null : null);
 const refOf = (number: number) => `TR-${String(number).padStart(5, "0")}`;
 

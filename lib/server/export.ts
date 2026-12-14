@@ -4,6 +4,7 @@
  * Both are produced from the same stored revision that the screen shows, so their figures cannot differ
  * from it or from each other. Nothing here recalculates from live inventory.
  */
+import { timeZone } from "@/lib/domain/zone";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import type { RevisionMeta, WeekReport } from "./reports";
@@ -18,7 +19,7 @@ export function displayDate(value: string | null | undefined, withTime = false):
     return `${day}-${MONTHS[Number(month) - 1]}-${year}`;
   }
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "numeric", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
+    new Intl.DateTimeFormat("en-GB", { timeZone: timeZone(), year: "numeric", month: "numeric", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
       .formatToParts(new Date(value))
       .map((part) => [part.type, part.value]),
   );

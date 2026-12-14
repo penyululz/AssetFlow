@@ -1,3 +1,4 @@
+import { timeZone } from "@/lib/domain/zone";
 import { resolveCustom } from "../custom-fields";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -209,7 +210,7 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
   if (input.inLabSince) {
     // It changes what earlier weeks are taken to have had to cover, so only an administrator may state it.
     if (actor.role !== "administrator") throw validation([{ path: "inLabSince", message: "Only an administrator can record that the site already had an item on an earlier date." }]);
-    const today = rows<{ ok: boolean }>(await tx.execute(sql`select ${input.inLabSince}::date <= (now() at time zone 'Asia/Kuala_Lumpur')::date as ok`))[0]!;
+    const today = rows<{ ok: boolean }>(await tx.execute(sql`select ${input.inLabSince}::date <= (now() at time zone ${timeZone()})::date as ok`))[0]!;
     if (!today.ok) throw validation([{ path: "inLabSince", message: "That date is in the future." }]);
   }
   const custom = await resolveCustom(tx, productTypeId, input.custom ?? {}, null);

@@ -11,6 +11,7 @@ import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict, notFound, pgCode, validation, type Issue } from "./errors";
 import { placesGuard } from "./guards";
+import { isUuid } from "./query-helpers";
 
 export const STORE_ROOM = "location_type.store_room";
 
@@ -31,8 +32,6 @@ export type Place = {
   version: number;
 };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const blank = (value: unknown) => value == null || value === "";
 
 /** Every place of the labs a person may see, with its full path, ordered so a place comes before what is inside it. */

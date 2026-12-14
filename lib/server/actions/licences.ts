@@ -8,9 +8,8 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
 import { ACTIVE_STATUS, facetField, getLicence, LICENCE_FACETS, MULTI_FACETS } from "../licences";
+import { isUuid } from "../query-helpers";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const blank = (value: unknown) => value == null || value === "";
 const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);
 const stale = () => conflict("VERSION_CONFLICT", "Someone else changed this licence. Review the latest version before saving again.");

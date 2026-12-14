@@ -3,6 +3,7 @@ import { todayIn } from "@/lib/domain/weeks";
 import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
+import { iso, uuids } from "./query-helpers";
 
 export type Purchase = {
   id: string;
@@ -46,8 +47,6 @@ export type Purchase = {
   cursor: string;
 };
 
-const iso = (column: string) => sql.raw(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
-const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => sql`${id}::uuid`), sql`, `)})`;
 export const OPEN_STATUSES = ["requested", "approved", "ordered", "partly_received"] as const;
 
 export type PurchaseQuery = { labId?: string; status?: string; open?: boolean; issueId?: string; ids?: string[]; after?: string; limit?: number };

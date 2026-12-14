@@ -14,9 +14,7 @@ import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
 import { lockChain, partsGuard, requireChainAtHome } from "../guards";
 import { requireLabRead } from "../inventory";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+import { isUuid } from "../query-helpers";
 
 export type Part = { id: string; tag: string; name: string; kind: string; tracking: string; quantity: number; version: number; lifecycle: string; archived: boolean };
 export type PartsView = { parent: { id: string; tag: string; name: string } | null; parts: Part[] };

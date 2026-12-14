@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { AppError } from "@/lib/server/errors";
 import { homeSummary } from "@/lib/server/home";
@@ -28,6 +29,29 @@ test("settings start at their defaults, only an administrator changes them, and 
   expect(trail).toHaveLength(2);
   expect(trail[0].detail.before.licenceWarningDays).toBe(60);
   expect(trail[0].detail.after.licenceWarningDays).toBe(30);
+});
+test("the reporting time zone can be set; an unknown one is refused; the database counts dates in the same zone", async () => {
+  const { timeZone } = await import("@/lib/domain/zone");
+  const { loadTimeZone } = await import("@/lib/server/settings");
+  const base = { organisationName: "North Campus", licenceWarningDays: 30, defaultCurrency: "MYR", checkoutDueDays: null };
+  const refused = await mutate(t.db, t.admin, "settings.update", { ...base, timeZone: "Mars/Olympus_Mons" }).catch((error: AppError) => error);
+  expect((refused as AppError).issues).toEqual([{ path: "timeZone", message: "Choose a time zone from the list." }]);
+  expect((await getSettings(t.db)).timeZone).toBe("Asia/Kuala_Lumpur");
+
+  await mutate(t.db, t.admin, "settings.update", { ...base, timeZone: "Europe/London" });
+  expect((await getSettings(t.db)).timeZone).toBe("Europe/London");
+  await loadTimeZone(t.db);
+  expect(timeZone()).toBe("Europe/London");
+  expect((await t.db.execute(sql`select lr_time_zone() as zone`)).rows[0]).toEqual({ zone: "Europe/London" });
+  // Left out, as an older screen would, it stays as it is.
+  await mutate(t.db, t.admin, "settings.update", base);
+  expect((await getSettings(t.db)).timeZone).toBe("Europe/London");
+  const trail = (await t.owner.query("select detail from audit_events where action = 'settings.update' order by id desc limit 2")).rows;
+  expect(trail[1].detail).toMatchObject({ before: { timeZone: "Asia/Kuala_Lumpur" }, after: { timeZone: "Europe/London" } });
+
+  await mutate(t.db, t.admin, "settings.update", { ...base, timeZone: "Asia/Kuala_Lumpur" });
+  await loadTimeZone(t.db);
+  expect(timeZone()).toBe("Asia/Kuala_Lumpur");
 });
 test("saved views are private to the person, replace by name, and can be deleted", async () => {
   const { listViews } = await import("@/lib/server/views");

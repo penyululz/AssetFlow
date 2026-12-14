@@ -51,9 +51,9 @@ import {
   runTicketAssign, runTicketClose, runTicketComment, runTicketCreate, runTicketLink, runTicketReopen, runTicketTransition, runTicketUpdate,
 } from "./actions/tickets";
 import type { Actor } from "./auth";
-import { parseDeviceApprove, parseDeviceRevoke, runDeviceApprove, runDeviceRevoke } from "./devices";
 import { rows, type Db, type Tx } from "./db";
 import { AppError, conflict, forbidden, pgCode, validation } from "./errors";
+import { UUID } from "./query-helpers";
 
 type Handler<I> = {
   parse: (payload: unknown) => I;
@@ -149,8 +149,6 @@ const handlers: Record<string, Handler<unknown>> = {
   "ticket.reopen": define({ parse: parseTicketEnd, run: runTicketReopen }),
   "ticket.comment": define({ parse: parseTicketComment, run: runTicketComment }),
   "ticket.link": define({ parse: parseTicketLink, run: runTicketLink }),
-  "device.approve": define({ parse: parseDeviceApprove, run: runDeviceApprove }),
-  "device.revoke": define({ parse: parseDeviceRevoke, run: runDeviceRevoke }),
   "lab.create": define({ parse: parseLabCreate, run: runLabCreate }),
   "lab.update": define({ parse: parseLabUpdate, run: runLabUpdate }),
   "lab.archive": define({ parse: parseId, run: runLabArchive }),
@@ -172,11 +170,9 @@ const handlers: Record<string, Handler<unknown>> = {
  * The writes a requester's account may send. Each one checks again, inside itself, that the ticket is the
  * person's own. Any action not named here is refused for a requester before it is even read.
  */
-const REQUESTER_ACTIONS = new Set(["ticket.create", "ticket.comment", "ticket.close", "ticket.reopen", "notification.read", "device.approve", "device.revoke"]);
+const REQUESTER_ACTIONS = new Set(["ticket.create", "ticket.comment", "ticket.close", "ticket.reopen", "notification.read"]);
 
 export type MutationRequest = { action: string; requestId: string; payload: unknown };
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Runs one write exactly once per (user, request ID).
