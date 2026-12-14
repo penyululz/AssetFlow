@@ -53,11 +53,11 @@ export function ImportScreen({ job }: { job?: string }) {
       <header className="page-head">
         <div>
           <h1>Import a workbook</h1>
-          <p className="muted">For assets and weekly checks recorded in an Excel workbook: the one AssetFlow makes for the purpose, or the weekly-report workbooks kept before it. The workbook is read first and nothing is saved until you have looked at what was found and chosen to import it.</p>
+          <p className="muted">Bring in assets and weekly checks from an Excel workbook: AssetFlow&apos;s own, or the weekly-report workbooks used before it. Nothing is saved until you review what was found and choose to import.</p>
         </div>
         {(stage.value.readJob || stage.value.importJob) && !(importing.job && jobOpen(importing.job)) && (
           <button type="button" className="button quiet" onClick={() => stage.clear()}>
-            Start with another workbook
+            Use another workbook
           </button>
         )}
       </header>
@@ -97,7 +97,7 @@ export function ImportScreen({ job }: { job?: string }) {
           {importing.job && jobOpen(importing.job) && <p className="muted">You can leave this page. The import carries on, and its result will be here and on the <Link href="/jobs">Background work</Link> page.</p>}
           {importing.job && (importing.job.status === "failed" || importing.job.status === "cancelled") && (
             <p className="notice" role="status">
-              <Icon name="info" /> What had been imported before it stopped is kept. Importing the same workbook again carries on without repeating anything.
+              <Icon name="info" /> What was imported before it stopped is kept. Importing the same workbook again picks up where it stopped.
             </p>
           )}
           {result && <ResultView result={result} rooms={stage.value.rooms ?? {}} />}
@@ -116,7 +116,7 @@ function TemplateCard() {
   return (
     <section className="card stack" aria-labelledby="import-template" data-testid="import-template">
       <h2 id="import-template">Get a workbook to fill in</h2>
-      <p className="muted">Its columns are AssetFlow&apos;s own fields and its lists are your lists as they are now. Choose a site to have its assets listed, each with its asset ID, ready for the week&apos;s check.</p>
+      <p className="muted">It uses AssetFlow&apos;s fields and your current lists. Choose a site to have its assets listed with their asset IDs, ready for the week&apos;s check.</p>
       <div className="form-grid">
         <div className="field">
           <label className="label" htmlFor="template-lab">
@@ -210,7 +210,7 @@ function UploadForm({ onStarted }: { onStarted: (jobId: string) => void }) {
       {!issue && form.problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy || sending}>
-          {sending ? "Sending the workbook…" : form.busy ? "Starting…" : "Read the workbook"}
+          {sending ? "Sending…" : form.busy ? "Starting…" : "Read the workbook"}
         </button>
       </div>
     </form>
@@ -273,7 +273,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
               ))}
             </ul>
             {preview.problemCount > preview.problems.length && <p className="muted">The first {preview.problems.length} are shown.</p>}
-            <p className="muted">Rows listed here are left out. Correct them in the workbook and read it again if they should be imported.</p>
+            <p className="muted">These rows are left out. To import them, correct the workbook and read it again.</p>
           </details>
         )}
       </section>
@@ -386,13 +386,13 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
         <h2 id="import-work">6. Problems and work the workbook reports</h2>
         {stale && (
           <p className="notice" role="status">
-            <Icon name="info" /> This workbook was read before problems and work could be shown here, so none will be raised from it. Choose &ldquo;Start with another workbook&rdquo; and read it again to see and raise them.
+            <Icon name="info" /> This workbook was read before problems and work could be shown here, so none will be raised from it. Choose &ldquo;Use another workbook&rdquo; and read it again to see and raise them.
           </p>
         )}
         <label className="check">
           <input type="checkbox" checked={raise} disabled={stale} onChange={(event) => form.set({ ...value, raise: event.target.checked })} /> Raise these as issues and work orders
         </label>
-        <p className="muted">A problem the asset already has open, of the same type, is not raised again, and neither is unfinished work with the same title. Nothing is resolved or closed by an import. Rows the workbook marks as resolved raise nothing.</p>
+        <p className="muted">Problems already open on the asset with the same type, and unfinished work with the same title, are not raised again. Rows marked resolved raise nothing, and an import never resolves or closes anything.</p>
         {reported.length === 0 ? (
           <p className="muted">{(preview.workCount ?? 0) === 0 ? "No row in this workbook reports a problem or asks for work." : "Choose a site and a week to see what their rows report."}</p>
         ) : (

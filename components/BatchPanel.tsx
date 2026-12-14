@@ -231,7 +231,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         <form onSubmit={save} className="panel-form" noValidate>
           <div className="panel-body stack">
             <p className="muted">
-              Leave Tag blank to get the next tag. Leave Serial blank if you do not know it: none is made up. You can paste a block copied from Excel into any cell.
+              A blank Tag gets the next tag. Leave Serial blank if unknown. You can paste cells copied from Excel.
             </p>
             {message && (
               <ErrorSummary

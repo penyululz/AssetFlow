@@ -183,7 +183,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
           ))}
         </ol>
         <p className="muted">
-          Step {step} of 4. You can move between steps in any order. Each result and answer is saved with its own Save button; anything not saved yet is marked, and is kept while you move between steps.
+          Step {step} of 4. Go through the steps in any order. Each result has its own Save button; unsaved ones are marked and kept while you move between steps.
         </p>
       </nav>
 

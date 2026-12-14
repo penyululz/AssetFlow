@@ -485,7 +485,7 @@ export function NewTicketPanel({ options, onClose, onSaved, asset }: { options: 
 
           <fieldset className="classification stack">
             <legend className="label">What it is about (optional)</legend>
-            <p className="hint">Leave this empty for a general request. Choose an asset if the ticket is about one; its site is then taken from the asset.</p>
+            <p className="hint">Leave empty for a general request. If you choose an asset, its site is used.</p>
             {value.itemId ? (
               <p className="picked" data-testid="ticket-asset">
                 <span className="picked-name">{value.itemLabel}</span>

@@ -396,7 +396,7 @@ export function ReportsScreen() {
       <header className="page-head">
         <div>
           <h1>Reports</h1>
-          <p className="muted">Weekly reports that have been submitted. A submitted report is stored as it was and never changes afterwards.</p>
+          <p className="muted">Submitted weekly reports. Each is kept exactly as submitted.</p>
         </div>
       </header>
       {error && (
@@ -424,13 +424,13 @@ export function ReportsScreen() {
           </section>
           <section className="card stack" aria-labelledby="period-title">
             <h2 id="period-title">Report for a month or another period</h2>
-            <p className="muted">Brings a site&apos;s weekly reports together and reconciles its issues and work orders from the first day to the last.</p>
+            <p className="muted">A site&apos;s weekly reports together, with its issues and work orders reconciled across the period.</p>
             <PeriodForm />
           </section>
           <section className="card stack" aria-labelledby="history-title">
             <h2 id="history-title">Submitted reports</h2>
             {data.history.length === 0 ? (
-              <p className="muted">No report has been submitted yet. Weekly reports are submitted from a site&apos;s weekly inspection.</p>
+              <p className="muted">No reports yet. They are submitted from a site&apos;s weekly inspection.</p>
             ) : (
               <table className="plain-table" data-testid="report-history">
                 {head}
@@ -517,7 +517,7 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
             <span>Revision {meta.revision}</span>
           </p>
           <p className="muted">
-            Submitted by {meta.submittedBy}, {formatDateTime(meta.submittedAt)}. This is the report as submitted; later changes to the inventory do not alter it.
+            Submitted by {meta.submittedBy}, {formatDateTime(meta.submittedAt)}. Later inventory changes do not alter it.
           </p>
         </div>
         <div className="actions">

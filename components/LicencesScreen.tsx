@@ -7,6 +7,7 @@ import { formatDate, formatDateTime } from "@/lib/client/format";
 import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { ItemRow, Licence, RefOption, Seat } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { DeleteDialog } from "./DeleteDialog";
 import { Icon } from "./Icon";
 import { Stepper } from "./ItemFields";
 import { useForm } from "./useForm";
@@ -46,6 +47,8 @@ export function LicencesScreen() {
   const [filter, setFilter] = useState({ lab: "", q: "", status: "", soon: false, archived: false });
   const [search, setSearch] = useState("");
   const [details, setDetails] = useState<Record<string, Detail>>({});
+  // An archived licence being deleted (administrators only).
+  const [deleting, setDeleting] = useState<Licence | null>(null);
   const openKept = useKept<OpenForm | null>(shell.user.id, "licences:open", null);
   const open = openKept.value;
   const setOpen = (next: OpenForm | null) => (next ? openKept.set(next) : openKept.clear());
@@ -260,6 +263,11 @@ export function LicencesScreen() {
                     )}
                     {canWrite && licence.hasKey && <KeyButton licence={licence} />}
                     {canWrite && <ArchiveButton licence={licence} onStale={() => reload(licence.id)} onSaved={(saved_) => saved(saved_, saved_.licence.archived ? `${licence.ref} archived.` : `${licence.ref} restored.`)} />}
+                    {licence.archived && shell.user.role === "administrator" && (
+                      <button type="button" className="button small danger" onClick={() => setDeleting(licence)} aria-label={`Delete ${licence.name}`}>
+                        <Icon name="trash" size={16} /> Delete
+                      </button>
+                    )}
                   </div>
                 )}
                 {canWrite && !licence.archived && !mayGive && open?.id !== licence.id && (
@@ -331,6 +339,7 @@ export function LicencesScreen() {
           Show more licences
         </button>
       )}
+      {deleting && <DeleteDialog kind="licence" id={deleting.id} version={deleting.version} onClose={() => setDeleting(null)} onDeleted={() => reload()} />}
     </div>
   );
 }

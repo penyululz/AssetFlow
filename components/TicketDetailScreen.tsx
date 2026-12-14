@@ -237,7 +237,7 @@ export function TicketDetailScreen({ id }: { id: string }) {
           {ticket.canSupport && (
             <section className="card stack" aria-labelledby="ticket-work" data-testid="ticket-links">
               <h2 id="ticket-work">Linked issues and work</h2>
-              <p className="muted">Shown beside the ticket, never changed by it: resolving this ticket does not resolve an issue, finish a work order or change an asset.</p>
+              <p className="muted">Resolving this ticket does not resolve these issues, finish these work orders or change the asset.</p>
               {detail.links.length === 0 ? (
                 <p className="muted">Nothing linked.</p>
               ) : (

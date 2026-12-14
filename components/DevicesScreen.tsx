@@ -39,7 +39,7 @@ export function DevicesScreen() {
       <header className="page-head">
         <div>
           <h1>Paired computers</h1>
-          <p className="muted">A Windows computer with AssetFlow installed can keep a copy of the team workspace and go on working without a connection for up to seven days. It signs in with its own key, never with your password.</p>
+          <p className="muted">A computer with AssetFlow can keep a copy of the team workspace and work offline for up to seven days. It signs in with its own key, not your password.</p>
         </div>
       </header>
 
@@ -84,7 +84,7 @@ export function DevicesScreen() {
         {!issue && approve.problem}
         <div className="actions">
           <button type="submit" className="button primary" disabled={approve.busy || approve.value.code.trim().length < 8}>
-            {approve.busy ? "Approving…" : "Approve this computer"}
+            {approve.busy ? "Approving…" : "Approve"}
           </button>
         </div>
       </form>

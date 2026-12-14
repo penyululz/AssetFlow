@@ -100,11 +100,11 @@ export function BulkArchiveJob({ userId, onChanged }: { userId: string; onChange
       {unknown && (
         <div className="notice" role="alert">
           <p>
-            <Icon name="warning" /> <span className="tag small">{unknown.tag}</span> {unknown.name}: it is not known whether this was archived. Nothing more has been sent. Check again: exactly the same request is sent, so it cannot be applied twice.
+            <Icon name="warning" /> <span className="tag small">{unknown.tag}</span> {unknown.name}: not known whether this was archived. Nothing more was sent. Checking again cannot archive anything twice.
           </p>
           <div className="actions">
             <button type="button" className="button small primary" onClick={() => void run(userId)} disabled={job.running}>
-              Check again and carry on
+              Check again
             </button>
           </div>
         </div>

@@ -126,7 +126,7 @@ export function JobsScreen() {
       <header className="page-head">
         <div>
           <h1>Background work</h1>
-          <p className="muted">Imports and large exports are done in the background while you carry on. You can leave this page; the work continues and its result waits here.</p>
+          <p className="muted">Imports and large exports run in the background. You can leave this page; the result waits here.</p>
         </div>
       </header>
       {error && (
@@ -140,7 +140,7 @@ export function JobsScreen() {
       {jobs === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading background work" />
       ) : jobs.length === 0 ? (
-        <p className="muted">Nothing has been started. A large export or an import shows up here when you start one.</p>
+        <p className="muted">Nothing yet. Imports and large exports show up here.</p>
       ) : (
         <ul className="resolution-list card">
           {jobs.map((job) => (

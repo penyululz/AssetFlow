@@ -6,24 +6,29 @@ import { read } from "@/lib/client/api";
 import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { DeleteDialog } from "./DeleteDialog";
 import { Icon } from "./Icon";
 import { useForm } from "./useForm";
 import { WHOLE_SITE, WHOLE_SITE_LABEL } from "@/lib/domain/whole-site";
 
 export type Place = { id: string; labId: string; name: string; path: string; typeId: string | null; type: string | null; parentId: string | null; storage: boolean; itemCount: number; archived: boolean; version: number };
 
-export function usePlaces(labId?: string) {
+/** The places of one lab, or of every lab the person may see; with `archived`, archived places too. */
+export function usePlaces(labId?: string, archived = false) {
   const [places, setPlaces] = useState<Place[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
-      setPlaces((await read<{ places: Place[] }>(`/api/places${labId ? `?lab=${labId}` : ""}`)).places);
+      const query = new URLSearchParams();
+      if (labId) query.set("lab", labId);
+      if (archived) query.set("archived", "1");
+      setPlaces((await read<{ places: Place[] }>(`/api/places${query.size ? `?${query}` : ""}`)).places);
       setError(null);
     } catch (failure) {
       setError(saveFailureText(failure));
       setPlaces((current) => current ?? []);
     }
-  }, [labId]);
+  }, [labId, archived]);
   useEffect(() => void load(), [load]);
   // A save that finished after its form was closed and opened again still shows up here.
   useSaveSettled(load);
@@ -98,7 +103,11 @@ export function PlacesScreen() {
   const shell = useShell();
   const labs = shell.summary.labs;
   const canWrite = shell.summary.canAddItems;
-  const { places, error, load } = usePlaces();
+  // Archived places are listed only when asked for, so an archived one can be deleted (administrators).
+  const [showArchived, setShowArchived] = useState(false);
+  const [deleting, setDeleting] = useState<Place | null>(null);
+  const isAdmin = shell.user.role === "administrator";
+  const { places, error, load } = usePlaces(undefined, showArchived);
   const [types, setTypes] = useState<RefOption[]>([]);
   const openKept = useKept<{ kind: "new" | "edit"; labId?: string; id?: string } | null>(shell.user.id, "places:open", null);
   const open = openKept.value;
@@ -118,8 +127,12 @@ export function PlacesScreen() {
       <header className="page-head">
         <div>
           <h1>Places</h1>
-          <p className="muted">Rooms, store rooms and cabinets inside each site. An item can be recorded as kept in one; anything in a store room counts as in storage.</p>
+          <p className="muted">Rooms, store rooms and cabinets inside each site. Items in a store room count as in storage.</p>
         </div>
+        <label className="choice">
+          <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />
+          Show archived places
+        </label>
       </header>
       {error && (
         <p className="notice" role="status">
@@ -136,6 +149,8 @@ export function PlacesScreen() {
       ) : (
         labs.map((lab) => {
           const mine = places.filter((place) => place.labId === lab.id);
+          // Forms only ever offer places in use as the place something sits inside.
+          const inUse = mine.filter((place) => !place.archived);
           return (
             <section key={lab.id} className="card stack" aria-labelledby={`places-${lab.id}`} data-testid="lab-places">
               <div className="section-head">
@@ -148,7 +163,7 @@ export function PlacesScreen() {
                   </button>
                 )}
               </div>
-              {open?.kind === "new" && open.labId === lab.id && <PlaceForm labId={lab.id} places={mine} types={types} onCancel={() => openKept.clear()} onStale={load} onSaved={(place) => done(`Added ${place.path}.`)} />}
+              {open?.kind === "new" && open.labId === lab.id && <PlaceForm labId={lab.id} places={inUse} types={types} onCancel={() => openKept.clear()} onStale={load} onSaved={(place) => done(`Added ${place.path}.`)} />}
               {mine.length === 0 ? (
                 <p className="muted">No places yet.</p>
               ) : (
@@ -160,10 +175,17 @@ export function PlacesScreen() {
                         <span className="muted">
                           {place.type ?? "Kind not recorded"}
                           {place.storage ? ", storage" : ""}. <Link href={`/inventory?lab=${lab.id}&place=${place.id}`}>{place.itemCount} {place.itemCount === 1 ? "item" : "items"} kept here</Link>
+                          {place.archived ? ". Archived" : ""}
                         </span>
                       </span>
                       {open?.kind === "edit" && open.id === place.id ? (
-                        <PlaceForm labId={lab.id} places={mine} types={types} place={place} onCancel={() => openKept.clear()} onStale={load} onSaved={(saved) => done(saved.archived ? `${place.path} archived.` : `Saved ${saved.path}.`)} />
+                        <PlaceForm labId={lab.id} places={inUse} types={types} place={place} onCancel={() => openKept.clear()} onStale={load} onSaved={(saved) => done(saved.archived ? `${place.path} archived.` : `Saved ${saved.path}.`)} />
+                      ) : place.archived ? (
+                        isAdmin && (
+                          <button type="button" className="button small start danger" onClick={() => setDeleting(place)} aria-label={`Delete ${place.path}`}>
+                            <Icon name="trash" size={16} /> Delete
+                          </button>
+                        )
                       ) : (
                         canWrite &&
                         !open && (
@@ -180,6 +202,7 @@ export function PlacesScreen() {
           );
         })
       )}
+      {deleting && <DeleteDialog kind="place" id={deleting.id} version={deleting.version} onClose={() => setDeleting(null)} onDeleted={() => void load()} />}
     </div>
   );
 }

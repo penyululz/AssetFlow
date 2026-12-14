@@ -84,7 +84,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
         <header className="page-head">
           <div>
             <h1>Checkouts</h1>
-            <p className="muted">Equipment and tools that are in someone&apos;s hands, and requests for them. To hand something out, open the item and choose its Custody tab.</p>
+            <p className="muted">Equipment and tools handed out, and requests for them. To hand something out, use the item&apos;s Custody tab.</p>
           </div>
         </header>
       )}
@@ -141,7 +141,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
         )}
         {open?.kind === "handout" && open.requestId && data && !openRequests.some((entry) => entry.id === open.requestId) && (
           <p className="notice" role="alert">
-            <Icon name="info" /> That request has been fulfilled or cancelled, so nothing can be handed out for it.
+            <Icon name="info" /> That request is already fulfilled or cancelled.
             <button type="button" className="button quiet" onClick={() => setOpen(null)}>
               Close
             </button>

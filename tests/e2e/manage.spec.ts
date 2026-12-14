@@ -26,7 +26,7 @@ test("Undo after adding removes the item and keeps its tag reserved", async ({ p
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
 
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByTestId("undone-note")).toContainText("stays reserved");
+  await expect(page.getByTestId("undone-note")).toContainText("will not be reused");
   await expect(page.getByTestId("recent-list")).toHaveCount(0);
   const stored = await owner.query("select archived_at from items where tag = $1", [`${lab.code}-E-001`]);
   expect(stored.rows[0].archived_at).not.toBeNull();

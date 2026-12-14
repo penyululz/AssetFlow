@@ -322,7 +322,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                     <div className="notice plain" data-testid="undone-note">
                       <Icon name="info" />
                       <span>
-                        Removed {saved.item.name}. Tag <span className="tag small">{saved.item.tag}</span> stays reserved and will not be reused.
+                        Removed {saved.item.name}. Tag <span className="tag small">{saved.item.tag}</span> will not be reused.
                       </span>
                       {!showForm && (
                         <button type="button" className="button quiet" onClick={() => setShowForm(true)}>

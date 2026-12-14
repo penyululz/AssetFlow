@@ -39,7 +39,7 @@ export function SettingsScreen() {
       {shell.user.localWorkspace && (
         <section className="card stack" aria-labelledby="settings-team" data-testid="settings-team">
           <h2 id="settings-team">Team workspace</h2>
-          <p className="muted">This computer works on its own. To also see and raise your organisation&apos;s team tickets here, link it to the team workspace by its address. Nothing is sent anywhere until you do, and your local records are never shared by linking.</p>
+          <p className="muted">This computer works on its own. To see and raise your organisation&apos;s team tickets here, link it to the team workspace. Nothing is sent until you do, and your local records are never shared.</p>
           <Link className="button start" href="/team">
             <Icon name="people" /> Connect to a team workspace
           </Link>
@@ -103,7 +103,7 @@ export function SettingsScreen() {
         <fieldset className="field" aria-describedby="settings-parts-hint">
           <legend className="label">Parts of the app shown in the menu</legend>
           <span className="hint" id="settings-parts-hint">
-            Untick a part your organisation does not use to take it out of the menu. Nothing is deleted: its records are kept, and anything overdue in it is still shown under Needs attention.
+            Untick a part you do not use to hide it from the menu. Its records are kept, and anything overdue still shows under Needs attention.
           </span>
           {OPTIONAL_PARTS.map((part) => (
             <label key={part.key} className="choice">

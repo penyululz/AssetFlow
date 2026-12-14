@@ -74,7 +74,9 @@ export async function homeSummary(db: Db, actor: Actor): Promise<HomeSummary> {
     ? rows<HomeSummary["activity"][number]>(
         await db.execute(sql`
           select to_char(e.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at, coalesce(u.name, 'System') as actor, e.action,
-            case when e.entity = 'item' then e.entity_id end as "itemId", i.tag, coalesce(n.name, case when e.entity = 'lab' then l.name end) as name,
+            -- An item deleted for good has no page to link to; its entries name it from what the audit trail recorded.
+            case when e.entity = 'item' and i.id is not null then e.entity_id end as "itemId", i.tag,
+            coalesce(n.name, case when e.entity = 'lab' then l.name end, e.detail ->> 'label', nullif(concat_ws(' ', e.detail ->> 'tag', e.detail ->> 'name'), '')) as name,
             l.code || ' – ' || l.name as lab
           from audit_events e
           left join users u on u.id = e.actor_id

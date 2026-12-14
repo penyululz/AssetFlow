@@ -40,7 +40,8 @@ Reports, for a week or any period, can be read on screen, printed, or downloaded
 
 ## Things that are deliberate
 
-- **Nothing is deleted.** Records are archived, retired or disposed of, and can be found again.
+- **Archive first, delete only on purpose.** Records are archived, retired or disposed of, and can be found again. An administrator can then delete an archived item, site, place, licence, custom field or reference value with **Delete** next to Restore. Archived places are listed when you tick "Show archived places". The confirmation lists what goes with it, such as inspection results, issues and work orders, and says it cannot be undone. Back up the records first (File → Back up the records…) if you may need them. Weekly reports already submitted stay as they were filed, and the activity record keeps a line saying who deleted what.
+- **Delete refuses what is still needed.** A place cannot be deleted while anything is kept there, and a site cannot be deleted while it still has items, places, licences, tickets or purchase requests, or history of items that moved to another site. A reference value in use, or one of AssetFlow's built-in values, can be archived but not deleted. The confirmation says why.
 - **Two people editing the same thing.** The second to save is told the record changed and shown both versions; nothing is overwritten silently.
 - **A save that might not have gone through** (the network dropped) is not reported as failed. Your entries are kept and the same save is tried again, so it cannot be applied twice.
 - **Unknown is not healthy.** Availability figures count only what was checked and found working.

@@ -52,7 +52,7 @@ test("a reopened form shows the upload that is going, cannot start another, and 
   render(<AttachForm assessment={assessment} onChanged={onChanged} />);
   expect(screen.getByRole("status").textContent).toContain("Sending wrong.png"); // the new copy knows
   expect(picker()).toBeNull(); // there is no picker to start a second upload from
-  expect((screen.getByRole("button", { name: /Sending the file/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Sending…" }) as HTMLButtonElement).disabled).toBe(true);
 
   // The person gives up on it. The picker that appears is empty, and Attach does not quietly reuse the old file (T01).
   fireEvent.click(screen.getByRole("button", { name: "Stop waiting and choose again" }));

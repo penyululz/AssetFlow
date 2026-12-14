@@ -16,6 +16,7 @@ import { Icon } from "./Icon";
 import { BatchPanel } from "./BatchPanel";
 import { ItemEditPanel } from "./ItemEditPanel";
 import { StockPanel, TransferDialog } from "./StockPanel";
+import { DeleteDialog } from "./DeleteDialog";
 import { WHOLE_SITE_LABEL } from "@/lib/domain/whole-site";
 
 export const KIND_LABEL = { equipment: "Equipment", tool: "Tool", supply: "Supply" } as const;
@@ -89,6 +90,8 @@ export function InventoryScreen() {
   const [editing, setEditing] = useState<string | null>(null);
   const [stock, setStock] = useState<{ item: ItemRow; mode: "receive" | "use" } | null>(null);
   const [moving, setMoving] = useState<ItemRow | null>(null);
+  // An archived item being deleted (administrators only): the confirmation is open while this is set.
+  const [deleting, setDeleting] = useState<ItemRow | null>(null);
   const [batch, setBatch] = useState(false);
   const [hidden, setHidden] = useHiddenColumns("inventory");
   // Rows ticked for a bulk action. It is always the rows on this page that were ticked, never "everything that matches".
@@ -337,7 +340,7 @@ export function InventoryScreen() {
         )}
         {findings && (filter.cond || filter.issue || filter.action) && (
           <p className="hint" id="inventory-cond-hint">
-            Condition, issue type and action all look at each item&apos;s latest assessment, the same one for all three.
+            Condition, issue type and action all use each item&apos;s latest assessment.
           </p>
         )}
         <label className="choice">
@@ -533,7 +536,7 @@ export function InventoryScreen() {
                   </td>
                   {canWrite && (
                     <td className="row-actions">
-                      {/* Positions are fixed: Edit first, then Archive or Restore. */}
+                      {/* Positions are fixed: Edit first, then Archive or Restore, then Delete on an archived row. */}
                       {item.tracking === "stock" && !item.archived && item.lifecycle === "active" && (
                         <>
                           <button type="button" className="button small" onClick={() => setStock({ item, mode: "receive" })} aria-label={`Receive stock of ${item.name} ${item.tag}`} title="Receive stock of">
@@ -561,6 +564,11 @@ export function InventoryScreen() {
                           <Icon name="archive" size={16} /> <span className="action-text">Archive</span>
                         </button>
                       )}
+                      {item.archived && shell.user.role === "administrator" && (
+                        <button type="button" className="button small danger" onClick={() => setDeleting(item)} aria-label={`Delete ${item.name} ${item.tag}`} title="Delete">
+                          <Icon name="trash" size={16} /> <span className="action-text">Delete</span>
+                        </button>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -579,6 +587,9 @@ export function InventoryScreen() {
       {editing && <ItemEditPanel itemId={editing} onClose={() => setEditing(null)} onSaved={merge} />}
       {stock && <StockPanel item={stock.item} initialMode={stock.mode} onClose={() => setStock(null)} onSaved={merge} />}
       {moving && <TransferDialog item={moving} onClose={() => setMoving(null)} onSaved={merge} />}
+      {deleting && (
+        <DeleteDialog kind="item" id={deleting.id} version={deleting.version} onClose={() => setDeleting(null)} onDeleted={() => setItems((current) => (current ?? []).filter((row) => row.id !== deleting.id))} />
+      )}
       {batch && <BatchPanel onClose={() => setBatch(false)} />}
     </div>
   );

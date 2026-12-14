@@ -158,7 +158,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
         {list === null ? (
           <div className="skeleton" role="status" aria-busy="true" aria-label="Loading assessments" />
         ) : !latest ? (
-          <p className="muted" data-testid="assessment-latest">Not assessed yet. Until an assessment is recorded, this item&apos;s condition is not known; it is not assumed to be working.</p>
+          <p className="muted" data-testid="assessment-latest">Not assessed yet, so its condition is not known. It is not assumed to be working.</p>
         ) : (
           <div data-testid="assessment-latest" className="stack">
             <p className="muted">
@@ -182,7 +182,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
             <Icon name="check" />
             <span>Saved {saved.ref}. It lists work that is needed.</span>
             <button type="button" className="button small" onClick={() => createWork(saved)}>
-              <Icon name="wrench" size={16} /> Create a work order from these findings
+              <Icon name="wrench" size={16} /> Create work order
             </button>
           </p>
         )}
@@ -211,7 +211,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
           <div className="actions">
             {replacement && (
               <button type="button" className="button primary" onClick={() => resumeOn(replacement)} disabled={unsettled}>
-                I have read the current revision. Continue my amendment on it
+                Continue on the current revision
               </button>
             )}
             <button type="button" className="button quiet" onClick={discardAmendment} disabled={unsettled}>
@@ -367,7 +367,7 @@ function AssessmentForm({ item, lists, latest, amending, onCancel, onSaved, onSt
       <p className="muted">
         <span className="tag small">{item.tag}</span> {item.name}
         {isGroup ? `, ${item.quantity} units` : ""}.{" "}
-        {latest ? `Last assessed ${formatDateTime(latest.assessedAt)} by ${latest.assessor}.` : "Not assessed before."} Leave anything you did not check empty: it is shown as not recorded.
+        {latest ? `Last assessed ${formatDateTime(latest.assessedAt)} by ${latest.assessor}.` : "Not assessed before."} Leave anything you did not check empty; it shows as not recorded.
       </p>
       {amending && (
         <div className="field">
@@ -555,7 +555,7 @@ function AssessmentForm({ item, lists, latest, amending, onCancel, onSaved, onSt
           {saver.busy ? "Saving…" : amending ? "Save as a new revision" : "Save assessment"}
         </button>
         <button type="button" className="button quiet" onClick={cancel} disabled={saver.busy}>
-          {!form.dirty ? "Cancel" : saver.canDiscard ? "Discard and close" : "Close and keep what I entered"}
+          {!form.dirty ? "Cancel" : saver.canDiscard ? "Discard and close" : "Keep and close"}
         </button>
       </div>
     </form>
@@ -594,10 +594,10 @@ function AmendmentRecovery({ formKey, onSaved, onSettled }: { formKey: string; o
         saver.problem
       ) : (
         <>
-          <p>It is not known yet whether your own save of this amendment went through. It may be the amendment that replaced the revision. Check before doing anything else: exactly the same request is sent, so it cannot be applied twice.</p>
+          <p>Your save of this amendment may not have gone through, and it may be the one that replaced the revision. Check first; checking cannot save it twice.</p>
           <div className="actions">
             <button type="button" className="button primary" onClick={() => void check()} disabled={saver.busy}>
-              {saver.busy ? "Checking…" : "Check whether my amendment was saved"}
+              {saver.busy ? "Checking…" : "Check if it was saved"}
             </button>
           </div>
         </>

@@ -116,7 +116,7 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
       <section className="card stack" aria-labelledby="step2-title">
         <h2 id="step2-title">Maintenance and incidents</h2>
         <p className="muted">
-          Problems and work in this site as of the week ending {formatDate(friday)}. Issues stay here, with their original date, until someone records that they are resolved.
+          Problems and work in this site as of the week ending {formatDate(friday)}. Issues stay here, with their original date, until resolved.
         </p>
         {nothingOpen ? (
           <label className="choice">
@@ -178,7 +178,7 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
           <h3 id="step2-orders">Open work orders</h3>
           {canWrite && (
             <p className="hint">
-              Move a work order on here, the same way as under Issues and work orders.
+              Move work orders on here, as under Issues and work orders.
               {weekOver ? " A change counts from today: this week's report keeps the status each work order had at the end of the week." : ""}
             </p>
           )}
@@ -249,7 +249,7 @@ export function ChecklistStep({ labId, friday, editable, ensureInspection, onCha
     return (
       <section className="card stack">
         <h2>Checklists</h2>
-        <p className="muted">No checklist is set up for this site, so there is nothing to answer here. An administrator can add one under Checklists.</p>
+        <p className="muted">This site has no checklist. An administrator can add one under Checklists.</p>
       </section>
     );
   }
@@ -262,7 +262,7 @@ export function ChecklistStep({ labId, friday, editable, ensureInspection, onCha
       </p>
       {replaced && (
         <p className="notice" role="alert">
-          <Icon name="info" /> The checklist was changed while you had it open. The questions below are the current ones. Your answer to the earlier version was not saved: answer the question shown now.
+          <Icon name="info" /> The checklist changed while you had it open. Your answer was not saved: answer the current question below.
         </p>
       )}
       <ul className="check-list" data-testid="checklist">
@@ -524,7 +524,7 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
               {busy ? "Submitting…" : status === "returned" ? "Submit again for review" : "Submit for review"}
             </button>
           </div>
-          <p className="hint">Submitting stores this report as it is now and sends it to an approver. It cannot be edited afterwards unless it is returned to you.</p>
+          <p className="hint">Submitting sends this report to an approver. It cannot be edited unless returned to you.</p>
         </form>
       )}
 

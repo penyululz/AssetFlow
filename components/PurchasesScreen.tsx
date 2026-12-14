@@ -72,7 +72,7 @@ export function PurchasesScreen() {
       <header className="page-head">
         <div>
           <h1>Procurement</h1>
-          <p className="muted">Requests to buy parts, supplies and equipment. Asking, deciding, ordering and receiving are recorded separately.</p>
+          <p className="muted">Requests to buy parts, supplies and equipment, from asking to receiving.</p>
         </div>
         {canWrite && labs.length > 0 && !open && (
           <button type="button" className="button primary" onClick={() => setOpen({ kind: "new" })}>
@@ -301,7 +301,7 @@ function RequestForm({ labs, onCancel, onSaved, onStale }: { labs: { id: string;
               ))}
             </select>
             <span className="hint" id="purchase-supply-hint">
-              If you choose one, each delivery is added to its stock when it is recorded.
+              Each delivery is then added to its stock.
             </span>
           </div>
         )}

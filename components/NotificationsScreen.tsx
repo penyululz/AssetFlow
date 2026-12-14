@@ -84,7 +84,7 @@ export function NotificationsScreen({ onRead }: { onRead?: (unread: number) => v
       <header className="page-head">
         <div>
           <h1>Notifications</h1>
-          <p className="muted">Things that were done and concern you: handovers, decisions on your requests, work given to you, reviews of your reports.</p>
+          <p className="muted">Things that concern you: handovers, decisions on your requests, work given to you, reviews of your reports.</p>
         </div>
         {data && data.unread > 0 && (
           <button type="button" className="button" onClick={() => void markRead()}>

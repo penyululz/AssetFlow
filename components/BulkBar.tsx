@@ -80,7 +80,7 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
         ) : sendable.length !== chosen.length ? (
 
           <p className="notice" role="alert">
-            <Icon name="info" /> {chosen.length - sendable.length} of the selected items cannot be sent this way (supplies need a quantity; archived, retired or in-transit items cannot be sent). Close this, untick them, or send supplies from the Transfers page.
+            <Icon name="info" /> {chosen.length - sendable.length} of the selected items cannot be sent this way: supplies need a quantity, and archived, retired or in-transit items cannot be sent. Untick them, or send supplies from Transfers.
           </p>
         ) : (
           <SendForm items={sendable} fromLabId={fromLabs[0]!} labs={labs} onCancel={() => setMode("idle")} onSaved={(ref) => { shell.toast({ message: `Sent ${count} on ${ref}. They are in transit until the other site receives them.` }); onDone(); }} />
@@ -225,7 +225,7 @@ function AssessForm({ items, onCancel, onSaved }: { items: ItemRow[]; onCancel: 
       <h3>
         Assess {items.length} {items.length === 1 ? "item" : "items"} ({units} {units === 1 ? "unit" : "units"}) as found alike
       </h3>
-      <p className="muted">Use this only when every unit of every selected item was checked and found the same. An item whose units differ is assessed on its own page. Whatever you leave as Not recorded stays not recorded.</p>
+      <p className="muted">Only for items whose units were all checked and found the same; assess the others on their own pages. Anything left as Not recorded stays that way.</p>
       <ul className="chips" aria-label="Items to assess">
         {items.map((item) => (
           <li key={item.id}>

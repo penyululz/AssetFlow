@@ -69,7 +69,7 @@ export function TeamScreen() {
           <p className="muted">
             {status.linked
               ? `Linked to ${status.address} as ${status.user?.name}. The team's tickets are copied here, and what you write offline is sent when this computer reaches the team workspace again.`
-              : "Link this computer to your organisation's team workspace to see and raise the team's tickets here, also without a connection. Your local workspace stays exactly as it is."}
+              : "Link this computer to your organisation's team workspace to see and raise team tickets here, even offline. Your local records stay as they are."}
           </p>
         </div>
         {status.linked && (
@@ -125,7 +125,7 @@ export function TeamScreen() {
               {data.options && status.canWorkOffline && <NewTeamTicket options={data.options} busy={busy} act={act} />}
               <section className="card stack" aria-labelledby="team-unlink">
                 <h2 id="team-unlink">Unlink</h2>
-                <p className="muted">Forgets this computer&apos;s key. The copy and anything waiting to be sent stay on this computer and are sent if you link the same workspace again. To stop this computer at the team workspace itself, remove it under Paired computers there.</p>
+                <p className="muted">Forgets this computer&apos;s key. The copy and anything waiting stay here, and are sent if you link the same workspace again. To block this computer at the team workspace, remove it under Paired computers there.</p>
                 <button type="button" className="button" onClick={() => void act("unlink")} disabled={busy !== null}>Unlink this computer</button>
               </section>
             </div>
@@ -186,7 +186,7 @@ function ReviewList({ items, busy, act }: { items: ReviewItem[]; busy: string | 
   return (
     <section className="card stack" aria-labelledby="team-review" data-testid="team-review">
       <h2 id="team-review">Refused by the team workspace</h2>
-      <p className="muted">These were written on this computer and the team workspace did not accept them. Nothing has been thrown away: send one again, or discard it once you have read it.</p>
+      <p className="muted">The team workspace did not accept these. Nothing has been thrown away: send one again, or discard it once read.</p>
       <ul className="work-list">
         {items.map((item, index) => (
           <li key={item.change.requestId} className="message" data-internal>

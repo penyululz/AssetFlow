@@ -3,6 +3,8 @@
 import { useSaveSettled } from "@/lib/client/save";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { DeleteDialog } from "./DeleteDialog";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
@@ -54,7 +56,10 @@ const HISTORY_LABEL: Record<string, string> = {
 export function ItemDetailScreen({ id }: { id: string }) {
   const shell = useShell();
   const { summary } = shell;
+  const router = useRouter();
   const [retiring, setRetiring] = useState(false);
+  // The confirmation for deleting an archived item (administrators only).
+  const [deleting, setDeleting] = useState(false);
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -152,6 +157,11 @@ export function ItemDetailScreen({ id }: { id: string }) {
           <Link className="button quiet" href={`/tickets?view=all&item=${item.id}`}>
             Tickets about this asset
           </Link>
+        {item.archived && shell.user.role === "administrator" && (
+          <button type="button" className="button danger" onClick={() => setDeleting(true)}>
+            <Icon name="trash" /> Delete
+          </button>
+        )}
         {summary.canAddItems && !item.archived && (
           <>
             <button type="button" className="button" onClick={() => setEditing(true)}>
@@ -183,6 +193,9 @@ export function ItemDetailScreen({ id }: { id: string }) {
         <p className="notice plain">
           <Icon name="move" /> In transit on a transfer. It stays on this site's records until the other site receives it.
         </p>
+      )}
+      {deleting && (
+        <DeleteDialog kind="item" id={item.id} version={item.version} onClose={() => setDeleting(false)} onDeleted={() => router.push("/inventory?archived=1")} />
       )}
       {retiring && (
         <RetireForm

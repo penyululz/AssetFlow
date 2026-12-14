@@ -185,6 +185,46 @@ At tablet width the menu is a narrow rail, and four names were cut off there. On
 
 Nothing was renamed, moved or removed. The wrench icon (Needs maintenance, Tools, Needs repair, the work order buttons) was redrawn because its outline was broken.
 
+## 5g. Shorter wording (14 December 2026, owner's request)
+
+The owner asked for plain, short wording ("just say delete"). Explanations under page titles and fields were cut down across the screens, keeping what each says the program does. Only labels changed; every control stays where it was and does the same thing. Renamed button labels:
+
+| Screen | Before | Now |
+|---|---|---|
+| Delete confirmation | Delete for good | Delete |
+| Inventory, item page, Sites, Places, Licences, Custom fields, Reference data | Delete… | Delete |
+| Asset › Assessments | Create a work order from these findings | Create work order |
+| Asset › Assessments | I have read the current revision. Continue my amendment on it | Continue on the current revision |
+| Asset › Assessments | Close and keep what I entered | Keep and close |
+| Asset › Assessments | Check whether my amendment was saved | Check if it was saved |
+| Archive selected (unknown outcome) | Check again and carry on | Check again |
+| Paired computers | Approve this computer | Approve |
+| Import | Start with another workbook | Use another workbook |
+| Import, assessment attachments (while busy) | Sending the workbook… / Sending the file… | Sending… |
+
+## 5f. Delete for archived things (14 December 2026, owner's request)
+
+The owner asked for Delete as well as Archive, on these terms:
+- Delete is offered only on something already archived, and only to administrators.
+- It removes the thing with its own history. It is refused, with the reason, while something else still depends on it.
+- Submitted weekly reports stay as filed.
+
+Nothing existing was removed or changed. Added:
+
+| Control | Screen | Does | Shown when |
+|---|---|---|---|
+| Delete (per row) | Inventory | Opens the delete confirmation for the item | The row is archived, administrator |
+| Delete | Item page header | The same, then goes to Inventory with archived items shown | The item is archived, administrator |
+| Delete (per row) | Sites | The same for a site | The site is archived, administrator |
+| Show archived places (checkbox) | Places | Lists archived places too (`/api/places?archived=1`) | Always |
+| Delete (per row) | Places | The same for a place | Archived places shown, the place is archived, administrator |
+| Delete (per card) | Licences | The same for a licence | The licence is archived, administrator |
+| Delete (per field) | Custom fields | The same for a field and the answers stored under it | The field is archived, administrator |
+| Delete (per row) | Reference data | The same for a value (built-in values and values in use are refused with the reason) | The value is archived |
+| Delete, Cancel / Close | Delete confirmation (`components/DeleteDialog.tsx`) | `<kind>.delete` with the version shown; Cancel has the focus | Delete onlyd only when nothing refuses it |
+
+On an archived place the Edit button is not shown; archived places are no longer offered as the place another sits inside. On Home, an activity entry about a deleted item names it as text instead of linking to a page that no longer exists.
+
 ## 5c. IT-only fields (14 December 2026, owner's request)
 
 IP address, AnyDesk ID and the computer specifications (and Add computer specifications) are still in Add item and Edit item, and IP address and AnyDesk ID are still columns in Add multiple. They are now drawn only for IT equipment (`showsItFields` in `lib/client/item-kind.ts`):

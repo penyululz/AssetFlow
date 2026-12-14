@@ -5,6 +5,7 @@ import { read } from "@/lib/client/api";
 import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { DeleteDialog } from "./DeleteDialog";
 import { Icon } from "./Icon";
 import { useForm } from "./useForm";
 
@@ -25,6 +26,8 @@ export function CustomFieldsScreen() {
   const shell = useShell();
   const admin = shell.user.role === "administrator";
   const [fields, setFields] = useState<Field[] | null>(null);
+  // An archived field being deleted, with the answers stored under it.
+  const [deleting, setDeleting] = useState<Field | null>(null);
   const [scopes, setScopes] = useState<{ id: string; label: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const openKept = useKept<{ id?: string } | null>(shell.user.id, "custom-fields:open", null);
@@ -68,7 +71,7 @@ export function CustomFieldsScreen() {
       <header className="page-head">
         <div>
           <h1>Custom fields</h1>
-          <p className="muted">Extra things to record for a kind of item, such as a projector&apos;s lamp hours. A field set on a group or a category is asked for everything classified under it.</p>
+          <p className="muted">Extra details for a kind of item, such as a projector&apos;s lamp hours. A field on a group or category applies to everything under it.</p>
         </div>
         {admin && !open && fields !== null && (
           <button type="button" className="button primary" onClick={() => openKept.set({})}>
@@ -108,9 +111,16 @@ export function CustomFieldsScreen() {
                 ) : (
                   admin &&
                   !open && (
-                    <button type="button" className="button small start" onClick={() => openKept.set({ id: field.id })} aria-label={`Edit ${field.label}`}>
-                      <Icon name="pencil" size={16} /> Edit
-                    </button>
+                    <span className="actions">
+                      <button type="button" className="button small start" onClick={() => openKept.set({ id: field.id })} aria-label={`Edit ${field.label}`}>
+                        <Icon name="pencil" size={16} /> Edit
+                      </button>
+                      {field.archived && (
+                        <button type="button" className="button small danger" onClick={() => setDeleting(field)} aria-label={`Delete ${field.label}`}>
+                          <Icon name="trash" size={16} /> Delete
+                        </button>
+                      )}
+                    </span>
                   )
                 )}
               </li>
@@ -118,6 +128,7 @@ export function CustomFieldsScreen() {
           </ul>
         </section>
       )}
+      {deleting && <DeleteDialog kind="customField" id={deleting.id} version={deleting.version} onClose={() => setDeleting(null)} onDeleted={() => void load()} />}
     </div>
   );
 }
@@ -178,7 +189,7 @@ function FieldForm({ scopes, field, onCancel, onSaved, onStale }: { scopes: { id
                   ))}
                 </select>
                 <span className="hint" id={`${id}-kind-hint`}>
-                  This cannot be changed later, because answers already recorded would stop making sense.
+                  Cannot be changed later, as recorded answers depend on it.
                 </span>
               </div>
             </>

@@ -22,6 +22,7 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   "item.update": "Edited",
   "item.archive": "Archived",
   "item.restore": "Restored",
+  "item.delete": "Deleted",
   "item.retire": "Lifecycle changed",
   "stock.dispose": "Stock disposed of",
   "stock.transfer_out": "Stock sent",
@@ -36,6 +37,7 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   "lab.update": "Site edited",
   "lab.archive": "Site archived",
   "lab.restore": "Site restored",
+  "lab.delete": "Site deleted",
 };
 
 /** Where this week's inspection of a site stands, in the words and the next step the person needs. */
@@ -110,7 +112,7 @@ export function HomeScreen() {
           <ol className="start-steps">
             <li>
               <h3>Set up a site</h3>
-              <p className="muted">A site is where assets are kept and inspected: a building, a department or a workshop. Rooms and storage positions inside it are its places.</p>
+              <p className="muted">Where assets are kept and inspected, such as a building, department or workshop. Rooms and storage inside it are its places.</p>
               {summary.labs.length > 0 ? (
                 <Link className="button" href="/labs">
                   <Icon name="check" size={16} /> {summary.labs.length === 1 ? "1 site ready" : `${summary.labs.length} sites ready`}
@@ -132,7 +134,7 @@ export function HomeScreen() {
             </li>
             <li>
               <h3>Or bring in a workbook</h3>
-              <p className="muted">Download the Excel workbook, fill it in and import it. It is read and shown to you first; nothing is saved until you confirm.</p>
+              <p className="muted">Fill in the Excel workbook and import it. Nothing is saved until you confirm.</p>
               {isAdmin ? (
                 <Link className="button" href="/import">
                   <Icon name="upload" size={16} /> Import a workbook

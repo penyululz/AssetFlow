@@ -116,7 +116,7 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
         <header className="page-head">
           <div>
             <h1>Issues and work orders</h1>
-            <p className="muted">Problems that have been found, and the work to deal with them. Finishing a job does not change an item&apos;s condition: record that in an inspection.</p>
+            <p className="muted">Problems found, and the work to fix them. Finishing a job does not change an item&apos;s condition; record that in an inspection.</p>
           </div>
         </header>
       )}
@@ -507,7 +507,7 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
       }}
     >
       <h3>New work order for {item.name}</h3>
-      {form.assessmentId && <p className="muted">Filled in from an assessment. Check it, then create the work order; it will be linked to that assessment.</p>}
+      {form.assessmentId && <p className="muted">Filled in from an assessment and linked to it. Check it, then create the work order.</p>}
       <div className="field">
         <label className="label" htmlFor="order-title">
           What needs doing?
@@ -608,7 +608,7 @@ export function StepForm({ order, to, toLabel, onCancel, onSaved, onStale }: { o
     >
       <h3>{completing ? `Complete ${order.ref}` : `${order.ref}: ${toLabel}`}</h3>
       {completing && (
-        <p className="muted">Completing records that this job is done. It does not change the item&apos;s condition or close an issue: record those separately once checked.</p>
+        <p className="muted">This does not change the item&apos;s condition or close an issue. Record those separately once checked.</p>
       )}
       <div className="field">
         <label className="label" htmlFor={`${id}-note`}>

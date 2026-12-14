@@ -5,6 +5,7 @@ import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { forgetClassification } from "@/lib/client/reference";
 import type { RefField, RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { DeleteDialog } from "./DeleteDialog";
 import { Icon } from "./Icon";
 
 const PARENT_FIELD: Record<string, string> = { product_category: "product_group", product_type: "product_category" };
@@ -24,6 +25,8 @@ export function ReferenceScreen() {
   const [parentFilter, setParentFilter] = useState("");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
+  // An archived value being deleted. Built-in values and values in use are refused in the confirmation, with the reason.
+  const [deleting, setDeleting] = useState<RefOption | null>(null);
   const [adding, setAdding] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -201,9 +204,14 @@ export function ReferenceScreen() {
                         <Icon name="pencil" size={16} /> Edit
                       </button>
                       {option.archived ? (
-                        <button type="button" className="button small" onClick={() => void setArchived(option, false)} aria-label={`Restore ${option.label}`}>
-                          <Icon name="undo" size={16} /> Restore
-                        </button>
+                        <>
+                          <button type="button" className="button small" onClick={() => void setArchived(option, false)} aria-label={`Restore ${option.label}`}>
+                            <Icon name="undo" size={16} /> Restore
+                          </button>
+                          <button type="button" className="button small danger" onClick={() => setDeleting(option)} aria-label={`Delete ${option.label}`}>
+                            <Icon name="trash" size={16} /> Delete
+                          </button>
+                        </>
                       ) : (
                         <button type="button" className="button small" onClick={() => void setArchived(option, true)} aria-label={`Archive ${option.label}`}>
                           <Icon name="archive" size={16} /> Archive
@@ -217,6 +225,7 @@ export function ReferenceScreen() {
           </table>
         </>
       )}
+      {deleting && <DeleteDialog kind="ref" id={deleting.id} version={deleting.version} onClose={() => setDeleting(null)} onDeleted={() => void load()} />}
     </div>
   );
 }

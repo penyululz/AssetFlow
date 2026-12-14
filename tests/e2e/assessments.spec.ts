@@ -54,7 +54,7 @@ test("an item starts as not assessed; an assessment is recorded without defaults
   await expect(all.nth(1)).toContainText("replaced by a later revision");
 
   // The findings open a filled-in work order form; saving it links the work to the assessment.
-  await page.getByRole("button", { name: "Create a work order from these findings" }).click();
+  await page.getByRole("button", { name: "Create work order", exact: true }).click();
   await expect(page.getByLabel("What needs doing?")).toHaveValue("Needs Parts Replacement");
   await expect(page.getByLabel("Needs Parts Replacement")).toBeChecked();
   await page.getByRole("button", { name: "Create work order" }).click();

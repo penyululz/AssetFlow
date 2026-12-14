@@ -6,6 +6,7 @@ import { ApiError, newRequestId, read, write, type Issue } from "@/lib/client/ap
 import type { LabRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
+import { DeleteDialog } from "./DeleteDialog";
 import { Icon } from "./Icon";
 
 const failureText = (error: unknown) =>
@@ -20,6 +21,8 @@ export function LabsScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // An archived site being deleted: the confirmation is open while this is set.
+  const [deleting, setDeleting] = useState<LabRow | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -167,9 +170,14 @@ export function LabsScreen() {
                     )}
                     {isAdmin &&
                       (lab.archived ? (
-                        <button type="button" className="button small" onClick={() => void setArchived(lab, false)} aria-label={`Restore ${lab.name}`}>
-                          <Icon name="undo" size={16} /> Restore
-                        </button>
+                        <>
+                          <button type="button" className="button small" onClick={() => void setArchived(lab, false)} aria-label={`Restore ${lab.name}`}>
+                            <Icon name="undo" size={16} /> Restore
+                          </button>
+                          <button type="button" className="button small danger" onClick={() => setDeleting(lab)} aria-label={`Delete ${lab.name}`}>
+                            <Icon name="trash" size={16} /> Delete
+                          </button>
+                        </>
                       ) : (
                         <button type="button" className="button small" onClick={() => void setArchived(lab, true)} aria-label={`Archive ${lab.name}`}>
                           <Icon name="archive" size={16} /> Archive
@@ -181,6 +189,9 @@ export function LabsScreen() {
             </li>
           ))}
         </ul>
+      )}
+      {deleting && (
+        <DeleteDialog kind="lab" id={deleting.id} version={deleting.version} onClose={() => setDeleting(null)} onDeleted={() => setLabs((current) => (current ?? []).filter((lab) => lab.id !== deleting.id))} />
       )}
     </div>
   );

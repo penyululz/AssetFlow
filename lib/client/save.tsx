@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { ApiError, definitelyRejected, hasUnsettledSave, newRequestId, write } from "./api";
 import { clearDraft, getDraft, onDrafts, setDraft } from "./drafts";
 
-export const UNKNOWN_OUTCOME = "Could not confirm whether this was saved. What you entered is kept. Try again: exactly the same request is sent, so it cannot be applied twice.";
+export const UNKNOWN_OUTCOME = "Could not confirm this was saved. What you entered is kept. Try again; it cannot be saved twice.";
 
 export const saveFailureText = (failure: unknown) => (failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : UNKNOWN_OUTCOME);
 
