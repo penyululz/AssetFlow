@@ -92,17 +92,21 @@ describe("B04: an item's past stays with the lab it happened in", () => {
     await t.owner.query("insert into issue_events (issue_id, kind, quantity, note, actor_id, at) values ($1, 'raised', 1, 'Seal leaking', $2, '2026-09-08 09:00+08')", [issue, admin.id]);
     expect((await t.owner.query("select lab_id from issue_events where issue_id = $1", [issue])).rows[0].lab_id).toBe(a); // stamped by the database
 
-    await move(pump, b); // today, in October
+    await move(pump, b); // today, some months after September
+    // The month the move happens in is whatever month today is, so the test does not depend on the date it runs.
+    const now = today_();
+    const monthStart = `${now.slice(0, 8)}01`;
+    const monthEnd = new Date(Date.UTC(Number(now.slice(0, 4)), Number(now.slice(5, 7)), 0)).toISOString().slice(0, 10);
     const period = (labId: string, from: string, to: string) => buildPeriodReport(t.db, admin, labId, from, to);
     const sepA = await period(a, "2026-09-01", "2026-09-30");
     const sepB = await period(b, "2026-09-01", "2026-09-30");
     expect(sepA.issues).toMatchObject({ opening: 0, raised: 1, transferredOut: 0, closing: 1, balanced: true });
     expect(sepB.issues).toMatchObject({ opening: 0, raised: 0, transferredIn: 0, closing: 0, balanced: true });
-    const octA = await period(a, "2026-10-01", "2026-10-31");
-    const octB = await period(b, "2026-10-01", "2026-10-31");
-    expect(octA.issues).toMatchObject({ opening: 1, raised: 0, transferredOut: 1, closing: 0, balanced: true });
-    expect(octB.issues).toMatchObject({ opening: 0, transferredIn: 1, closing: 1, balanced: true });
-    expect(octB.issues.rows[0]).toMatchObject({ summary: "Seal leaking", movedIn: 1, raisedInPeriod: false });
+    const monthA = await period(a, monthStart, monthEnd);
+    const monthB = await period(b, monthStart, monthEnd);
+    expect(monthA.issues).toMatchObject({ opening: 1, raised: 0, transferredOut: 1, closing: 0, balanced: true });
+    expect(monthB.issues).toMatchObject({ opening: 0, transferredIn: 1, closing: 1, balanced: true });
+    expect(monthB.issues.rows[0]).toMatchObject({ summary: "Seal leaking", movedIn: 1, raisedInPeriod: false });
 
     // The weekly report of the September Friday in A still lists it; B's does not.
     expect((await buildWeekReport(t.db, admin, a, SEP)).issues.map((entry) => entry.summary)).toEqual(["Seal leaking"]);

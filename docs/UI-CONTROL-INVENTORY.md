@@ -183,6 +183,10 @@ Nothing else changes:
 
 A requester's account always sees Tickets. The choice is stored as the `hiddenParts` setting and recorded in the audit trail like every other setting.
 
+## 5e. Shared error summary (14 December 2026, code tidy-up)
+
+The problem links in the error summaries of Add item, Edit item and Add multiple (both its first-step and its grid summary) moved into one component, `components/ErrorSummary.tsx`. The markup, ids, test ids and the focus-on-click behaviour are unchanged. The control comparison therefore lists them once, under `ErrorSummary.tsx`, instead of under each panel.
+
 ## 6. Preservation boundaries outside the screens
 
 **Desktop File menu** (`desktop/standalone.mjs`, not edited): File › Back up the records…, Put a backup back…, Open the backups folder, Open the records folder, Close AssetFlow (Alt+F4); View › reload, reset zoom, zoom in, zoom out, full screen; Help › version line and the offline note.
