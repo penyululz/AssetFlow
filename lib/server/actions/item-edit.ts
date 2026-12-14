@@ -1,5 +1,5 @@
 import { requireDetached, requireNoParts } from "./parts";
-import { partsGuard, requireNoSeats } from "../guards";
+import { partsGuard, placesGuard, requireNoSeats } from "../guards";
 import { requireNotCheckedOut } from "../checkouts";
 import { resolveCustom } from "../custom-fields";
 import { sql } from "drizzle-orm";
@@ -11,6 +11,7 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, notFound, validation, type Issue } from "../errors";
 import { getItemRow, type ItemRow } from "../inventory";
+import { auditPlace, checkPlace } from "../places";
 import { detailFields, duplicateTag, fieldIssues, resolveName, tagOwner } from "./item-create";
 import { resolveProductType } from "./reference";
 
@@ -37,22 +38,27 @@ export function parseItemUpdate(payload: unknown): ItemUpdateInput {
   return data;
 }
 
-type Current = { custom: Record<string, string> | null; product_type_id: string | null; id: string; lab_id: string; tracking: string; quantity: number; tag: string; version: number; archived: boolean; in_transit: boolean; lifecycle: string };
+type Current = { place_id: string | null; custom: Record<string, string> | null; product_type_id: string | null; id: string; lab_id: string; tracking: string; quantity: number; tag: string; version: number; archived: boolean; in_transit: boolean; lifecycle: string };
 
 export const inTransit = () => conflict("IN_TRANSIT", "This item is on a transfer that has not been received yet. Receive or cancel the transfer first.");
 
 async function lockItem(tx: Tx, id: string): Promise<Current> {
   const found = rows<Current>(
-    await tx.execute(sql`select custom, product_type_id, id, lab_id, tracking, quantity, tag, version, archived_at is not null as archived, transit_order_id is not null as in_transit, lifecycle from items where id = ${id} for update`),
+    await tx.execute(sql`select place_id, custom, product_type_id, id, lab_id, tracking, quantity, tag, version, archived_at is not null as archived, transit_order_id is not null as in_transit, lifecycle from items where id = ${id} for update`),
   )[0];
   if (!found) throw notFound("That item no longer exists.");
   return found;
 }
 
 export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput): Promise<{ item: ItemRow }> {
+  // Lock order: the places guard comes before the item row, as for item.place.
+  if (input.placeId !== undefined) await placesGuard(tx);
   const current = await lockItem(tx, input.id);
   await requireLabWrite(tx, actor, current.lab_id);
   if (current.version !== input.expectedVersion) throw versionConflict("item");
+  // Not sent means unchanged; blank means not recorded.
+  const placeId = input.placeId === undefined ? current.place_id : input.placeId;
+  if (placeId && placeId !== current.place_id) await checkPlace(tx, placeId, current.lab_id);
 
   const nameId = await resolveName(tx, actor, input.name);
   // Not sent means unchanged; an explicit choice is validated; the item's own archived type is still accepted.
@@ -83,8 +89,10 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
       location = ${input.location ?? null}, model = ${input.model ?? null}, serial = ${input.serial ?? null},
       purchase_date = ${input.purchaseDate ?? null}, notes = ${input.notes ?? null}, teaching_use = ${input.teachingUse ?? null},
       core_role = ${input.coreRole ?? null}, specs = ${specs.length ? JSON.stringify(Object.fromEntries(specs)) : null}::jsonb,
-      ip_address = ${input.ipAddress ?? null}, anydesk_id = ${input.anydeskId ?? null}, product_type_id = ${productTypeId}, custom = ${custom ? JSON.stringify(custom) : null}::jsonb
+      ip_address = ${input.ipAddress ?? null}, anydesk_id = ${input.anydeskId ?? null}, product_type_id = ${productTypeId}, custom = ${custom ? JSON.stringify(custom) : null}::jsonb,
+      place_id = ${placeId}
     where id = ${input.id}`);
+  await auditPlace(tx, actor, { id: input.id, labId: current.lab_id }, current.place_id, placeId);
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'item.update', 'item', ${input.id}, ${current.lab_id}, ${JSON.stringify({ tag, name: input.name, quantity })}::jsonb)`);

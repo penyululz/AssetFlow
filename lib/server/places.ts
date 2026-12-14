@@ -186,6 +186,18 @@ export function parseItemPlace(payload: unknown): ItemPlaceInput {
   if (issues.length) throw validation(issues);
   return { id: source.id as string, expectedVersion: source.expectedVersion as number, placeId: isUuid(source.placeId) ? source.placeId : null };
 }
+/** Refuses a place that is not in use in the item's site. Call under the places guard. */
+export async function checkPlace(tx: Tx, placeId: string, labId: string) {
+  const place = rows<{ lab_id: string; archived: boolean }>(await tx.execute(sql`select lab_id, archived_at is not null as archived from places where id = ${placeId} for share`))[0];
+  if (!place || place.lab_id !== labId || place.archived) throw validation([{ path: "placeId", message: "Choose a place of this item's site that is in use." }]);
+}
+
+/** Notes in the audit trail that an item's place changed, the same way whichever form changed it. */
+export async function auditPlace(tx: Tx, actor: Actor, item: { id: string; labId: string }, from: string | null, to: string | null) {
+  if (from === to) return;
+  await tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail) values (${actor.id}, 'item.place', 'item', ${item.id}, ${item.labId}, ${JSON.stringify({ from, to })}::jsonb)`);
+}
+
 /** Records where in its lab an item is kept, or that this is not recorded. */
 export async function runItemPlace(tx: Tx, actor: Actor, input: ItemPlaceInput) {
   await placesGuard(tx);
@@ -193,11 +205,8 @@ export async function runItemPlace(tx: Tx, actor: Actor, input: ItemPlaceInput) 
   if (!item) throw notFound("That item no longer exists.");
   await requireLabWrite(tx, actor, item.lab_id);
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
-  if (input.placeId) {
-    const place = rows<{ lab_id: string; archived: boolean }>(await tx.execute(sql`select lab_id, archived_at is not null as archived from places where id = ${input.placeId} for share`))[0];
-    if (!place || place.lab_id !== item.lab_id || place.archived) throw validation([{ path: "placeId", message: "Choose a place of this item's site that is in use." }]);
-  }
+  if (input.placeId) await checkPlace(tx, input.placeId, item.lab_id);
   await tx.execute(sql`update items set place_id = ${input.placeId} where id = ${item.id}`);
-  await tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail) values (${actor.id}, 'item.place', 'item', ${item.id}, ${item.lab_id}, ${JSON.stringify({ from: item.place_id, to: input.placeId })}::jsonb)`);
+  await auditPlace(tx, actor, { id: item.id, labId: item.lab_id }, item.place_id, input.placeId);
   return { itemId: item.id, placeId: input.placeId };
 }
