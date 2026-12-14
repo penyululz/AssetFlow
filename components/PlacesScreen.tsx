@@ -9,9 +9,9 @@ import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { useForm } from "./useForm";
 
-type Place = { id: string; labId: string; name: string; path: string; typeId: string | null; type: string | null; parentId: string | null; storage: boolean; itemCount: number; archived: boolean; version: number };
+export type Place = { id: string; labId: string; name: string; path: string; typeId: string | null; type: string | null; parentId: string | null; storage: boolean; itemCount: number; archived: boolean; version: number };
 
-function usePlaces(labId?: string) {
+export function usePlaces(labId?: string) {
   const [places, setPlaces] = useState<Place[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {

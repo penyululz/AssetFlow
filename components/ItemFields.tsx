@@ -6,6 +6,7 @@ import { read } from "@/lib/client/api";
 import { useClassification } from "@/lib/client/reference";
 import type { Duplicate } from "@/lib/client/types";
 import { Icon } from "./Icon";
+import { PlaceField, RequiredMark } from "./PlaceField";
 
 export const SPEC_FIELDS: [string, string][] = [
   ["cpu", "Processor"],
@@ -34,10 +35,12 @@ export type DetailValues = {
   productTypeId: string;
   /** Answers to the custom fields of the product type, keyed by field ID. */
   custom: Record<string, string>;
+  /** The place in the site where it is kept; empty means not recorded. */
+  placeId: string;
 };
 
 export const emptyDetails = (): DetailValues => ({
-  tag: "", location: "", model: "", serial: "", purchaseDate: "", notes: "", teachingUse: "", coreRole: "", ipAddress: "", anydeskId: "", specs: {}, productTypeId: "", custom: {},
+  tag: "", location: "", model: "", serial: "", purchaseDate: "", notes: "", teachingUse: "", coreRole: "", ipAddress: "", anydeskId: "", specs: {}, productTypeId: "", custom: {}, placeId: "",
 });
 
 /** True when the name reads like a computer, so its specification fields are offered without asking. */
@@ -108,6 +111,37 @@ export function TextField(props: {
 }
 
 /**
+ * What the item is and where it is kept: product type, its custom fields, the place and the spot within it.
+ * Shared by Add item, Edit item and Add multiple. Add item and Add multiple require the type and the place.
+ */
+export function PlacementFields({
+  values,
+  onChange,
+  labId,
+  fieldId,
+  issueFor,
+  required,
+  canAddPlace,
+}: {
+  values: Pick<DetailValues, "productTypeId" | "custom" | "placeId" | "location">;
+  onChange: (patch: Partial<DetailValues>) => void;
+  labId: string;
+  fieldId: (path: string) => string;
+  issueFor: (path: string) => string | undefined;
+  required: boolean;
+  canAddPlace: boolean;
+}) {
+  return (
+    <div className="stack">
+      <ClassificationFields productTypeId={values.productTypeId} onChange={(productTypeId) => onChange({ productTypeId })} fieldId={fieldId} error={issueFor("productTypeId")} required={required} />
+      <CustomFieldInputs productTypeId={values.productTypeId} values={values.custom} onChange={(custom) => onChange({ custom })} fieldId={fieldId} issueFor={issueFor} />
+      <PlaceField labId={labId} value={values.placeId} onChange={(placeId) => onChange({ placeId })} fieldId={fieldId} error={issueFor("placeId")} required={required} canAdd={canAddPlace} />
+      <TextField id={fieldId("location")} label="Spot (optional)" hint="For example Row A or bench 3." value={values.location} onChange={(location) => onChange({ location })} error={issueFor("location")} />
+    </div>
+  );
+}
+
+/**
  * The optional details of an item, shared by Add item and Edit item.
  * Serial, IP address and AnyDesk ID are checked against existing items while typing;
  * a match is shown as a hint and never blocks the save.
@@ -161,10 +195,7 @@ export function OptionalFields({
 
   return (
     <div className="stack">
-      <ClassificationFields productTypeId={values.productTypeId} onChange={(productTypeId) => onChange({ productTypeId })} fieldId={fieldId} error={issueFor("productTypeId")} />
-      <CustomFieldInputs productTypeId={values.productTypeId} values={values.custom} onChange={(custom) => onChange({ custom })} fieldId={fieldId} issueFor={issueFor} />
       <TextField id={fieldId("tag")} label="Tag" hint={tagHint} mono value={values.tag} onChange={(tag) => onChange({ tag })} error={issueFor("tag")} />
-      <TextField id={fieldId("location")} label="Location" hint="Where at the site, for example Row A or the store cupboard." value={values.location} onChange={(location) => onChange({ location })} error={issueFor("location")} />
       <TextField id={fieldId("model")} label="Model" value={values.model} onChange={(model) => onChange({ model })} error={issueFor("model")} />
       <TextField id={fieldId("serial")} label="Serial number" value={values.serial} onChange={(next) => onChange({ serial: next })} error={issueFor("serial")} notice={notice("serial")} />
       <TextField id={fieldId("purchaseDate")} label="Purchase date" type="date" value={values.purchaseDate} onChange={(purchaseDate) => onChange({ purchaseDate })} error={issueFor("purchaseDate")} />
@@ -201,7 +232,7 @@ export function OptionalFields({
  * Product group, then category, then product type. Choosing a parent narrows the next list;
  * changing a parent clears a choice that no longer belongs under it, and says so.
  */
-export function ClassificationFields({ productTypeId, onChange, fieldId, error }: { productTypeId: string; onChange: (productTypeId: string) => void; fieldId: (path: string) => string; error?: string }) {
+export function ClassificationFields({ productTypeId, onChange, fieldId, error, required = false }: { productTypeId: string; onChange: (productTypeId: string) => void; fieldId: (path: string) => string; error?: string; required?: boolean }) {
   const reference = useClassification();
   const [groupId, setGroupId] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -278,11 +309,13 @@ export function ClassificationFields({ productTypeId, onChange, fieldId, error }
         <div className="field">
           <label className="label" htmlFor={fieldId("productTypeId")}>
             Product type
+            {required && <RequiredMark />}
           </label>
           <select
             id={fieldId("productTypeId")}
             value={productTypeId}
             disabled={!categoryId}
+            aria-required={required || undefined}
             aria-invalid={Boolean(error)}
             aria-describedby={fieldId("productTypeId-note")}
             onChange={(event) => {
@@ -301,7 +334,7 @@ export function ClassificationFields({ productTypeId, onChange, fieldId, error }
         </div>
       </div>
       <span id={fieldId("productTypeId-note")} className={error ? "field-error" : "hint"} role="status">
-        {error ?? cleared ?? "Optional. It describes what the item is, separately from how it is tracked or its condition."}
+        {error ?? cleared ?? (required ? "Required. It describes what the item is." : productTypeId ? "It describes what the item is, separately from how it is tracked or its condition." : "Not recorded yet. It describes what the item is.")}
       </span>
     </fieldset>
   );
