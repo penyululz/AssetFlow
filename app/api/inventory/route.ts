@@ -7,7 +7,7 @@ const UUID = /^[0-9a-f-]{36}$/i;
 const list = (value: string | null) => (value ? value.split(",").filter((entry) => entry === "none" || UUID.test(entry)).slice(0, 50) : undefined);
 
 /**
- * GET /api/inventory?lab=&q=&kind=&pgroup=&pcat=&ptype=&cond=&phys=&issue=&action=&sort=&archived=&cursor=
+ * GET /api/inventory?lab=&q=&kind=&pgroup=&pcat=&ptype=&cond=&phys=&issue=&action=&sort=&archived=&needs=&cursor=
  * One page, scoped to the labs the user may see. cond, phys, issue and action all look at the item's latest assessment.
  */
 export async function GET(request: Request) {
@@ -22,6 +22,7 @@ export async function GET(request: Request) {
       kind: KINDS.includes(kind) ? kind : undefined,
       sort: SORTS.includes(sort) ? sort : undefined,
       archived: query.get("archived") === "1",
+      needsMaintenance: query.get("needs") === "1",
       productGroups: list(query.get("pgroup")),
       productCategories: list(query.get("pcat")),
       productTypes: list(query.get("ptype")),

@@ -115,7 +115,7 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
       {!item && (
         <header className="page-head">
           <div>
-            <h1>Actions</h1>
+            <h1>Issues and work orders</h1>
             <p className="muted">Problems that have been found, and the work to deal with them. Finishing a job does not change an item&apos;s condition: record that in an inspection.</p>
           </div>
         </header>

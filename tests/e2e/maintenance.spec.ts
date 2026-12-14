@@ -1,0 +1,40 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, mutate, signIn, unique } from "./helpers";
+
+test("the menu runs Sites and places, Inventory, Maintenance; the Maintenance page lists an item with an open issue", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const broken = unique("Broken Scope");
+  const fine = unique("Fine Scope");
+  const made = await mutate<{ item: { id: string } }>(admin, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name: broken });
+  await mutate(admin, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name: fine });
+  const reference = await (await admin.get("/api/reference?field=issue_types")).json();
+  const power = reference.options.find((option: { seedKey: string }) => option.seedKey === "issue_types.power_issue");
+  await mutate(admin, "issue.create", { itemId: made.item.id, summary: "Does not power on", issueTypeIds: [power.id], affectedQuantity: 1 });
+  await admin.dispose();
+  await signIn(page, tech.login, tech.password);
+
+  // The group headings are decorative (hidden from screen readers), so they are read from the page itself.
+  const headings = page.getByRole("navigation", { name: "Main" }).locator(".nav-heading");
+  await expect(headings).toHaveText(["Sites and places", "Inventory", "Maintenance", "Movement", "Records"]);
+
+  await page.getByRole("link", { name: "Items needing maintenance" }).first().click();
+  await expect(page).toHaveURL(/\/maintenance$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Maintenance" })).toBeVisible();
+  const list = page.getByTestId("maintenance-items");
+  await expect(list).toContainText(broken);
+  await expect(list).toContainText("Open issue or work order");
+  await expect(list).not.toContainText(fine);
+  await expect(page.getByRole("link", { name: "Issues and work orders" }).last()).toBeVisible();
+
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations.map((v) => `${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
+  await expectNoSidewaysScroll(page);
+
+  await page.getByRole("link", { name: "Open in Inventory" }).click();
+  await expect(page.getByLabel("Needs maintenance only")).toBeChecked();
+  await expect(page.getByTestId("inventory").locator("tbody tr", { hasText: broken })).toHaveCount(1);
+  await expect(page.getByTestId("inventory").locator("tbody tr", { hasText: fine })).toHaveCount(0);
+});

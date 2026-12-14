@@ -213,12 +213,23 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const weekHref = oneLab ? `/labs/${oneLab.id}/week/${fridayOnOrAfter(todayIn())}` : null;
   // An account for tickets only is shown tickets only. The server refuses it everything else whatever is drawn here.
   const ticketsOnly = user.role === "requester";
+  // In the order the work is done: set up the sites and their places, record what is there, keep it working,
+  // move it, then the records. The owner asked for this order on 14 December 2026.
   const staffGroups: { heading?: string; entries: NavEntry[] }[] = [
+    { entries: [{ href: "/", label: "Home", icon: "home", primary: true }] },
     {
-      heading: "Workspace",
+      heading: "Sites and places",
       entries: [
-        { href: "/", label: "Home", icon: "home", primary: true },
-        { href: "/inventory", label: "Inventory", icon: "box", primary: true },
+        // "Site" is the name on screen for the top-level container the records call a lab; the address stays /labs.
+        { href: "/labs", label: user.role === "technician" ? "My sites" : "Sites", icon: "building", primary: true },
+        { href: "/places", label: "Places", icon: "pin" },
+      ],
+    },
+    { heading: "Inventory", entries: [{ href: "/inventory", label: "Inventory", icon: "box", primary: true }] },
+    {
+      heading: "Maintenance",
+      entries: [
+        { href: "/maintenance", label: "Items needing maintenance", short: "Maintenance", icon: "wrench" },
         ...(weekHref ? [{ href: weekHref, label: "Weekly inspection", icon: "clipboard" as const }] : []),
         { href: "/actions", label: "Issues and work orders", short: "Issues", icon: "warning", primary: true },
         { href: "/tickets", label: "Tickets", icon: "ticket" },
@@ -237,18 +248,16 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       entries: [
         { href: "/reports", label: "Reports", icon: "file" },
         { href: "/licences", label: "Licences", icon: "key" },
-        // "Site" is the name on screen for the top-level container the records call a lab; the address stays /labs.
-        { href: "/labs", label: user.role === "technician" ? "My sites" : "Sites", icon: "building", primary: true },
-        { href: "/places", label: "Places", icon: "pin" },
         { href: "/jobs", label: "Background work", icon: "clock" },
       ],
     },
   ];
   // Pairing a computer exists only where there are accounts to pair it with: never in the local workspace.
   const devicesEntry: NavEntry[] = user.localWorkspace ? [] : [{ href: "/devices", label: "Paired computers", icon: "monitor" }];
+  const records = staffGroups.find((group) => group.heading === "Records")!;
   // On this computer, the way to an organisation's team workspace, if one is linked or is to be.
-  if (user.localWorkspace) staffGroups[2]!.entries.push({ href: "/team", label: "Team workspace", icon: "people" });
-  if (devicesEntry.length) staffGroups[2]!.entries.push(...devicesEntry);
+  if (user.localWorkspace) records.entries.push({ href: "/team", label: "Team workspace", icon: "people" });
+  if (devicesEntry.length) records.entries.push(...devicesEntry);
   const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry, ...devicesEntry] }] : staffGroups;
   const adminEntries: NavEntry[] =
     user.role === "administrator"

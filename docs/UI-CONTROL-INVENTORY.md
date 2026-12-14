@@ -138,6 +138,29 @@ The owner asked for an item's place to be chosen in Add item and Edit item, and 
 
 The item page's own "Where it is kept" control (`item.place`) is unchanged.
 
+## 5b. Menu order and the Maintenance page (14 December 2026, owner's request)
+
+Every menu entry is kept with the same address; the groups were reordered so the menu follows the work: set up sites and places, record items, keep them working, move them, then the records.
+
+| Entry | Group before | Group now |
+|---|---|---|
+| Home | Workspace | First, with no heading |
+| Sites (My sites), Places | Records | Sites and places (second) |
+| Inventory | Workspace | Inventory |
+| Weekly inspection, Issues and work orders, Tickets | Workspace | Maintenance |
+| Transfers, Checkouts, Procurement | Movement | Movement (same) |
+| Reports, Licences, Background work, Team workspace, Paired computers | Records | Records (same) |
+
+The phone's bottom bar keeps the same four entries (Home, Inventory, Issues, Sites). The Issues and work orders page heading changed from "Actions" to "Issues and work orders", the name the menu already used.
+
+| Added control | Screen | Calls | Drawn when |
+|---|---|---|---|
+| Items needing maintenance (menu) | Every screen | `/maintenance` | Staff (not requesters) |
+| Weekly inspection, Issues and work orders, Tickets (links) | Maintenance | The same addresses as the menu entries | Always |
+| Open in Inventory | Maintenance | `/inventory?needs=1` | At least one item needs maintenance |
+| Try again | Maintenance | Reloads the list | The list failed to load |
+| Needs maintenance only (checkbox) | Inventory | `setFilter({ needs })`, sent as `needs=1` | Always |
+
 ## 6. Preservation boundaries outside the screens
 
 **Desktop File menu** (`desktop/standalone.mjs`, not edited): File › Back up the records…, Put a backup back…, Open the backups folder, Open the records folder, Close AssetFlow (Alt+F4); View › reload, reset zoom, zoom in, zoom out, full screen; Help › version line and the offline note.

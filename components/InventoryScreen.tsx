@@ -27,7 +27,7 @@ const COLUMNS = [
   { key: "kind", label: "Kind, model and location" },
   { key: "condition", label: "Condition" },
 ];
-const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "place", "cond", "issue", "action", "sort", "archived"] as const;
+const FILTERS = ["lab", "q", "kind", "pgroup", "pcat", "ptype", "place", "cond", "issue", "action", "needs", "sort", "archived"] as const;
 
 /** The availability summary, with the fact it rests on as a tooltip and for screen readers. */
 export function AvailabilityChip({ item }: { item: Pick<ItemRow, "lifecycle" | "inTransit" | "quantity" | "activeWork" | "checkedOut" | "assessment" | "place"> }) {
@@ -339,6 +339,10 @@ export function InventoryScreen() {
             Condition, issue type and action all look at each item&apos;s latest assessment, the same one for all three.
           </p>
         )}
+        <label className="choice">
+          <input type="checkbox" checked={filter.needs === "1"} onChange={(event) => setFilter({ needs: event.target.checked ? "1" : "" })} />
+          Needs maintenance only
+        </label>
         <label className="choice">
           <input type="checkbox" checked={showArchived} onChange={(event) => setFilter({ archived: event.target.checked ? "1" : "" })} />
           Show archived and retired

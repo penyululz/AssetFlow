@@ -1,4 +1,5 @@
 import { customValues, type CustomValue } from "./custom-fields";
+import { TERMINAL } from "@/lib/domain/work-status";
 import { sql, type SQL } from "drizzle-orm";
 import type { Kind } from "@/lib/domain/tags";
 import { visibleLabs, seesAllSites } from "./access";
@@ -96,6 +97,13 @@ const itemJoins = sql`from items i join item_names n on n.id = i.name_id join la
     order by a.assessed_at desc, a.created_at desc, a.id desc limit 1
   ) la on true`;
 
+const terminalWork = sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `);
+/** An item needs maintenance while something about it is still open: the Maintenance page lists these. */
+const needsMaintenance = sql`(
+  exists (select 1 from issues s where s.item_id = i.id and s.status = 'open')
+  or exists (select 1 from work_orders w left join ref_options st on st.id = w.status_id where w.item_id = i.id and (st.seed_key is null or st.seed_key not in (${terminalWork})))
+  or exists (select 1 from assessment_groups g join ref_options f on f.id = g.functional_condition_id where g.assessment_id = la.id and f.seed_key = 'functional_condition.not_working'))`;
+
 export async function getItemRow(tx: Tx, id: string): Promise<ItemRow | null> {
   return rows<ItemRow>(await tx.execute(sql`select ${itemColumns} ${itemJoins} where i.id = ${id}`))[0] ?? null;
 }
@@ -125,6 +133,8 @@ export type InventoryQuery = {
   actions?: string[];
   /** Include archived items (they are marked). */
   archived?: boolean;
+  /** Only items that need maintenance: an open issue, a work order not finished or cancelled, or a unit not working in the latest assessment. */
+  needsMaintenance?: boolean;
   cursor?: string;
   limit?: number;
 };
@@ -157,6 +167,7 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery)
   if (!query.archived) filters.push(sql`i.archived_at is null and i.lifecycle = 'active'`);
   if (query.kind) filters.push(sql`i.kind = ${query.kind}`);
   if (query.placeId) filters.push(sql`i.place_id = ${query.placeId}`);
+  if (query.needsMaintenance) filters.push(needsMaintenance);
   for (const [list, column] of [[query.productTypes, sql`i.product_type_id`], [query.productCategories, sql`pt.parent_id`], [query.productGroups, sql`pc.parent_id`]] as const) {
     if (!list?.length) continue;
     const ids = list.filter((id) => /^[0-9a-f-]{36}$/i.test(id));
