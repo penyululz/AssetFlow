@@ -2,7 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, mutate, signIn, unique } from "./helpers";
 
-test("the menu runs Sites and places, Inventory, Maintenance; the Maintenance page lists an item with an open issue", async ({ page, playwright, baseURL }) => {
+test("the menu reads as numbered steps (set up, add items, keep them working, move, records); the Maintenance page lists an item with an open issue", async ({ page, playwright, baseURL }) => {
   const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
   const lab = await createLab(admin);
   const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
@@ -19,7 +19,7 @@ test("the menu runs Sites and places, Inventory, Maintenance; the Maintenance pa
   // The group headings are decorative (hidden from screen readers), and on a phone the sidebar itself is folded away,
   // so the menu is read from the page's markup rather than from what is visible.
   const headings = page.locator('nav[aria-label="Main"] .nav-heading');
-  await expect(headings).toHaveText(["Sites and places", "Inventory", "Maintenance", "Movement", "Records"]);
+  await expect(headings).toHaveText([/^1\s*Set up where things are$/, /^2\s*Add your items$/, /^3\s*Keep them working$/, /^4\s*Move and lend$/, /^5\s*Records$/]);
 
   await expect(page.locator('nav[aria-label="Main"] a[href="/maintenance"]')).toHaveText(/Needs maintenance/);
   await page.goto("/maintenance");

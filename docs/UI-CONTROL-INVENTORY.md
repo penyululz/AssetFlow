@@ -161,6 +161,10 @@ The phone's bottom bar keeps the same four entries (Home, Inventory, Issues, Sit
 | Try again | Maintenance | Reloads the list | The list failed to load |
 | Needs maintenance only (checkbox) | Inventory | `setFilter({ needs })`, sent as `needs=1` | Always |
 
+### Numbered steps (14 December 2026, owner's request)
+
+The group headings now read as numbered steps: 1 Set up where things are, 2 Add your items, 3 Keep them working, 4 Move and lend, 5 Records. Configuration stays unnumbered. No entry was renamed, moved or removed. The page header keeps the short names (Sites and places, Inventory, Maintenance, Movement, Records). Numbers are given after hidden parts are left out, so they never skip.
+
 ## 5c. IT-only fields (14 December 2026, owner's request)
 
 IP address, AnyDesk ID and the computer specifications (and Add computer specifications) are still in Add item and Edit item, and IP address and AnyDesk ID are still columns in Add multiple. They are now drawn only for IT equipment (`showsItFields` in `lib/client/item-kind.ts`):

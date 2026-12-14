@@ -280,6 +280,9 @@ p.saved-note { align-items: center; }
 /* The list is what scrolls, so the product name and the workspace note stay where they are in a short window. */
 .nav-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 8px; scrollbar-width: thin; }
 .nav-heading { padding: 14px 8px 4px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--am-text-secondary); }
+/* The menu's groups are the steps of the work, numbered so a new person sees where to start. */
+.nav-heading span { display: flex; align-items: center; gap: 8px; }
+.nav-step { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--am-border); border-radius: 50%; font-size: 11px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--am-text-secondary); }
 .nav-link { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 8px; border-radius: var(--am-radius); color: var(--am-text); text-decoration: none; font-weight: 500; transition: background-color var(--am-ease), color var(--am-ease); }
 .nav-link .icon { color: var(--am-text-secondary); }
 .nav-link > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

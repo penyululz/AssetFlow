@@ -218,20 +218,23 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   // An account for tickets only is shown tickets only. The server refuses it everything else whatever is drawn here.
   const ticketsOnly = user.role === "requester";
   // In the order the work is done: set up the sites and their places, record what is there, keep it working,
-  // move it, then the records. The owner asked for this order on 14 December 2026.
-  const staffGroups: { heading?: string; entries: NavEntry[] }[] = [
+  // move it, then the records. The owner asked for this order on 14 December 2026, and for the groups to read as
+  // numbered steps so a new person sees where to start. `crumb` is the group's short name in the page header.
+  const staffGroups: { heading?: string; crumb?: string; step?: number; entries: NavEntry[] }[] = [
     { entries: [{ href: "/", label: "Home", icon: "home", primary: true }] },
     {
-      heading: "Sites and places",
+      heading: "Set up where things are",
+      crumb: "Sites and places",
       entries: [
         // "Site" is the name on screen for the top-level container the records call a lab; the address stays /labs.
         { href: "/labs", label: user.role === "technician" ? "My sites" : "Sites", icon: "building", primary: true },
         { href: "/places", label: "Places", icon: "pin" },
       ],
     },
-    { heading: "Inventory", entries: [{ href: "/inventory", label: "Inventory", icon: "box", primary: true }] },
+    { heading: "Add your items", crumb: "Inventory", entries: [{ href: "/inventory", label: "Inventory", icon: "box", primary: true }] },
     {
-      heading: "Maintenance",
+      heading: "Keep them working",
+      crumb: "Maintenance",
       entries: [
         { href: "/maintenance", label: "Needs maintenance", short: "Maintenance", icon: "wrench" },
         ...(weekHref ? [{ href: weekHref, label: "Weekly inspection", icon: "clipboard" as const }] : []),
@@ -240,7 +243,8 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       ],
     },
     {
-      heading: "Movement",
+      heading: "Move and lend",
+      crumb: "Movement",
       entries: [
         { href: "/transfers", label: "Transfers", icon: "move" },
         { href: "/checkouts", label: "Checkouts", icon: "people" },
@@ -258,13 +262,17 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   ];
   // Pairing a computer exists only where there are accounts to pair it with: never in the local workspace.
   const devicesEntry: NavEntry[] = user.localWorkspace ? [] : [{ href: "/devices", label: "Paired computers", icon: "monitor" }];
-  const records = staffGroups.find((group) => group.heading === "Records")!;
+  const records = staffGroups[staffGroups.length - 1]!;
   // On this computer, the way to an organisation's team workspace, if one is linked or is to be.
   if (user.localWorkspace) records.entries.push({ href: "/team", label: "Team workspace", icon: "people" });
   if (devicesEntry.length) records.entries.push(...devicesEntry);
   // Parts the organisation does not use are left out of the menu (Settings). A requester's account is only ever shown its tickets.
   const hidden = hiddenHrefs(summary.settings.hiddenParts);
-  const shownGroups = staffGroups.map((group) => ({ ...group, entries: group.entries.filter((entry) => !hidden.has(entry.href)) })).filter((group) => group.entries.length > 0);
+  // Steps are numbered after hiding, so the numbers never skip.
+  const shownGroups = staffGroups
+    .map((group) => ({ ...group, entries: group.entries.filter((entry) => !hidden.has(entry.href)) }))
+    .filter((group) => group.entries.length > 0)
+    .map((group, index) => (group.heading ? { ...group, step: index } : group));
   const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry, ...devicesEntry] }] : shownGroups;
   const adminEntries: NavEntry[] =
     user.role === "administrator"
@@ -283,7 +291,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     if (pathname === "/notifications") return { group: "Records", page: "Notifications" };
     for (const group of navGroups) {
       const entry = group.entries.find((candidate) => isCurrentPath(candidate.href));
-      if (entry) return { group: group.heading ?? "", page: pathname.startsWith("/inventory/") ? "Inventory › Asset" : entry.label };
+      if (entry) return { group: group.crumb ?? group.heading ?? "", page: pathname.startsWith("/inventory/") ? "Inventory › Asset" : entry.label };
     }
     const admin = adminEntries.find((candidate) => pathname.startsWith(candidate.href));
     return admin ? { group: "Configuration", page: admin.label } : null;
@@ -454,7 +462,10 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
               <Fragment key={group.heading ?? "main"}>
                 {group.heading && (
                   <li className="nav-heading" aria-hidden="true">
-                    <span>{group.heading}</span>
+                    <span>
+                      {"step" in group && group.step ? <b className="nav-step">{group.step}</b> : null}
+                      {group.heading}
+                    </span>
                   </li>
                 )}
                 {group.entries.map((entry) => navLink(entry, false))}
@@ -500,7 +511,10 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
                 <Fragment key={group.heading ?? "main"}>
                   {group.heading && (
                     <li className="nav-heading" aria-hidden="true">
-                      <span>{group.heading}</span>
+                      <span>
+                        {"step" in group && group.step ? <b className="nav-step">{group.step}</b> : null}
+                        {group.heading}
+                      </span>
                     </li>
                   )}
                   {group.entries.map((entry) => navLink(entry, true))}
