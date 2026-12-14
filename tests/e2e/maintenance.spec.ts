@@ -21,7 +21,7 @@ test("the menu runs Sites and places, Inventory, Maintenance; the Maintenance pa
   const headings = page.locator('nav[aria-label="Main"] .nav-heading');
   await expect(headings).toHaveText(["Sites and places", "Inventory", "Maintenance", "Movement", "Records"]);
 
-  await expect(page.locator('nav[aria-label="Main"] a[href="/maintenance"]')).toHaveText(/Items needing maintenance/);
+  await expect(page.locator('nav[aria-label="Main"] a[href="/maintenance"]')).toHaveText(/Needs maintenance/);
   await page.goto("/maintenance");
   await expect(page.getByRole("heading", { level: 1, name: "Maintenance" })).toBeVisible();
   const list = page.getByTestId("maintenance-items");

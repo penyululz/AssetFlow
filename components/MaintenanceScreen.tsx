@@ -91,7 +91,7 @@ export function MaintenanceScreen() {
               {items.length < page.total ? `, showing the first ${items.length}` : ""}
             </p>
             <div className="table-wrap">
-              <table data-testid="maintenance-items">
+              <table className="plain-table" data-testid="maintenance-items">
                 <thead>
                   <tr>
                     <th scope="col">Tag</th>

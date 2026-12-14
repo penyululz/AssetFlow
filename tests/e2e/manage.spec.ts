@@ -33,6 +33,7 @@ test("Undo after adding removes the item and keeps its tag reserved", async ({ p
 
   await page.getByRole("button", { name: "Add another item" }).click();
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-002`);
 });
@@ -77,7 +78,7 @@ test("editing an item saves, and a stale edit is shown side by side instead of o
 
   await row(page, name).getByRole("button", { name: /^Edit/ }).click();
   const panel = page.getByRole("dialog", { name: "Edit item" });
-  await expect(panel.getByLabel("Location")).toHaveValue("Room A");
+  await expect(panel.getByLabel("Spot (optional)")).toHaveValue("Room A");
   await expect(panel.getByRole("button", { name: "Save changes" })).toBeDisabled();
   await panel.getByLabel("Model").fill("Epson EB-X51");
   await expect(panel.getByTestId("save-state")).toHaveText("Unsaved changes");
@@ -88,18 +89,18 @@ test("editing an item saves, and a stale edit is shown side by side instead of o
   // Someone else changes the item while this person has the form open.
   await row(page, name).getByRole("button", { name: /^Edit/ }).click();
   await expect(panel.getByLabel("Model")).toHaveValue("Epson EB-X51");
-  await panel.getByLabel("Location").fill("Room B");
+  await panel.getByLabel("Spot (optional)").fill("Room B");
   await mutate(admin, "item.update", { id: created.item.id, expectedVersion: created.item.version + 1, name, location: "Store", model: "Epson EB-X51" });
   await panel.getByRole("button", { name: "Save changes" }).click();
 
   const conflict = page.getByRole("dialog", { name: "Someone else changed this item" });
   await expect(conflict).toBeVisible();
-  await expect(conflict.getByRole("row", { name: /Location/ })).toContainText("Store");
-  await expect(conflict.getByRole("row", { name: /Location/ })).toContainText("Room B");
+  await expect(conflict.getByRole("row", { name: /Spot/ })).toContainText("Store");
+  await expect(conflict.getByRole("row", { name: /Spot/ })).toContainText("Room B");
   expect((await owner.query("select location from items where id = $1", [created.item.id])).rows[0].location).toBe("Store");
 
   await conflict.getByRole("button", { name: "Keep my edits and review" }).click();
-  await expect(panel.getByLabel("Location")).toHaveValue("Room B");
+  await expect(panel.getByLabel("Spot (optional)")).toHaveValue("Room B");
   await panel.getByRole("button", { name: "Save changes" }).click();
   await expect(row(page, name)).toContainText("Room B");
   expect((await owner.query("select location from items where id = $1", [created.item.id])).rows[0].location).toBe("Room B");
@@ -255,13 +256,15 @@ test("Edit item: an item with no place or type still saves, and choosing a place
   await expect(panel.getByText("Not recorded yet.", { exact: true })).toBeVisible();
   await panel.getByLabel("Model").fill("TBS1052C");
   await panel.getByRole("button", { name: "Save changes" }).click();
-  await expect(panel.getByTestId("save-state")).toHaveText("Saved");
+  await expect(page.getByTestId("toast")).toContainText(`Saved changes to ${name}`);
+  await expect(panel).toHaveCount(0);
 
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await panel.getByRole("combobox", { name: "Place", exact: true }).selectOption({ label: "Lab bench" });
   await expect(panel.getByLabel("Spot (optional)")).toBeVisible();
   await panel.getByLabel("Spot (optional)").fill("Row B");
   await panel.getByRole("button", { name: "Save changes" }).click();
-  await expect(panel.getByTestId("save-state")).toHaveText("Saved");
+  await expect(panel).toHaveCount(0);
   const stored = (await owner.query("select place_id, location, model from items where id = $1", [created.item.id])).rows[0];
   expect(stored).toEqual({ place_id: place.id, location: "Row B", model: "TBS1052C" });
 });

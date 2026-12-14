@@ -155,7 +155,7 @@ The phone's bottom bar keeps the same four entries (Home, Inventory, Issues, Sit
 
 | Added control | Screen | Calls | Drawn when |
 |---|---|---|---|
-| Items needing maintenance (menu) | Every screen | `/maintenance` | Staff (not requesters) |
+| Needs maintenance (menu; the page heading is Maintenance, its list Items needing maintenance) | Every screen | `/maintenance` | Staff (not requesters) |
 | Weekly inspection, Issues and work orders, Tickets (links) | Maintenance | The same addresses as the menu entries | Always |
 | Open in Inventory | Maintenance | `/inventory?needs=1` | At least one item needs maintenance |
 | Try again | Maintenance | Reloads the list | The list failed to load |

@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, fillRequired, ownerPool, SERVER_LOG, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, createLab, createPlace, createStaff, fillRequired, ownerPool, SERVER_LOG, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -18,6 +18,8 @@ async function technicianWithLab(playwright: { request: Parameters<typeof apiAs>
   const admin = await apiAs(playwright.request, baseURL, ADMIN.login, ADMIN.password);
   const lab = await createLab(admin);
   const tech = await createStaff(playwright.request, baseURL, admin, "technician", [lab.id]);
+  // The place exists beforehand, so the only save these tests see is the item's own.
+  await createPlace(admin, lab.id, "Room 1");
   await admin.dispose();
   return { lab, tech };
 }

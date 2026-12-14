@@ -64,7 +64,9 @@ export async function createPlace(admin: APIRequestContext, labId: string, name 
 /** An IT product type, for tests that need the IP address and AnyDesk fields. Its tags read L1-PC-001. */
 export const DESKTOP = { group: "IT assets", category: "Computing", type: "Desktop computer" };
 
-export async function fillRequired(scope: Page | Locator, placeName = "Room 1", type = { group: "Parts and supplies", category: "Computer components", type: "RAM module" }) {
+export async function fillRequired(page: Page | Locator, placeName = "Room 1", type = { group: "Parts and supplies", category: "Computer components", type: "RAM module" }) {
+  // On a whole page, fill the open form: the Inventory page has filters with the same labels.
+  const scope = "goto" in page ? page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^(Save item|Next)/ }) }) : page;
   await scope.getByLabel("Product group", { exact: true }).selectOption({ label: type.group });
   await scope.getByLabel("Category", { exact: true }).selectOption({ label: type.category });
   await scope.getByRole("combobox", { name: "Product type", exact: true }).selectOption({ label: type.type });

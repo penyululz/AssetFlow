@@ -46,6 +46,9 @@ const timeOf = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-di
 
 export function AppShell({ summary: initial, children }: { summary: HomeSummary; children: ReactNode }) {
   const [summary, setSummary] = useState(initial);
+  // The shell stays mounted from page to page, so settings saved since it first loaded (for example the parts shown in the menu)
+  // are taken from each newly served page rather than kept from the first one.
+  useEffect(() => setSummary((current) => ({ ...current, settings: initial.settings })), [initial.settings]);
   const user = summary.user;
   const pathname = usePathname();
   const router = useRouter();
@@ -230,7 +233,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     {
       heading: "Maintenance",
       entries: [
-        { href: "/maintenance", label: "Items needing maintenance", short: "Maintenance", icon: "wrench" },
+        { href: "/maintenance", label: "Needs maintenance", short: "Maintenance", icon: "wrench" },
         ...(weekHref ? [{ href: weekHref, label: "Weekly inspection", icon: "clipboard" as const }] : []),
         { href: "/actions", label: "Issues and work orders", short: "Issues", icon: "warning", primary: true },
         { href: "/tickets", label: "Tickets", icon: "ticket" },
