@@ -7,7 +7,7 @@ import { useEscape } from "@/lib/client/useEscape";
 import type { ItemDetail, ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
-import { looksLikeComputer, OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
+import { OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
 
 type Values = DetailValues & { name: string; quantity: number };
 type SaveState = "clean" | "unsaved" | "saving" | "saved" | "failed" | "conflict";
@@ -244,7 +244,8 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
               fieldId={fieldId}
               issueFor={issueFor}
               excludeId={itemId}
-              suggestSpecs={detail.kind === "equipment" && looksLikeComputer(values.name)}
+              kind={detail.kind}
+              name={values.name}
               tagHint="Changing a tag does not free the old one for reuse."
             />
           </div>

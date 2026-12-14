@@ -161,6 +161,14 @@ The phone's bottom bar keeps the same four entries (Home, Inventory, Issues, Sit
 | Try again | Maintenance | Reloads the list | The list failed to load |
 | Needs maintenance only (checkbox) | Inventory | `setFilter({ needs })`, sent as `needs=1` | Always |
 
+## 5c. IT-only fields (14 December 2026, owner's request)
+
+IP address, AnyDesk ID and the computer specifications (and Add computer specifications) are still in Add item and Edit item, and IP address and AnyDesk ID are still columns in Add multiple. They are now drawn only for IT equipment (`showsItFields` in `lib/client/item-kind.ts`):
+- the product type is in the IT assets group;
+- or, with no type yet, the name reads like a computer.
+
+They are never drawn for a supply. They are always drawn when the item already has a value in any of them, so nothing stored is hidden. The server, the Excel register and the import are unchanged.
+
 ## 6. Preservation boundaries outside the screens
 
 **Desktop File menu** (`desktop/standalone.mjs`, not edited): File › Back up the records…, Put a backup back…, Open the backups folder, Open the records folder, Close AssetFlow (Alt+F4); View › reload, reset zoom, zoom in, zoom out, full screen; Help › version line and the offline note.

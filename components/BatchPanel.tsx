@@ -3,6 +3,8 @@
 import { useId, useRef, useState } from "react";
 import { ApiError, NetworkError, newRequestId, write, type Issue } from "@/lib/client/api";
 import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
+import { showsItFields } from "@/lib/client/item-kind";
+import { useClassification } from "@/lib/client/reference";
 import { missingRequired, requiredSummary } from "@/lib/client/required";
 import { useEscape } from "@/lib/client/useEscape";
 import type { ItemRow } from "@/lib/client/types";
@@ -51,7 +53,13 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
   const [issues, setIssues] = useState<Issue[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const requestId = useRef(newRequestId());
+  const classification = useClassification();
   useEscape(onClose);
+  // IP address and AnyDesk ID are columns for IT equipment only; anything already typed in them keeps them shown.
+  const typedIt = draft.rows.some((row) => row.ipAddress.trim() || row.anydeskId.trim());
+  const columns = showsItFields({ kind: draft.kind, name: draft.name, productTypeId: draft.productTypeId ?? "", stored: typedIt }, classification)
+    ? COLUMNS
+    : COLUMNS.filter(([key]) => key === "tag" || key === "serial");
 
   const update = (patch: Partial<Draft>) =>
     setDraftState((current) => {
@@ -67,14 +75,14 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
     if (!/[\t\n]/.test(text.trim())) return; // a single value pastes normally
     event.preventDefault();
     const lines = text.replace(/\r/g, "").split("\n").filter((line, i, all) => line !== "" || i < all.length - 1);
-    const startColumn = COLUMNS.findIndex(([key]) => key === column);
+    const startColumn = columns.findIndex(([key]) => key === column);
     const count = Math.min(100, Math.max(draft.count, rowIndex + lines.length));
     const rows = resize(draft.rows, count).map((row) => ({ ...row }));
     lines.forEach((line, lineIndex) => {
       const target = rows[rowIndex + lineIndex];
       if (!target) return;
       line.split("\t").forEach((value, cellIndex) => {
-        const key = COLUMNS[startColumn + cellIndex]?.[0];
+        const key = columns[startColumn + cellIndex]?.[0];
         if (key) target[key] = value.trim();
       });
     });
@@ -272,7 +280,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
                 <thead>
                   <tr>
                     <th scope="col">#</th>
-                    {COLUMNS.map(([key, label]) => (
+                    {columns.map(([key, label]) => (
                       <th key={key} scope="col">
                         {label}
                       </th>
@@ -283,7 +291,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
                   {draft.rows.slice(0, draft.count).map((row, index) => (
                     <tr key={index} data-invalid={issues.some((issue) => issue.row === index) || undefined}>
                       <th scope="row">{index + 1}</th>
-                      {COLUMNS.map(([key, label]) => (
+                      {columns.map(([key, label]) => (
                         <td key={key}>
                           <input
                             id={cellId(index, key)}

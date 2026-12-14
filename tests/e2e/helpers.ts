@@ -61,6 +61,9 @@ export async function createPlace(admin: APIRequestContext, labId: string, name 
  * place, or a new place made with Add a place when the site has none. The default type, RAM module, has no
  * tag prefix, so the item keeps the kind letter in its tag (L1-E-001) as tests written before types were required expect.
  */
+/** An IT product type, for tests that need the IP address and AnyDesk fields. Its tags read L1-PC-001. */
+export const DESKTOP = { group: "IT assets", category: "Computing", type: "Desktop computer" };
+
 export async function fillRequired(scope: Page | Locator, placeName = "Room 1", type = { group: "Parts and supplies", category: "Computer components", type: "RAM module" }) {
   await scope.getByLabel("Product group", { exact: true }).selectOption({ label: type.group });
   await scope.getByLabel("Category", { exact: true }).selectOption({ label: type.category });

@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, fillRequired, ownerPool, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, createLab, createStaff, DESKTOP, expectNoSidewaysScroll, fillRequired, ownerPool, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -77,7 +77,7 @@ test("a wrong IP address is explained beside the field and nothing typed is lost
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Desktop PC");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", DESKTOP);
   await page.getByText("Optional details").click();
   await page.getByLabel("IP address").fill("10.0.0.999");
   await page.getByLabel("AnyDesk ID").fill("123 456 789");

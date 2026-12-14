@@ -9,7 +9,7 @@ import { useEscape } from "@/lib/client/useEscape";
 import type { ItemRow, Kind, LabRef } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
-import { emptyDetails, looksLikeComputer, OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
+import { emptyDetails, OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
 import { RequiredMark } from "./PlaceField";
 
 const FORM = "add-item";
@@ -502,7 +502,8 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                         onChange={update}
                         fieldId={fieldId}
                         issueFor={issueFor}
-                        suggestSpecs={draft.kind === "equipment" && looksLikeComputer(draft.name)}
+                        kind={draft.kind}
+                        name={draft.name}
                         tagHint={lab ? `Leave blank to get the next ${lab.code} tag.` : "Leave blank to get the next tag for this site."}
                       />
                     </details>

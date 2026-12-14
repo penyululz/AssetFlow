@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createPlace, createStaff, expectNoSidewaysScroll, fillRequired, mutate, ownerPool, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, createLab, createPlace, createStaff, DESKTOP, expectNoSidewaysScroll, fillRequired, mutate, ownerPool, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -44,7 +44,7 @@ test("Save & add another keeps shared details, clears identifiers and counts; a 
   const name = unique("Lab PC");
   const serial = unique("SN").replace(" ", "-");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", DESKTOP);
   await page.getByText("Optional details").click();
   await expect(page.getByLabel("Processor")).toBeVisible(); // a "PC" gets its specification fields without asking
   await page.getByLabel("Model").fill("OptiPlex 7010");
@@ -52,7 +52,7 @@ test("Save & add another keeps shared details, clears identifiers and counts; a 
   await page.getByLabel("IP address").fill("10.20.30.40");
   await page.getByLabel("Item name").press("Control+Enter");
 
-  await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
+  await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-PC-001`);
   await expect(page.getByLabel("Item name")).toHaveValue(name);
   await expect(page.getByLabel("Model")).toHaveValue("OptiPlex 7010");
   await expect(page.getByLabel("Serial number")).toHaveValue("");
@@ -64,7 +64,7 @@ test("Save & add another keeps shared details, clears identifiers and counts; a 
   await page.getByLabel("Serial number").fill(`${serial}-B`);
   await expect(page.getByRole("status").filter({ hasText: `Already used by ${name}` })).toHaveCount(0);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
-  await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-002`);
+  await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-PC-002`);
   await expect(page.getByText("2 added this session")).toBeVisible();
 });
 

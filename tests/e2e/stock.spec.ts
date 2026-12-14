@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createPlace, createStaff, fillRequired, mutate, ownerPool, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, createLab, createPlace, createStaff, DESKTOP, fillRequired, mutate, ownerPool, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -69,7 +69,7 @@ test("add multiple assets: paste from Excel fills the grid, a bad row rejects ev
   const name = unique("Workstation");
   await panel.getByLabel("Item name").fill(name);
   await panel.getByLabel("Model (optional)").fill("OptiPlex 7010");
-  await fillRequired(panel);
+  await fillRequired(panel, "Room 1", DESKTOP);
   await panel.getByLabel("How many").fill("3");
   await panel.getByRole("button", { name: "Next: tags and serials" }).click();
   await expect(panel.getByTestId("batch-grid").locator("tbody tr")).toHaveCount(3);
@@ -98,13 +98,13 @@ test("add multiple assets: paste from Excel fills the grid, a bad row rejects ev
   await panel.getByLabel("Tag, row 2").fill("");
   await panel.getByRole("button", { name: "Save 3 assets" }).click();
 
-  await expect(page.getByTestId("toast")).toContainText(`Saved 3 × ${name}, tags ${lab.code}-E-001 to ${lab.code}-E-003`);
+  await expect(page.getByTestId("toast")).toContainText(`Saved 3 × ${name}, tags ${lab.code}-PC-001 to ${lab.code}-PC-003`);
   await expect(row(page, name)).toHaveCount(3);
   const saved = await owner.query("select i.tag, i.serial, i.model from items i join item_names n on n.id = i.name_id where n.name = $1 order by i.tag", [name]);
   expect(saved.rows.map((r) => [r.tag, r.serial, r.model])).toEqual([
-    [`${lab.code}-E-001`, "SN-A1", "OptiPlex 7010"],
-    [`${lab.code}-E-002`, "SN-A2", "OptiPlex 7010"],
-    [`${lab.code}-E-003`, "SN-A3", "OptiPlex 7010"],
+    [`${lab.code}-PC-001`, "SN-A1", "OptiPlex 7010"],
+    [`${lab.code}-PC-002`, "SN-A2", "OptiPlex 7010"],
+    [`${lab.code}-PC-003`, "SN-A3", "OptiPlex 7010"],
   ]);
 });
 
