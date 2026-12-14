@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, mutate, ownerPool, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, createLab, createPlace, createStaff, fillRequired, mutate, ownerPool, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -69,6 +69,7 @@ test("add multiple assets: paste from Excel fills the grid, a bad row rejects ev
   const name = unique("Workstation");
   await panel.getByLabel("Item name").fill(name);
   await panel.getByLabel("Model (optional)").fill("OptiPlex 7010");
+  await fillRequired(panel);
   await panel.getByLabel("How many").fill("3");
   await panel.getByRole("button", { name: "Next: tags and serials" }).click();
   await expect(panel.getByTestId("batch-grid").locator("tbody tr")).toHaveCount(3);
@@ -154,8 +155,38 @@ test("accessibility: the Stock panel, Add multiple grid and Transfer dialog have
   const panel = page.getByRole("dialog", { name: "Add multiple assets" });
   await panel.getByLabel("Site").selectOption(lab.id);
   await panel.getByLabel("Item name").fill("Axe Monitor");
+  await fillRequired(panel);
   await scan("add multiple, step 1");
   await panel.getByRole("button", { name: "Next: tags and serials" }).click();
   await expect(panel.getByTestId("batch-grid")).toBeVisible();
   await scan("add multiple, step 2");
+});
+
+test("Add multiple: Next without Product type and Place lists what is missing; with them every unit gets the place", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const place = await createPlace(admin, lab.id, "Store cupboard");
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  await admin.dispose();
+  await signIn(page, tech.login, tech.password);
+  await page.goto("/inventory");
+
+  await page.getByRole("button", { name: "Add multiple assets" }).click();
+  const panel = page.getByRole("dialog", { name: "Add multiple assets" });
+  const name = unique("Soldering Iron");
+  await panel.getByLabel("Item name").fill(name);
+  await panel.getByRole("button", { name: "Next: tags and serials" }).click();
+  await expect(panel.getByTestId("batch-required")).toContainText("Fill in Product type and Place to save this item.");
+  await expect(panel.getByTestId("batch-grid")).toHaveCount(0);
+
+  await fillRequired(panel);
+  await panel.getByLabel("How many").fill("2");
+  await panel.getByRole("button", { name: "Next: tags and serials" }).click();
+  await panel.getByRole("button", { name: "Save 2 assets" }).click();
+  await expect(page.getByTestId("toast")).toContainText(`Saved 2 × ${name}`);
+  const saved = await owner.query("select i.place_id, i.product_type_id is not null typed from items i join item_names n on n.id = i.name_id where n.name = $1", [name]);
+  expect(saved.rows).toEqual([
+    { place_id: place.id, typed: true },
+    { place_id: place.id, typed: true },
+  ]);
 });

@@ -117,6 +117,27 @@ Eight controls were added. Each calls something that already existed.
 | Inventory | Tag (column header) | `setFilter({ sort })`, the Sort by select's "Tag" | Always |
 | Inventory | Name (column header) | `setFilter({ sort })`, the Sort by select's "Name" | Always |
 
+## 5a. Place and required fields (14 December 2026, owner's request)
+
+The owner asked for an item's place to be chosen in Add item and Edit item, and for Add item to refuse to save until its required fields are filled in. No control was removed, and no handler was taken away.
+
+| Control | Before | Now |
+|---|---|---|
+| Product group, Category, Product type (Add item) | Inside "Optional details" | Main section, after the name and count, before "Optional details". Product type is required (" *", `aria-required`) |
+| Product group, Category, Product type (Edit item) | First fields of the details | Same place, now drawn by `PlacementFields`. Not required |
+| Custom fields of the type | Inside "Optional details" (Add) / details (Edit) | Directly under the product type, in all three forms |
+| Location (Add item, Edit item, Add multiple) | Free text "Location" / "Location (optional)" | Same field (`location`, same Excel column), renamed **Spot (optional)**, under Place |
+| Model (optional) (Add multiple) | Side by side with Location | On its own row |
+
+| Added control | Screen | Calls | Drawn when |
+|---|---|---|---|
+| Place (select) | Add item, Edit item, Add multiple step 1 | Sent as `placeId` with `item.create`, `item.update` or `item.batchCreate` | Always; disabled until a site is chosen |
+| Add a place, Place name, Save place, Cancel | Same three | `place.create` (the Places screen's action), then selects the new place | The person may add items, and a site is chosen |
+| Product group, Category, Product type, custom fields | Add multiple step 1 | Sent with `item.batchCreate` | Always |
+| Summary of what is missing (links to each field) | Add item, Add multiple step 1 | Focuses the field | Save or Next is pressed with Site, Item name, Product type or Place empty |
+
+The item page's own "Where it is kept" control (`item.place`) is unchanged.
+
 ## 6. Preservation boundaries outside the screens
 
 **Desktop File menu** (`desktop/standalone.mjs`, not edited): File › Back up the records…, Put a backup back…, Open the backups folder, Open the records folder, Close AssetFlow (Alt+F4); View › reload, reset zoom, zoom in, zoom out, full screen; Help › version line and the offline note.

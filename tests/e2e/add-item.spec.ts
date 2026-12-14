@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, ownerPool, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, fillRequired, ownerPool, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -17,6 +17,7 @@ test("§0 success test: a technician adds an item from Home and sees it in Inven
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Projector");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   const save = page.getByRole("button", { name: "Save item", exact: true });
   await expect(save).toBeInViewport({ ratio: 1 });
   await save.click();
@@ -48,6 +49,7 @@ test("a supply is saved with an opening quantity and unit, and a group with its 
   await page.getByRole("radio", { name: /Supply/ }).check();
   const supply = unique("Gloves");
   await page.getByLabel("Item name").fill(supply);
+  await fillRequired(page);
   await page.getByLabel("Opening quantity").fill("12");
   await page.getByLabel("Stock unit").selectOption("boxes");
   await page.getByRole("button", { name: "Save & add another" }).click();
@@ -75,6 +77,7 @@ test("a wrong IP address is explained beside the field and nothing typed is lost
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Desktop PC");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   await page.getByText("Optional details").click();
   await page.getByLabel("IP address").fill("10.0.0.999");
   await page.getByLabel("AnyDesk ID").fill("123 456 789");
@@ -126,4 +129,47 @@ test("accessibility: Home, Inventory and the Add item panel have no WCAG 2.2 AA 
   await expect(page.getByTestId("inventory")).toBeVisible();
   await scan("inventory");
   await expectNoSidewaysScroll(page);
+});
+
+test("Save item with nothing filled saves nothing and lists what is missing", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  await signIn(page, tech.login, tech.password);
+  const before = Number((await owner.query("select count(*) n from items where lab_id = $1", [lab.id])).rows[0].n);
+
+  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  const summary = page.getByTestId("error-summary");
+  await expect(summary).toContainText("Fill in Item name, Product type and Place to save this item.");
+  await expect(summary.getByRole("link", { name: "Choose a place." })).toBeVisible();
+  await expect(page.getByLabel("Item name")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("combobox", { name: "Product type", exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("combobox", { name: "Place", exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("combobox", { name: "Place", exact: true })).toHaveAttribute("aria-required", "true");
+  expect(Number((await owner.query("select count(*) n from items where lab_id = $1", [lab.id])).rows[0].n)).toBe(before);
+});
+
+test("a site with no places: Add a place inside the form, then save; Save & add another keeps type and place; the item page shows the place", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  await signIn(page, tech.login, tech.password);
+
+  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  const first = unique("Projector");
+  await page.getByLabel("Item name").fill(first);
+  await fillRequired(page, "Bench room");
+  const type = await page.getByRole("combobox", { name: "Product type", exact: true }).inputValue();
+  const place = await page.getByRole("combobox", { name: "Place", exact: true }).inputValue();
+  await page.getByRole("button", { name: "Save & add another" }).click();
+  await expect(page.getByTestId("saved-note")).toContainText(`Saved ${first}`);
+  await expect(page.getByRole("combobox", { name: "Product type", exact: true })).toHaveValue(type);
+  await expect(page.getByRole("combobox", { name: "Place", exact: true })).toHaveValue(place);
+
+  const row = (await owner.query("select i.id, p.name from items i join item_names n on n.id = i.name_id join places p on p.id = i.place_id where n.name = $1", [first])).rows[0];
+  expect(row.name).toBe("Bench room");
+  await page.keyboard.press("Escape");
+  await page.goto(`/inventory/${row.id}`);
+  await expect(page.getByTestId("place-control").getByLabel("Place at the site")).toHaveValue(place);
 });

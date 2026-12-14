@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, ownerPool, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, choosePlace, createLab, createStaff, expectNoSidewaysScroll, mutate, ownerPool, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -10,17 +10,18 @@ test("an item is classified by group, category and type; changing a parent clear
   const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
   const lab = await createLab(admin);
   const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  // Add item now requires a type, so an item without one is made the way an imported item arrives.
+  const plain = unique("Mystery Box");
+  await mutate(admin, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name: plain });
   await admin.dispose();
   await signIn(page, tech.login, tech.password);
   await page.goto("/inventory");
 
-  const add = async (name: string, classify?: () => Promise<void>) => {
+  const add = async (name: string, classify: () => Promise<void>) => {
     await page.getByRole("button", { name: "Add item", exact: true }).click();
     await page.getByLabel("Item name").fill(name);
-    if (classify) {
-      await page.getByText("Optional details").click();
-      await classify();
-    }
+    await classify();
+    await choosePlace(page);
     await page.getByRole("button", { name: "Save item", exact: true }).click();
     await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
     await page.keyboard.press("Escape");
@@ -28,7 +29,6 @@ test("an item is classified by group, category and type; changing a parent clear
   const panel = page.getByRole("dialog", { name: "Add item" });
   const laptop = unique("Student Laptop");
   const phone = unique("Desk Phone");
-  const plain = unique("Mystery Box");
 
   await add(laptop, async () => {
     await expect(panel.getByLabel("Category", { exact: true })).toBeDisabled();
@@ -47,7 +47,6 @@ test("an item is classified by group, category and type; changing a parent clear
     await panel.getByLabel("Category", { exact: true }).selectOption({ label: "Communications" });
     await panel.getByLabel("Product type").selectOption({ label: "IP phone" });
   });
-  await add(plain);
 
   const saved = await owner.query(
     "select pg.label g, pc.label c, pt.label t from items i join item_names n on n.id = i.name_id join ref_options pt on pt.id = i.product_type_id join ref_options pc on pc.id = pt.parent_id join ref_options pg on pg.id = pc.parent_id where n.name = $1",
@@ -149,7 +148,6 @@ test("accessibility: Reference data and the classification fields have no WCAG 2
   await scan("reference edit form");
   await page.goto("/inventory");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
-  await page.getByText("Optional details").click();
   await page.getByRole("dialog", { name: "Add item" }).getByLabel("Product group").selectOption({ label: "IT assets" });
   await scan("classification fields");
 });

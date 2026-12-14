@@ -15,7 +15,8 @@ export function forgetClassification() {
 
 /**
  * The product hierarchy for selectors, fetched once per page and shared.
- * It is a convenience read: if it fails, forms still save and the selectors simply stay empty.
+ * If it fails the selectors stay empty. Edit item still saves; Add item and Add multiple, which require a product
+ * type, cannot be saved until the list loads (the read is retried when the form is opened again).
  */
 export function useClassification(): Classification | null {
   const [value, setValue] = useState<Classification | null>(null);

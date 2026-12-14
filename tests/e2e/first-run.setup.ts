@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ADMIN, expectNoSidewaysScroll } from "./helpers";
+import { ADMIN, expectNoSidewaysScroll, fillRequired } from "./helpers";
 
 /**
  * §21.1 and usability task 1: a brand-new system. The administrator sets a
@@ -29,6 +29,7 @@ test("first run: set up, create the first lab from Add item, save the first item
   const name = page.getByLabel("Item name");
   await expect(name).toBeFocused();
   await name.fill("Projector");
+  await fillRequired(page);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
   clicks++;
 

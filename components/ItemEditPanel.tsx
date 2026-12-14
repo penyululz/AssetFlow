@@ -7,7 +7,7 @@ import { useEscape } from "@/lib/client/useEscape";
 import type { ItemDetail, ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
-import { looksLikeComputer, OptionalFields, Stepper, type DetailValues } from "./ItemFields";
+import { looksLikeComputer, OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
 
 type Values = DetailValues & { name: string; quantity: number };
 type SaveState = "clean" | "unsaved" | "saving" | "saved" | "failed" | "conflict";
@@ -22,7 +22,7 @@ const STATE_TEXT: Record<SaveState, string> = {
 };
 
 const FIELD_LABELS: Record<string, string> = {
-  name: "Item name", quantity: "Quantity", tag: "Tag", location: "Location", model: "Model", serial: "Serial number",
+  name: "Item name", quantity: "Quantity", tag: "Tag", location: "Spot", model: "Model", serial: "Serial number",
   purchaseDate: "Purchase date", notes: "Notes", teachingUse: "Teaching use", coreRole: "Core-system role", ipAddress: "IP address", anydeskId: "AnyDesk ID",
 };
 
@@ -237,6 +237,7 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
                 Balance: {detail.quantity} {detail.stockUnit}. Stock changes are recorded as receive or use movements, not edited here.
               </p>
             )}
+            <PlacementFields values={values} onChange={change} labId={detail.labId} fieldId={fieldId} issueFor={issueFor} required={false} canAddPlace={shell.summary.canAddItems} />
             <OptionalFields
               values={values}
               onChange={change}

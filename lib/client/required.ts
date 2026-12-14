@@ -13,7 +13,7 @@ const RULES: { path: RequiredField; label: string; message: string }[] = [
 
 /** The required fields left empty, in the order they appear in the form. Spaces alone count as empty. */
 export function missingRequired(values: Record<RequiredField, string>): { path: RequiredField; message: string }[] {
-  return RULES.filter((rule) => !values[rule.path].trim()).map(({ path, message }) => ({ path, message }));
+  return RULES.filter((rule) => !(values[rule.path] ?? "").trim()).map(({ path, message }) => ({ path, message }));
 }
 
 /** One sentence naming what is missing, for the top of the form. */

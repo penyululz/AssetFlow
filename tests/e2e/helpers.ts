@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import pg from "pg";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -50,6 +50,37 @@ export type Lab = { id: string; code: string; name: string };
 
 export async function createLab(admin: APIRequestContext, name = unique("Lab")): Promise<Lab> {
   return (await mutate<{ lab: Lab }>(admin, "lab.create", { name })).lab;
+}
+
+export async function createPlace(admin: APIRequestContext, labId: string, name = unique("Room")): Promise<{ id: string; path: string }> {
+  return (await mutate<{ place: { id: string; path: string } }>(admin, "place.create", { labId, name })).place;
+}
+
+/**
+ * Fills the fields Add item and Add multiple require besides the name: a product type, and the site's first
+ * place, or a new place made with Add a place when the site has none. The default type, RAM module, has no
+ * tag prefix, so the item keeps the kind letter in its tag (L1-E-001) as tests written before types were required expect.
+ */
+export async function fillRequired(scope: Page | Locator, placeName = "Room 1", type = { group: "Parts and supplies", category: "Computer components", type: "RAM module" }) {
+  await scope.getByLabel("Product group", { exact: true }).selectOption({ label: type.group });
+  await scope.getByLabel("Category", { exact: true }).selectOption({ label: type.category });
+  await scope.getByRole("combobox", { name: "Product type", exact: true }).selectOption({ label: type.type });
+  await choosePlace(scope, placeName);
+}
+
+/** Chooses the site's first place in the Place field, or makes one with Add a place when the site has none. */
+export async function choosePlace(scope: Page | Locator, placeName = "Room 1") {
+  const place = scope.getByRole("combobox", { name: "Place", exact: true });
+  const none = scope.getByText("This site has no places yet. Add one here.");
+  await expect.poll(async () => (await place.locator("option").count()) > 1 || (await none.count()) > 0).toBe(true);
+  if ((await place.locator("option").count()) > 1) {
+    await place.selectOption({ index: 1 });
+  } else {
+    await scope.getByRole("button", { name: "Add a place" }).click();
+    await scope.getByLabel("Place name").fill(placeName);
+    await scope.getByRole("button", { name: "Save place" }).click();
+    await expect(place).not.toHaveValue("");
+  }
 }
 
 /** Creates a staff account that has already replaced its temporary password. */

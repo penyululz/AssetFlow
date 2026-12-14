@@ -3,11 +3,13 @@
 import { useId, useRef, useState } from "react";
 import { ApiError, NetworkError, newRequestId, write, type Issue } from "@/lib/client/api";
 import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
+import { missingRequired, requiredSummary } from "@/lib/client/required";
 import { useEscape } from "@/lib/client/useEscape";
 import type { ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
-import { Stepper } from "./ItemFields";
+import { PlacementFields, Stepper, type DetailValues } from "./ItemFields";
+import { RequiredMark } from "./PlaceField";
 
 const FORM = "add-multiple";
 const COLUMNS = [
@@ -18,7 +20,7 @@ const COLUMNS = [
 ] as const;
 type Column = (typeof COLUMNS)[number][0];
 type Row = Record<Column, string>;
-type Draft = { labId: string; kind: "equipment" | "tool"; name: string; model: string; location: string; count: number; rows: Row[]; step: 1 | 2 };
+type Draft = { labId: string; kind: "equipment" | "tool"; name: string; model: string; location: string; productTypeId: string; custom: Record<string, string>; placeId: string; count: number; rows: Row[]; step: 1 | 2 };
 
 const blankRow = (): Row => ({ tag: "", serial: "", ipAddress: "", anydeskId: "" });
 const resize = (rows: Row[], count: number) => Array.from({ length: count }, (_, index) => rows[index] ?? blankRow());
@@ -37,6 +39,9 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         name: "",
         model: "",
         location: "",
+        productTypeId: "",
+        custom: {},
+        placeId: "",
         count: 5,
         rows: resize([], 5),
         step: 1,
@@ -79,12 +84,12 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
 
   function next(event: React.FormEvent) {
     event.preventDefault();
-    const problems: Issue[] = [];
-    if (!draft.labId) problems.push({ path: "labId", message: "Choose a site." });
-    if (!draft.name.trim()) problems.push({ path: "name", message: "Enter the item name." });
+    // The same four the Add item form requires; the grid is not shown until they are filled in.
+    const problems = missingRequired({ labId: draft.labId, name: draft.name, productTypeId: draft.productTypeId ?? "", placeId: draft.placeId ?? "" });
     setIssues(problems);
-    setMessage(null);
+    setMessage(problems.length ? requiredSummary(problems) : null);
     if (problems.length === 0) update({ step: 2, rows: resize(draft.rows, draft.count) });
+    else requestAnimationFrame(() => document.getElementById(`${uid}-required`)?.focus());
   }
 
   async function save(event: React.FormEvent) {
@@ -96,7 +101,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
     try {
       const result = await write<{ items: ItemRow[] }>(
         "item.batchCreate",
-        { labId: draft.labId, kind: draft.kind, name: draft.name, model: draft.model, location: draft.location, rows: draft.rows.slice(0, draft.count) },
+        { labId: draft.labId, kind: draft.kind, name: draft.name, model: draft.model, location: draft.location, productTypeId: draft.productTypeId, custom: draft.custom, placeId: draft.placeId, rows: draft.rows.slice(0, draft.count) },
         requestId.current,
       );
       requestId.current = newRequestId();
@@ -112,7 +117,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         const rowIssues = error.issues.filter((issue) => issue.row !== undefined);
         setIssues(error.issues);
         setMessage(rowIssues.length ? `${new Set(rowIssues.map((issue) => issue.row)).size} rows need attention. Nothing was saved.` : error.message);
-        if (error.issues.some((issue) => issue.row === undefined && ["labId", "name", "kind", "model", "location"].includes(issue.path))) update({ step: 1 });
+        if (error.issues.some((issue) => issue.row === undefined && ["labId", "name", "kind", "model", "location", "productTypeId", "placeId"].includes(issue.path) || issue.path.startsWith("custom"))) update({ step: 1 });
       } else {
         setMessage(error instanceof NetworkError ? "AssetFlow did not answer. Your rows are kept. Try again." : "Something went wrong in this page. Your rows are kept. Try again.");
       }
@@ -125,6 +130,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
   const issueFor = (path: string) => issues.find((issue) => issue.row === undefined && issue.path === path)?.message;
   const cellIssue = (row: number, column: Column) => issues.find((issue) => issue.row === row && issue.path === column)?.message;
   const cellId = (row: number, column: Column) => `${uid}-r${row}-${column}`;
+  const fieldId = (path: string) => (path === "labId" ? `${uid}-lab` : path === "name" ? `${uid}-name` : `${uid}-${path}`);
 
   return (
     <aside className="panel wide" role="dialog" aria-labelledby={`${uid}-title`}>
@@ -141,6 +147,28 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
       {draft.step === 1 ? (
         <form onSubmit={next} className="panel-form" noValidate>
           <div className="panel-body stack">
+            {message && issues.length > 0 && issues.every((issue) => issue.row === undefined) && (
+              <div className="error-summary" id={`${uid}-required`} tabIndex={-1} role="alert" data-testid="batch-required">
+                <p>
+                  <Icon name="warning" /> {message}
+                </p>
+                <ul>
+                  {issues.map((issue) => (
+                    <li key={issue.path}>
+                      <a
+                        href={`#${fieldId(issue.path)}`}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          document.getElementById(fieldId(issue.path))?.focus();
+                        }}
+                      >
+                        {issue.message}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <fieldset className="segmented">
               <legend className="label">Kind</legend>
               {(["equipment", "tool"] as const).map((kind) => (
@@ -154,8 +182,9 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
               <div className="field">
                 <label className="label" htmlFor={`${uid}-lab`}>
                   Site
+                  <RequiredMark />
                 </label>
-                <select id={`${uid}-lab`} value={draft.labId} onChange={(event) => update({ labId: event.target.value })} aria-invalid={Boolean(issueFor("labId"))}>
+                <select id={`${uid}-lab`} value={draft.labId} onChange={(event) => update({ labId: event.target.value })} aria-required="true" aria-invalid={Boolean(issueFor("labId"))}>
                   <option value="">Choose a site</option>
                   {labs.map((lab) => (
                     <option key={lab.id} value={lab.id}>
@@ -169,24 +198,26 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
             <div className="field">
               <label className="label" htmlFor={`${uid}-name`}>
                 Item name
+                <RequiredMark />
               </label>
-              <input id={`${uid}-name`} type="text" value={draft.name} onChange={(event) => update({ name: event.target.value })} autoComplete="off" autoFocus aria-invalid={Boolean(issueFor("name"))} />
+              <input id={`${uid}-name`} type="text" value={draft.name} onChange={(event) => update({ name: event.target.value })} autoComplete="off" autoFocus aria-required="true" aria-invalid={Boolean(issueFor("name"))} />
               {issueFor("name") && <span className="field-error">{issueFor("name")}</span>}
             </div>
-            <div className="field-row">
-              <div className="field">
-                <label className="label" htmlFor={`${uid}-model`}>
-                  Model (optional)
-                </label>
-                <input id={`${uid}-model`} type="text" value={draft.model} onChange={(event) => update({ model: event.target.value })} autoComplete="off" />
-              </div>
-              <div className="field">
-                <label className="label" htmlFor={`${uid}-location`}>
-                  Location (optional)
-                </label>
-                <input id={`${uid}-location`} type="text" value={draft.location} onChange={(event) => update({ location: event.target.value })} autoComplete="off" />
-              </div>
+            <div className="field">
+              <label className="label" htmlFor={`${uid}-model`}>
+                Model (optional)
+              </label>
+              <input id={`${uid}-model`} type="text" value={draft.model} onChange={(event) => update({ model: event.target.value })} autoComplete="off" />
             </div>
+            <PlacementFields
+              values={{ productTypeId: draft.productTypeId ?? "", custom: draft.custom ?? {}, placeId: draft.placeId ?? "", location: draft.location }}
+              onChange={(patch: Partial<DetailValues>) => update(patch as Partial<Draft>)}
+              labId={draft.labId}
+              fieldId={fieldId}
+              issueFor={issueFor}
+              required
+              canAddPlace={summary.canAddItems}
+            />
             <div className="field">
               <label className="label" htmlFor={`${uid}-count`}>
                 How many

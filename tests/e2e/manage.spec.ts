@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, mutate, ownerPool, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, createLab, createPlace, createStaff, expectNoSidewaysScroll, fillRequired, mutate, ownerPool, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -21,6 +21,7 @@ test("Undo after adding removes the item and keeps its tag reserved", async ({ p
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Undo Me");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
 
@@ -43,6 +44,7 @@ test("Save & add another keeps shared details, clears identifiers and counts; a 
   const name = unique("Lab PC");
   const serial = unique("SN").replace(" ", "-");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   await page.getByText("Optional details").click();
   await expect(page.getByLabel("Processor")).toBeVisible(); // a "PC" gets its specification fields without asking
   await page.getByLabel("Model").fill("OptiPlex 7010");
@@ -237,4 +239,29 @@ test("accessibility: Labs, Users, the item page and the Edit panel have no WCAG 
   await page.keyboard.press("Control+k");
   await expect(page.getByRole("dialog", { name: "Find or jump" })).toBeVisible();
   await scan("command palette");
+});
+
+test("Edit item: an item with no place or type still saves, and choosing a place in Edit records it", async ({ page, playwright, baseURL }) => {
+  const { admin, lab, tech } = await setup(playwright, baseURL!);
+  const place = await createPlace(admin, lab.id, "Lab bench");
+  const name = unique("Imported Scope");
+  const created = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name });
+  await signIn(page, tech.login, tech.password);
+  await page.goto(`/inventory/${created.item.id}`);
+
+  const panel = page.getByRole("dialog", { name: "Edit item" });
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(panel.getByRole("combobox", { name: "Place", exact: true })).toHaveValue("");
+  await expect(panel.getByText("Not recorded yet.", { exact: true })).toBeVisible();
+  await panel.getByLabel("Model").fill("TBS1052C");
+  await panel.getByRole("button", { name: "Save changes" }).click();
+  await expect(panel.getByTestId("save-state")).toHaveText("Saved");
+
+  await panel.getByRole("combobox", { name: "Place", exact: true }).selectOption({ label: "Lab bench" });
+  await expect(panel.getByLabel("Spot (optional)")).toBeVisible();
+  await panel.getByLabel("Spot (optional)").fill("Row B");
+  await panel.getByRole("button", { name: "Save changes" }).click();
+  await expect(panel.getByTestId("save-state")).toHaveText("Saved");
+  const stored = (await owner.query("select place_id, location, model from items where id = $1", [created.item.id])).rows[0];
+  expect(stored).toEqual({ place_id: place.id, location: "Row B", model: "TBS1052C" });
 });

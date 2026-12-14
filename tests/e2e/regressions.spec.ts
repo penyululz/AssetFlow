@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, ownerPool, SERVER_LOG, signIn, unique } from "./helpers";
+import { ADMIN, apiAs, createLab, createStaff, fillRequired, ownerPool, SERVER_LOG, signIn, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -36,6 +36,7 @@ test("R1: pressing Enter in Item name saves the item", async ({ page, playwright
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Enter Saves");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   await page.getByLabel("Item name").press("Enter");
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
   expect(await itemCount(name)).toBe(1);
@@ -61,6 +62,7 @@ test("R2: with every read failing or hanging, Save item still saves, sends one w
   await expect(save).toBeEnabled();
   const name = unique("Saved While Offline-ish");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   await save.click();
 
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
@@ -85,6 +87,7 @@ test("R4: the connection drops after the save committed; the page finds out what
   const writes = recordWrites(page);
   const name = unique("Reset After Commit");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
 
   await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
@@ -116,6 +119,7 @@ test("R4: when even the follow-up check fails, Retry resends the same request an
   const writes = recordWrites(page);
   const name = unique("Manual Retry");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
 
   await expect(page.getByTestId("error-summary")).toContainText("AssetFlow did not answer. Your item is not lost.");
@@ -139,6 +143,7 @@ test("R5: the session expires while typing; sign-in appears over the form, the e
   const suggestions = page.waitForResponse((response) => response.url().includes(`/api/names?q=${encodeURIComponent(name)}`));
   await page.getByLabel("Item name").fill(name);
   await suggestions;
+  await fillRequired(page);
   await page.getByText("Optional details").click();
   const duplicateCheck = page.waitForResponse((response) => response.url().includes("/api/duplicates"));
   await page.getByLabel("Serial number").fill("SN-12345");
@@ -171,6 +176,7 @@ test("R5: a background refresh meets the expired session; the typed entry is sti
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Typed Before Refresh");
   await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
 
   await owner.query("update sessions set expires_at = now() - interval '1 minute' where user_id = $1", [tech.id]);
   await page.evaluate(() => window.dispatchEvent(new Event("focus"))); // the poll runs and gets 401

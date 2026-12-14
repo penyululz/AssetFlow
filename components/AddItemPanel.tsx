@@ -4,16 +4,18 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, NetworkError, newRequestId, read, write, type Issue } from "@/lib/client/api";
 import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
+import { missingRequired, requiredSummary } from "@/lib/client/required";
 import { useEscape } from "@/lib/client/useEscape";
 import type { ItemRow, Kind, LabRef } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
-import { emptyDetails, looksLikeComputer, OptionalFields, Stepper, type DetailValues } from "./ItemFields";
+import { emptyDetails, looksLikeComputer, OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
+import { RequiredMark } from "./PlaceField";
 
 const FORM = "add-item";
 const UNDO_MS = 2 * 60 * 1000;
 const STOCK_UNITS = ["units", "boxes", "packs", "reams", "bottles", "rolls", "pairs", "sets", "litres", "metres"];
-const BASIC_PATHS = ["labId", "kind", "name", "tracking", "quantity", "stockUnit"];
+const BASIC_PATHS = ["labId", "kind", "name", "tracking", "quantity", "stockUnit", "productTypeId", "placeId", "location"];
 const KIND_CARDS: { kind: Kind; label: string; examples: string; icon: IconName }[] = [
   { kind: "equipment", label: "Equipment", examples: "computer, projector, printer", icon: "monitor" },
   { kind: "tool", label: "Tool", examples: "multimeter, screwdriver", icon: "wrench" },
@@ -57,7 +59,7 @@ function toPayload(draft: Draft) {
 }
 
 const isDirty = (draft: Draft) =>
-  Boolean(draft.name || draft.tag || draft.serial || draft.model || draft.location || draft.notes || draft.ipAddress || draft.anydeskId);
+  Boolean(draft.name || draft.tag || draft.serial || draft.model || draft.location || draft.notes || draft.ipAddress || draft.anydeskId || draft.productTypeId || draft.placeId);
 
 export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const shell = useShell();
@@ -155,10 +157,18 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
     if (busy) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const addAnother = submitter?.value === "another";
+    const labId = labs.length === 1 ? labs[0]!.id : draft.labId;
+    // Nothing is sent until the required fields are filled in; the list at the top says which are missing.
+    const missing = missingRequired({ labId, name: draft.name, productTypeId: draft.productTypeId, placeId: draft.placeId });
+    if (missing.length) {
+      setFailure({ message: requiredSummary(missing), issues: missing, refId: null, retry: false });
+      requestAnimationFrame(() => document.getElementById(fieldId("errors"))?.focus());
+      return;
+    }
     setPhase("saving");
     setFailure(null);
     try {
-      const payload = toPayload({ ...draft, labId: labs.length === 1 ? labs[0]!.id : draft.labId });
+      const payload = toPayload({ ...draft, labId });
       const result = await write<{ item: ItemRow }>("item.create", payload, requestId.current, { onUncertain: () => setPhase("checking") });
       // Saved. From here on nothing (not even a failed list refresh) can make it "unsaved".
       requestId.current = newRequestId();
@@ -378,13 +388,14 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                     <div className="field">
                       <label className="label" htmlFor={fieldId("labId")}>
                         Site
+                        {labs.length > 1 && <RequiredMark />}
                       </label>
                       {labs.length === 1 ? (
                         <p id={fieldId("labId")} tabIndex={-1} className="readonly-value">
                           {labs[0]!.code} – {labs[0]!.name}
                         </p>
                       ) : (
-                        <select id={fieldId("labId")} value={draft.labId} onChange={(event) => update({ labId: event.target.value })} aria-invalid={Boolean(issueFor("labId"))} aria-describedby={errorId("labId")}>
+                        <select id={fieldId("labId")} value={draft.labId} onChange={(event) => update({ labId: event.target.value })} aria-required="true" aria-invalid={Boolean(issueFor("labId"))} aria-describedby={errorId("labId")}>
                           <option value="">Choose a site</option>
                           {labs.map((entry) => (
                             <option key={entry.id} value={entry.id}>
@@ -399,6 +410,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                     <div className="field">
                       <label className="label" htmlFor={fieldId("name")}>
                         Item name
+                        <RequiredMark />
                       </label>
                       <input
                         id={fieldId("name")}
@@ -480,6 +492,8 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                         {fieldError("tracking")}
                       </fieldset>
                     )}
+
+                    <PlacementFields values={draft} onChange={update} labId={lab?.id ?? ""} fieldId={fieldId} issueFor={issueFor} required canAddPlace={summary.canAddItems} />
 
                     <details ref={detailsRef} className="optional">
                       <summary>Optional details</summary>

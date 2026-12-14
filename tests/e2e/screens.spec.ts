@@ -1,6 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, mutate, signIn } from "./helpers";
+import { ADMIN, apiAs, createLab, createStaff, fillRequired, mutate, signIn } from "./helpers";
 
 const out = path.resolve(import.meta.dirname, "../../test-results/screens");
 
@@ -24,6 +24,7 @@ test("screens render for review", async ({ page, playwright, baseURL }, info) =>
   await shot("home");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   await page.getByLabel("Item name").fill("Document camera");
+  await fillRequired(page);
   await shot("add-item");
   await page.getByRole("button", { name: "Save item", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toBeVisible();
