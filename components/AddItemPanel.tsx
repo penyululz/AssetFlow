@@ -8,6 +8,7 @@ import { missingRequired, requiredSummary } from "@/lib/client/required";
 import { useEscape } from "@/lib/client/useEscape";
 import type { ItemRow, Kind, LabRef } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { ErrorSummary, fieldLinks } from "./ErrorSummary";
 import { Icon, type IconName } from "./Icon";
 import { emptyDetails, OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
 import { RequiredMark } from "./PlaceField";
@@ -333,33 +334,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                 </div>
 
                 {failure && (
-                  <div className="error-summary" id={fieldId("errors")} tabIndex={-1} role="alert" data-testid="error-summary">
-                    <p>
-                      <Icon name="warning" /> {failure.message}
-                    </p>
-                    {failure.issues.length > 0 && (
-                      <ul>
-                        {failure.issues.map((issue) => (
-                          <li key={issue.path}>
-                            <a
-                              href={`#${fieldId(issue.path)}`}
-                              onClick={(event) => {
-                                event.preventDefault();
-                                document.getElementById(fieldId(issue.path))?.focus();
-                              }}
-                            >
-                              {issue.message}
-                            </a>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {failure.refId && (
-                      <p className="muted">
-                        Reference <span className="tag plain">{failure.refId}</span>
-                      </p>
-                    )}
-                  </div>
+                  <ErrorSummary id={fieldId("errors")} testId="error-summary" message={failure.message} links={fieldLinks(failure.issues, fieldId)} refId={failure.refId} />
                 )}
 
                 {showForm && (

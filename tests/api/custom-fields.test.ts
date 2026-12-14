@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { fieldsFor, listCustomFields, type CustomField } from "@/lib/server/custom-fields";
-import { AppError } from "@/lib/server/errors";
 import { getItemDetail } from "@/lib/server/inventory";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number } };
 type Saved = { field: CustomField };
@@ -15,15 +14,6 @@ let category: string;
 let projector: string;
 let screen: string;
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const option = async (field: string, label: string, parentId?: string) => (await mutate<{ option: { id: string } }>(t.db, t.admin, "ref.create", { field, label, parentId })).option.id;
 const define = (payload: Record<string, unknown>, actor: Actor = t.admin) => mutate<Saved>(t.db, actor, "customField.create", payload);
 const add = (payload: Record<string, unknown>) => mutate<One>(t.db, tech, "item.create", { labId: lab, kind: "equipment", tracking: "individual", ...payload });

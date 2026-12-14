@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { getParts } from "@/lib/server/actions/parts";
 import type { Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };
 let t: TestDb;
@@ -10,15 +9,6 @@ let labA: string;
 let labB: string;
 let tech: Actor;
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const make = (labId: string, name: string, extra: Record<string, unknown> = {}) => mutate<One>(t.db, t.admin, "item.create", { labId, kind: "equipment", name, tracking: "individual", ...extra });
 const version = async (id: string) => (await t.owner.query("select version from items where id = $1", [id])).rows[0].version as number;
 const attach = async (id: string, parentId: string, actor: Actor = tech) => mutate(t.db, actor, "item.attach", { id, expectedVersion: await version(id), parentId });

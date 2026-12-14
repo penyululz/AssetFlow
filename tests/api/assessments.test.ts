@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { latestAssessments, listAssessments, type Assessment } from "@/lib/server/assessments";
 import type { Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { listInventory } from "@/lib/server/inventory";
-import { addLab, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 type Saved = { assessment: Assessment };
@@ -14,15 +13,6 @@ let stations: string;
 let scope: string;
 const opt: Record<string, string> = {};
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const assess = (payload: Record<string, unknown>, actor: Actor = tech) => mutate<Saved>(t.db, actor, "assessment.create", payload);
 
 beforeAll(async () => {

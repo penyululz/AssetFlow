@@ -6,6 +6,7 @@ import { executeMutation } from "@/lib/server/mutations";
 import { buildWeekReport } from "@/lib/server/reports";
 import { runSetup } from "@/lib/server/setup";
 import { loadActor, type Actor } from "@/lib/server/auth";
+import { AppError } from "@/lib/server/errors";
 import { createDatabase, dropDatabase, uniqueDatabaseName } from "../../scripts/devdb";
 
 export const TEST_PASSWORD = "correct horse battery 42";
@@ -144,4 +145,15 @@ export async function addUser(t: TestDb, role: "technician" | "approver" | "admi
   const actor = await loadActor(t.db, created.user.id);
   if (!actor) throw new Error("user not created");
   return actor;
+}
+
+/** The refusal a call ends in. Fails the test when the call succeeds, or fails with anything but a refusal. */
+export async function failure(promise: Promise<unknown>): Promise<AppError> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof AppError) return error;
+    throw error;
+  }
+  throw new Error("expected the call to be rejected");
 }

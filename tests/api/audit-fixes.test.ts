@@ -1,11 +1,10 @@
 /** Regression tests for defects reported in the code audit of 2026-10-08 (finding numbers in the test names). */
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { isDate } from "@/lib/domain/weeks";
-import { AppError } from "@/lib/server/errors";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import { listReference } from "@/lib/server/reference";
 import type { TransferOrder } from "@/lib/server/transfers";
-import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number; labId: string } };
 type Order = { transfer: TransferOrder };
@@ -23,15 +22,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const asset = (name: string, extra: Record<string, unknown> = {}) => mutate<One>(t.db, t.admin, "item.create", { labId: labA, kind: "equipment", name, tracking: "individual", ...extra });
 const group = (name: string, quantity: number, extra: Record<string, unknown> = {}) => mutate<One>(t.db, t.admin, "item.create", { labId: labA, kind: "tool", name, tracking: "group", quantity, ...extra });
 const send = (lines: unknown[]) => mutate<Order>(t.db, t.admin, "transfer.dispatch", { fromLabId: labA, toLabId: labB, lines });

@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { AppError } from "@/lib/server/errors";
 import { listInventory } from "@/lib/server/inventory";
 import { lookupMutation } from "@/lib/server/mutations";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Created = { item: { id: string; tag: string; name: string; labId: string; quantity: number; version: number } };
 
@@ -18,15 +17,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 
 const count = async (sql: string, params: unknown[] = []) =>
   Number((await t.owner.query(sql, params)).rows[0].n);

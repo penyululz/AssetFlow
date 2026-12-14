@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { getLicence, listLicences, revealLicenceKey, seatsOnItem, type Licence, type Seat } from "@/lib/server/licences";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Saved = { licence: Licence; seats: Seat[] };
 let t: TestDb;
@@ -13,15 +12,6 @@ let tech: Actor;
 let outsider: Actor;
 const opt: Record<string, string> = {};
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const active = () => ({ lifecycle_status: opt["lifecycle_status.active"]! });
 const create = (payload: Record<string, unknown>, actor: Actor = tech) => mutate<Saved>(t.db, actor, "licence.create", { labId: labA, seats: 1, facets: active(), ...payload });
 const person = (licenceId: string, name: string, requestId?: string) => mutate<Saved>(t.db, tech, "seat.assign", { licenceId, holderKind: "person", holderName: name }, requestId);

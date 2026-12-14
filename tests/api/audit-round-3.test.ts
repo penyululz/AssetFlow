@@ -7,10 +7,9 @@ import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_
 import type { Assessment } from "@/lib/server/assessments";
 import type { Actor } from "@/lib/server/auth";
 import { reconcile } from "@/lib/server/backlog";
-import { AppError } from "@/lib/server/errors";
 import { listInventory } from "@/lib/server/inventory";
 import { buildWeekReport } from "@/lib/server/reports";
-import { addLab, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };
 type Saved = { assessment: Assessment };
@@ -20,15 +19,6 @@ const opt: Record<string, string> = {};
 // The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
 const NOW = weekOf_(today_());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const lab = async (name: string) => (await addLab(t, name)).lab.id;
 const make = (labId: string, name: string, quantity?: number) =>
   mutate<One>(t.db, admin, "item.create", quantity ? { labId, kind: "equipment", name, tracking: "group", quantity } : { labId, kind: "equipment", name, tracking: "individual" });

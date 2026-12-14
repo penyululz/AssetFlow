@@ -1,25 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { deriveAvailability } from "@/lib/domain/availability";
 import type { Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { listInventory } from "@/lib/server/inventory";
 import { listPlaces, type Place } from "@/lib/server/places";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 let labA: string;
 let labB: string;
 let tech: Actor;
 const opt: Record<string, string> = {};
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const add = (payload: Record<string, unknown>, actor: Actor = tech) => mutate<{ place: Place }>(t.db, actor, "place.create", { labId: labA, ...payload });
 
 beforeAll(async () => {

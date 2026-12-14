@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { AppError } from "@/lib/server/errors";
 import { getItemRow } from "@/lib/server/inventory";
 import type { Place } from "@/lib/server/places";
-import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 // Add item, Edit item and Add multiple save the item's place in the same write as the rest of the item.
 
@@ -13,15 +12,6 @@ let roomA: Place;
 let benchA: Place;
 let roomB: Place;
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const place = async (labId: string, name: string) => (await mutate<{ place: Place }>(t.db, t.admin, "place.create", { labId, name })).place;
 const create = (payload: Record<string, unknown>) =>
   mutate<{ item: { id: string; version: number } }>(t.db, t.admin, "item.create", { labId: labA, kind: "equipment", tracking: "individual", name: "Oscilloscope", ...payload });

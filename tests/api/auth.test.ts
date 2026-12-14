@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { actorFromToken, changePassword, signIn, signOut } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { runSetup } from "@/lib/server/setup";
-import { addUser, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
+import { failure, addUser, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 beforeAll(async () => {
@@ -10,15 +9,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 
 describe("setup", () => {
   test("stores an Argon2id hash, never the password", async () => {

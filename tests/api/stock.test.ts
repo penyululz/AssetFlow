@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { AppError } from "@/lib/server/errors";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import { listMovements } from "@/lib/server/stock";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Item = { id: string; tag: string; name: string; version: number; quantity: number; labId: string };
 type One = { item: Item };
@@ -19,15 +18,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const supply = (name: string, quantity: number, labId = lab1) =>
   mutate<One>(t.db, t.admin, "item.create", { labId, kind: "supply", name, quantity, stockUnit: "boxes" });
 const ledgerSum = async (itemId: string) =>

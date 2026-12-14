@@ -11,12 +11,11 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { claimPairing, deviceSession, LEASE_DAYS, listDevices, startPairing } from "@/lib/server/devices";
-import { AppError } from "@/lib/server/errors";
 import { listReference, type RefOption } from "@/lib/server/reference";
 import { newSyncGeneration, syncBootstrap, syncPull, syncPush } from "@/lib/server/sync";
 import { getTicket, ticketDetail, type Ticket } from "@/lib/server/tickets";
 import { DeviceSync, fileDeviceStore, LeaseExpired, type SyncTransport } from "@/lib/sync/device";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 let labA: string;
@@ -43,15 +42,6 @@ afterAll(async () => {
   for (const made of folders) rmSync(made, { recursive: true, force: true });
 });
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 
 /** A paired device's line to the workspace, with a switch for the network and one for losing the answer to a push. */
 async function line(actor: Actor) {

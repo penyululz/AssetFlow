@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { listCheckouts, listRequests, type Checkout, type CheckoutRequest } from "@/lib/server/checkouts";
 import { AppError } from "@/lib/server/errors";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number } };
 type Out = { checkout: Checkout };
@@ -17,15 +17,6 @@ let outsider: Actor;
 let kits: string;
 let camera: string;
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const item = (labId: string, name: string, quantity?: number) =>
   mutate<One>(t.db, t.admin, "item.create", quantity ? { labId, kind: "equipment", name, tracking: "group", quantity } : { labId, kind: "equipment", name, tracking: "individual" });
 const hand = (payload: Record<string, unknown>, actor: Actor = tech, requestId?: string) => mutate<Out>(t.db, actor, "checkout.create", payload, requestId);

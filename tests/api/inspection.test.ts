@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter, isFriday, previousFriday, weekLabel } from "@/lib/domain/weeks";
-import { AppError } from "@/lib/server/errors";
 import { getWeek } from "@/lib/server/inspections";
-import { addLab, addUser, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type Opened = { inspection: { id: string; ref: string; status: string; weekEnding: string } };
@@ -22,15 +21,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const open = (weekEnding: string, labId = lab.id) => mutate<Opened>(t.db, t.admin, "inspection.open", { labId, weekEnding });
 const observe = (inspectionId: string, itemId: string, groups: unknown[], actor = t.admin) =>
   mutate(t.db, actor, "inspection.observe", { inspectionId, itemId, groups });

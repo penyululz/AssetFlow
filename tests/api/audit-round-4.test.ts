@@ -9,7 +9,6 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { storeFile } from "@/lib/server/files";
 import { readLimitedMultipart } from "@/lib/server/http";
 import "@/lib/server/job-kinds";
@@ -18,7 +17,7 @@ import { seatsOnItem } from "@/lib/server/licences";
 import { readWorkbook } from "@/lib/server/workbook";
 import type { ImportResult } from "@/lib/server/workbook-import";
 import { inspectArchive, LIMITS, loadGrids } from "@/lib/server/workbook-load";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string; quantity: number } };
 let t: TestDb;
@@ -29,15 +28,6 @@ let techB: Actor;
 let dir: string;
 const opt: Record<string, string> = {};
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const make = (labId: string, name: string, quantity?: number) =>
   mutate<One>(t.db, t.admin, "item.create", quantity ? { labId, kind: "equipment", name, tracking: "group", quantity } : { labId, kind: "equipment", name, tracking: "individual" });
 const version = async (id: string) => (await t.owner.query("select version from items where id = $1", [id])).rows[0].version as number;

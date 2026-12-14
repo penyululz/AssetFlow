@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { listPurchases, type Purchase } from "@/lib/server/purchases";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Saved = { purchase: Purchase };
 let t: TestDb;
@@ -13,15 +12,6 @@ let approver: Actor;
 let outsider: Actor;
 let paper: string;
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const ask = (payload: Record<string, unknown>, actor: Actor = tech) => mutate<Saved>(t.db, actor, "purchase.request", { labId: lab, quantity: 1, ...payload });
 const step = (action: string, from: Purchase, payload: Record<string, unknown>, actor: Actor, requestId?: string) =>
   mutate<Saved>(t.db, actor, `purchase.${action}`, { id: from.id, expectedVersion: from.version, ...payload }, requestId);

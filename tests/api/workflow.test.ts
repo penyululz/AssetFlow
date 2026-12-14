@@ -1,10 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { AppError } from "@/lib/server/errors";
 import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
 import { buildWeekReport, getRevision, reportHistory, reviewQueue } from "@/lib/server/reports";
 import { listReference } from "@/lib/server/reference";
 import type { Actor } from "@/lib/server/auth";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type Opened = { inspection: { id: string; version: number } };
@@ -29,15 +28,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const report = () => buildWeekReport(t.db, tech, lab, W);
 const version = async () => (await report()).inspection!.version;
 const submit = async (actor = tech) => mutate<{ revision: number }>(t.db, actor, "inspection.submit", { inspectionId, expectedVersion: await version() });

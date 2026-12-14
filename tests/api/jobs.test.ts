@@ -7,7 +7,7 @@ import { AppError } from "@/lib/server/errors";
 import { fileBytes, requireFileRead, storeFile } from "@/lib/server/files";
 import "@/lib/server/job-kinds";
 import { getJob, kick, listJobs, registerJob, type Job } from "@/lib/server/jobs";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Started = { job: Job };
 let t: TestDb;
@@ -18,15 +18,6 @@ let dir: string;
 const steps: number[] = [];
 let afterStep: (step: number) => Promise<void> = async () => undefined;
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const start = (kind: string, payload: unknown, actor: Actor = tech) => mutate<Started>(t.db, actor, "job.start", { kind, payload });
 /** Runs the worker until nothing is waiting. */
 const work = () => kick(t.db);

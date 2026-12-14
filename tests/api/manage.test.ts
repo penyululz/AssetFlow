@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { signIn, actorFromToken } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { findDuplicates, getItemDetail, listInventory } from "@/lib/server/inventory";
 import { listLabs } from "@/lib/server/labs";
-import { addLab, addUser, mutate, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
 
 type Item = { id: string; tag: string; name: string; version: number; quantity: number; archived: boolean };
 type Created = { item: Item };
@@ -19,15 +18,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const make = (name: string, extra: Record<string, unknown> = {}, labId = lab1) =>
   mutate<Created>(t.db, t.admin, "item.create", { labId, kind: "equipment", name, tracking: "individual", ...extra });
 

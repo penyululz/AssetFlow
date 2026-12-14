@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { seedReferenceData } from "@/lib/db/seed/reference";
-import { AppError } from "@/lib/server/errors";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import { listReference, type RefOption } from "@/lib/server/reference";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };
 type Ref = { option: RefOption };
@@ -20,15 +19,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const count = (field: string) => options.filter((option) => option.field === field).length;
 const reseed = () => seedReferenceData(t.owner);
 

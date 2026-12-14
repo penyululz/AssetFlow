@@ -9,7 +9,7 @@ import { AppError } from "@/lib/server/errors";
 import { issueSummary, listIssues, page } from "@/lib/server/issues";
 import { buildWeekReport, listChecklistTemplates } from "@/lib/server/reports";
 import { randomUUID } from "node:crypto";
-import { addLab, addUser, itemsExistSince, mutate, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, itemsExistSince, mutate, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 type Opened = { inspection: { id: string } };
@@ -22,15 +22,6 @@ let bench: string;
 // The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
 const W = weekOf_(today_());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const option = async (key: string) => (await t.owner.query("select id from ref_options where seed_key = $1", [key])).rows[0].id as string;
 const saveChecklist = (items: string[], labId: string | null = null) =>

@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { AppError } from "@/lib/server/errors";
 import { getItemDetail } from "@/lib/server/inventory";
 import { issueSummary, listIssues, listWorkOrders, type Issue, type WorkOrder } from "@/lib/server/issues";
 import { listReference, type RefOption } from "@/lib/server/reference";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type I = { issue: Issue };
@@ -23,15 +22,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const asset = (name: string, extra: Record<string, unknown> = {}) => mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name, tracking: "individual", ...extra });
 const raise = (itemId: string, extra: Record<string, unknown> = {}) =>
   mutate<I>(t.db, t.admin, "issue.create", { itemId, summary: "Does not power on", issueTypeIds: [opt("issue_types.power_issue")], affectedQuantity: 1, ...extra });

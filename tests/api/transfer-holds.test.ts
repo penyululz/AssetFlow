@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { AppError } from "@/lib/server/errors";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import type { TransferOrder } from "@/lib/server/transfers";
-import { itemsExistSince, addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { itemsExistSince, addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number; labId: string } };
 type Order = { transfer: TransferOrder };
@@ -19,15 +18,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const group = (name: string, quantity: number) => mutate<One>(t.db, t.admin, "item.create", { labId: labA, kind: "tool", name, tracking: "group", quantity });
 const supply = (name: string, quantity: number) => mutate<One>(t.db, t.admin, "item.create", { labId: labA, kind: "supply", name, quantity, stockUnit: "boxes" });
 const send = (lines: unknown[]) => mutate<Order>(t.db, t.admin, "transfer.dispatch", { fromLabId: labA, toLabId: labB, lines });

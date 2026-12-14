@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { AppError } from "@/lib/server/errors";
 import { fieldsFor } from "@/lib/server/custom-fields";
 import { storeFile } from "@/lib/server/files";
 import "@/lib/server/job-kinds";
@@ -12,7 +11,7 @@ import { getJob, kick, type Job } from "@/lib/server/jobs";
 import { readWorkbook } from "@/lib/server/workbook";
 import { stepId, type ImportResult } from "@/lib/server/workbook-import";
 import { inspectArchive, loadGrids } from "@/lib/server/workbook-load";
-import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number } };
 let t: TestDb;
@@ -20,15 +19,6 @@ let a: string;
 let b: string;
 let dir: string;
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const make = (labId: string, name: string) => mutate<One>(t.db, t.admin, "item.create", { labId, kind: "equipment", name, tracking: "individual" });
 const version = async (id: string) => (await t.owner.query("select version from items where id = $1", [id])).rows[0].version as number;
 

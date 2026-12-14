@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { AppError } from "@/lib/server/errors";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type Option = { option: { id: string; version: number; tagPrefix: string | null } };
@@ -17,15 +16,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const make = (labId: string, name: string, productTypeId?: string, extra: Record<string, unknown> = {}) =>
   mutate<One>(t.db, t.admin, "item.create", { labId, kind: "equipment", name, tracking: "individual", productTypeId, ...extra });
 const optionOf = async (id: string) => (await t.owner.query("select id, version, tag_prefix as \"tagPrefix\" from ref_options where id = $1", [id])).rows[0] as Option["option"];

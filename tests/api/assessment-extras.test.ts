@@ -6,11 +6,10 @@ import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { listAssessments, type Assessment } from "@/lib/server/assessments";
 import type { Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { reportToExcel } from "@/lib/server/export";
 import { requireFileRead, storeFile } from "@/lib/server/files";
 import { buildWeekReport } from "@/lib/server/reports";
-import { addLab, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number } };
 const reviewed = (...made: One[]) => made.map((entry) => ({ id: entry.item.id, expectedVersion: entry.item.version, expectedQuantity: entry.item.quantity }));
@@ -24,15 +23,6 @@ let dir: string;
 const opt: Record<string, string> = {};
 const png = (seed: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, seed)]);
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const make = (name: string, quantity?: number) =>
   mutate<One>(t.db, t.admin, "item.create", quantity ? { labId: lab, kind: "equipment", name, tracking: "group", quantity } : { labId: lab, kind: "equipment", name, tracking: "individual" });
 const working = (quantity: number) => [{ quantity, functionalConditionId: opt["functional_condition.working"]! }];

@@ -5,14 +5,13 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
 import { storeFile } from "@/lib/server/files";
 import { getWeek } from "@/lib/server/inspections";
 import "@/lib/server/job-kinds";
 import { getJob, kick, type Job } from "@/lib/server/jobs";
 import { readWorkbook } from "@/lib/server/workbook";
 import type { ImportResult, WorkbookPreview } from "@/lib/server/workbook-import";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 let lab: string;
@@ -20,15 +19,6 @@ let tech: Actor;
 let dir: string;
 let fileId: string;
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 
 const HEAD = ["Record ID", "Room", "Equipment / item", "Quantity", "Availability", "Condition", "Asset / unit ID(s)", "Date checked", "Fault category", "Required action", "Action owner", "Target date", "Resolution status", "Resolution date", "Remarks", "Resolution notes"];
 type Entry = [room: string, item: string, quantity: unknown, availability: string | null, condition: string | null, fault?: string, action?: string, remarks?: string];

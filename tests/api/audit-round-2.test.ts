@@ -13,7 +13,7 @@ import { listIssues } from "@/lib/server/issues";
 import { buildPeriodReport } from "@/lib/server/period";
 import { buildWeekReport, reportHistory } from "@/lib/server/reports";
 import { listTransfers } from "@/lib/server/transfers";
-import { addLab, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };
 type Opened = { inspection: { id: string } };
@@ -25,15 +25,6 @@ const SEP = "2026-09-11";
 // The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
 const NOW = weekOf_(today_());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const lab = async (name: string) => (await addLab(t, name)).lab.id;
 const make = (labId: string, name: string, quantity?: number) =>
   mutate<One>(t.db, admin, "item.create", quantity ? { labId, kind: "equipment", name, tracking: "group", quantity } : { labId, kind: "equipment", name, tracking: "individual" });

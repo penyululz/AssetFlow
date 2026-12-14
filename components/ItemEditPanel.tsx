@@ -6,6 +6,7 @@ import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
 import { useEscape } from "@/lib/client/useEscape";
 import type { ItemDetail, ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { ErrorSummary, fieldLinks } from "./ErrorSummary";
 import { Icon } from "./Icon";
 import { OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
 
@@ -184,33 +185,7 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
               </span>
             </p>
             {message && (
-              <div className="error-summary" id={fieldId("errors")} tabIndex={-1} role="alert" data-testid="edit-error">
-                <p>
-                  <Icon name="warning" /> {message}
-                </p>
-                {issues.length > 0 && (
-                  <ul>
-                    {issues.map((issue) => (
-                      <li key={issue.path}>
-                        <a
-                          href={`#${fieldId(issue.path)}`}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            document.getElementById(fieldId(issue.path))?.focus();
-                          }}
-                        >
-                          {issue.message}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {refId && (
-                  <p className="muted">
-                    Reference <span className="tag plain">{refId}</span>
-                  </p>
-                )}
-              </div>
+              <ErrorSummary id={fieldId("errors")} testId="edit-error" message={message} links={fieldLinks(issues, fieldId)} refId={refId} />
             )}
             <div className="field">
               <label className="label" htmlFor={fieldId("name")}>

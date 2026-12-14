@@ -8,14 +8,13 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { attention, listNotifications } from "@/lib/server/attention";
 import type { Actor } from "@/lib/server/auth";
 import { changesSince } from "@/lib/server/changes";
-import { AppError } from "@/lib/server/errors";
 import { fileBytes, requireFileRead, storeFile, useFileStore, type FileStore } from "@/lib/server/files";
 import { homeSummary } from "@/lib/server/home";
 import { listInventory } from "@/lib/server/inventory";
 import { listReference, type RefOption } from "@/lib/server/reference";
 import { deliverOutbox, MAX_EMAIL_ATTEMPTS, type EmailMessage } from "@/lib/server/email";
 import { getTicket, listTickets, ticketAssets, ticketCounts, ticketDetail, ticketOptions, ticketsForWork, type Ticket } from "@/lib/server/tickets";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type T = { ticket: Ticket };
 type One = { item: { id: string; tag: string; version: number; quantity: number } };
@@ -45,15 +44,6 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-async function failure(promise: Promise<unknown>): Promise<AppError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof AppError) return error;
-    throw error;
-  }
-  throw new Error("expected the call to be rejected");
-}
 const raise = (actor: Actor, extra: Record<string, unknown> = {}) =>
   mutate<T>(t.db, actor, "ticket.create", { subject: "Printer will not print", description: "It shows a paper jam but there is none.", categoryId: opt("ticket_category.hardware"), ...extra });
 const step = (actor: Actor, ticket: Ticket, to: string, note?: string) => mutate<T>(t.db, actor, "ticket.transition", { id: ticket.id, expectedVersion: ticket.version, to, note });

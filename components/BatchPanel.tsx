@@ -9,6 +9,7 @@ import { missingRequired, requiredSummary } from "@/lib/client/required";
 import { useEscape } from "@/lib/client/useEscape";
 import type { ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { ErrorSummary, fieldLinks } from "./ErrorSummary";
 import { Icon } from "./Icon";
 import { PlacementFields, Stepper, type DetailValues } from "./ItemFields";
 import { RequiredMark } from "./PlaceField";
@@ -156,26 +157,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         <form onSubmit={next} className="panel-form" noValidate>
           <div className="panel-body stack">
             {message && issues.length > 0 && issues.every((issue) => issue.row === undefined) && (
-              <div className="error-summary" id={`${uid}-required`} tabIndex={-1} role="alert" data-testid="batch-required">
-                <p>
-                  <Icon name="warning" /> {message}
-                </p>
-                <ul>
-                  {issues.map((issue) => (
-                    <li key={issue.path}>
-                      <a
-                        href={`#${fieldId(issue.path)}`}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          document.getElementById(fieldId(issue.path))?.focus();
-                        }}
-                      >
-                        {issue.message}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <ErrorSummary id={`${uid}-required`} testId="batch-required" message={message} links={fieldLinks(issues, fieldId)} />
             )}
             <fieldset className="segmented">
               <legend className="label">Kind</legend>
@@ -252,28 +234,12 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
               Leave Tag blank to get the next tag. Leave Serial blank if you do not know it: none is made up. You can paste a block copied from Excel into any cell.
             </p>
             {message && (
-              <div className="error-summary" id={`${uid}-errors`} tabIndex={-1} role="alert" data-testid="batch-errors">
-                <p>
-                  <Icon name="warning" /> {message}
-                </p>
-                <ul>
-                  {issues
-                    .filter((issue) => issue.row !== undefined)
-                    .map((issue, index) => (
-                      <li key={index}>
-                        <a
-                          href={`#${cellId(issue.row!, issue.path as Column)}`}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            document.getElementById(cellId(issue.row!, issue.path as Column))?.focus();
-                          }}
-                        >
-                          Row {issue.row! + 1}: {issue.message}
-                        </a>
-                      </li>
-                    ))}
-                </ul>
-              </div>
+              <ErrorSummary
+                id={`${uid}-errors`}
+                testId="batch-errors"
+                message={message}
+                links={issues.flatMap((issue, index) => (issue.row === undefined ? [] : [{ key: index, target: cellId(issue.row, issue.path as Column), text: `Row ${issue.row + 1}: ${issue.message}` }]))}
+              />
             )}
             <div className="grid-scroll">
               <table className="entry-grid" data-testid="batch-grid">
