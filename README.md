@@ -1,119 +1,126 @@
-<p align="center">
-  <img src="public/branding/assetflow-v1/assetflow-brand-banner.png" alt="AssetFlow: keep assets moving, keep work organised" width="860">
-</p>
+<div align="center">
 
-<p align="center">
-  <a href="https://github.com/penyululz/AssetFlow/releases/download/v3.2.0/AssetFlow-Setup-3.2.0.exe"><img src="https://img.shields.io/badge/Download_for_Windows-AssetFlow_3.2.0-08872B?style=for-the-badge&logo=windows&logoColor=white" alt="Download AssetFlow 3.2.0 for Windows"></a>
-</p>
+# AssetFlow
 
-<p align="center">
-  <img src="https://img.shields.io/badge/version-3.2.0-08872B" alt="Version 3.2.0">
-  <img src="https://img.shields.io/badge/platform-Windows_10%2F11_64--bit-0078D4" alt="Windows 10 or 11, 64-bit">
-  <img src="https://img.shields.io/badge/works-offline-555" alt="Works offline">
-  <img src="https://img.shields.io/badge/licence-MIT-555" alt="MIT licence">
-</p>
+<img src="public/branding/assetflow-v1/app-icon-256.png" alt="AssetFlow" width="112" height="112">
 
-**AssetFlow** is a Windows desktop program for keeping track of lab equipment, tools and supplies: what each site has, where it is kept, what condition it is in, what was checked this week, what is wrong and who is dealing with it.
+**Keep assets moving. Keep work organised.**
 
-It runs entirely on one computer. There is no server to set up, no account to create and no internet needed. Install it, open it, add your first site.
+[![Download](https://img.shields.io/badge/Download-Windows_installer-08872B?logo=windows&logoColor=white)](https://github.com/penyululz/AssetFlow/releases/download/v3.2.0/AssetFlow-Setup-3.2.0.exe) [![Version](https://img.shields.io/github/v/release/penyululz/AssetFlow?color=08872B&label=Version)](https://github.com/penyululz/AssetFlow/releases/latest) [![Downloads](https://img.shields.io/github/downloads/penyululz/AssetFlow/total?color=08872B&label=Downloads&cacheSeconds=86400)](https://github.com/penyululz/AssetFlow/releases) [![Works offline](https://img.shields.io/badge/Works-offline-555)](docs/SECURITY.md) [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
 
-## ⬇️ Download
+</div>
 
-| | |
-|---|---|
-| **Latest version** | **3.2.0**, 14 December 2026 · [what's new](CHANGELOG.md#320--14-december-2026) |
-| **Installer** | [**AssetFlow-Setup-3.2.0.exe**](https://github.com/penyululz/AssetFlow/releases/download/v3.2.0/AssetFlow-Setup-3.2.0.exe) (click to download) |
-| **Older versions** | [All releases](https://github.com/penyululz/AssetFlow/releases) |
-| **Needs** | Windows 10 or 11, 64-bit |
+> [!NOTE]
+> AssetFlow is only distributed through this repository's [GitHub Releases](https://github.com/penyululz/AssetFlow/releases). The installer is not code-signed yet, so Windows may say "Windows protected your PC": choose **More info → Run anyway**.
 
-1. Download the installer and run it. Windows asks once for an administrator, to put the program in Program Files.
-2. Windows SmartScreen may say "Windows protected your PC", because the installer is not code-signed. Choose **More info → Run anyway**.
-3. Open **AssetFlow** from the Start menu or the desktop. The first start takes a minute or two.
+AssetFlow is a free Windows desktop program for keeping track of lab equipment, tools and supplies: what each site has, where it is kept, what condition it is in, what was checked this week, what is wrong and who is fixing it. It runs entirely on one computer, with **no server to set up, no account to create and no internet needed**.
 
-## ✨ What it does
+<div align="center">
+<img src="docs/screenshots/2026-12-14-simplify/sidebar-steps-desktop-1280-light.png" alt="The Inventory screen, with the menu laid out as numbered steps of the work" width="820">
+</div>
 
-<table>
-<tr>
-<td width="50%" valign="top">
+## Features
 
-**📦 Inventory**
-Equipment, tools and supplies per site, with asset tags that follow the product type (`L1-PC-001` for a desktop, `L1-LP-001` for a laptop), serial numbers, custom fields, the place each thing is kept, and parts fitted inside other equipment. Fast even with 100,000 items.
+- **Inventory** per site: asset tags that follow the product type (`L1-PC-001`, `L1-LP-001`), serial numbers, custom fields, where each thing is kept, and parts fitted inside other equipment. Fast even with 100,000 items
+- **Weekly inspection** with a checklist, preview, submission and review; untouched items carry their last result, clearly marked
+- **Issues and work orders** with priority, owner, due date and status, plus a **Needs maintenance** page
+- **Reports** on screen, in **Excel** and as **PDF**, weekly or for any period
+- **Excel in and out**: fill in a workbook away from the computer, then import it
+- **Automatic daily backups**, and an optional **password-locked copy in your own Google Drive**
+- **Stock, transfers, check-outs, licences, purchase requests, tickets**, saved views and bulk actions
+- **Light and dark** themes, a settable **time zone**, and a menu laid out as the steps of the work
+- **Free and open source** (MIT)
 
-**✅ Weekly inspection**
-Every item checked for presence and condition against a checklist, a preview, then submission and review. An item nobody checked keeps its last result, clearly marked "carried over". A submitted report is never rewritten.
+## Install
 
-**🔧 Issues and work orders**
-Problems found and the work to fix them, with priority, owner, due date and status, plus a **Needs maintenance** page that lists everything waiting.
+1. Download and run the [**AssetFlow 3.2.0 installer**](https://github.com/penyululz/AssetFlow/releases/download/v3.2.0/AssetFlow-Setup-3.2.0.exe). Windows asks once for an administrator, to put it in Program Files.
+2. Open **AssetFlow** from the Start menu. The first start takes a minute or two.
+3. Add your first site, then **Add item**.
 
-</td>
-<td width="50%" valign="top">
+Nothing else to install. AssetFlow needs Windows 10 or 11, 64-bit. See [what's new in 3.2.0](CHANGELOG.md#320--14-december-2026) and [older versions](https://github.com/penyululz/AssetFlow/releases).
 
-**📊 Reports**
-The weekly report and any-period report, on screen, as **Excel** and as **PDF**. The Excel file uses the same layout as the workbook you fill in, so it can be imported again.
+## FAQ
 
-**📥 Excel in and out**
-Print a workbook for a site and week, fill it in away from the computer, and import it: results are recorded and issues and work orders raised.
+<details>
+<summary><b>Does it need the internet or a server?</b></summary>
 
-**🛟 Backups that happen by themselves**
-A backup every day on the computer, and, if you link a Google account, a **password-locked copy in your own Google Drive**. Each computer links its own account.
+<br>
 
-</td>
-</tr>
-</table>
+No. Opening AssetFlow starts its own small database and the application on your computer only, and closing the window stops both. Nothing listens on the network, and the window refuses to load anything from the internet. The one optional exception is the Google Drive backup below.
 
-Also: **stock** of supplies, **transfers** between sites, **check-outs**, **licences and seats**, **purchase requests**, **tickets**, **saved views**, **bulk actions**, a settable **time zone**, and **light and dark** themes.
+</details>
 
-<p align="center">
-  <img src="docs/screenshots/2026-12-14-simplify/sidebar-steps-desktop-1280-light.png" alt="The Inventory screen, with the menu laid out as numbered steps of the work" width="860">
-</p>
+<details>
+<summary><b>Where are my records, and how are they backed up?</b></summary>
 
-## 🔒 Private by design
+<br>
 
-- Your records stay on your computer, in your own Windows profile (`%LOCALAPPDATA%\AssetManagement`).
-- The program listens only to the computer itself. Its window refuses to load anything from the internet.
-- No telemetry, no analytics, no update checks.
-- The **only** thing that ever leaves the computer is the optional Google Drive backup, and only after you link an account. That copy is locked with your password, and AssetFlow can only see the files it puts there.
+Your records are in your own Windows profile, `%LOCALAPPDATA%\AssetManagement`. Every day, while AssetFlow is open, it makes a backup by itself in `Documents\Asset Management backups\Automatic` and keeps the newest 14. You can also make one any time with **File → Back up the records…**, to any folder or USB drive, and put one back with **File → Put a backup back…**.
 
-## 🗂️ Where things are
+</details>
 
-| What | Where |
-|---|---|
-| Your records (database, uploaded files, logs) | `%LOCALAPPDATA%\AssetManagement` |
-| Daily automatic backups | `Documents\Asset Management backups\Automatic` |
-| Backups you make yourself | Wherever you choose, from **File → Back up the records…** |
-| Google Drive copies (optional) | The folder **AssetFlow backups** in the linked Drive |
-| The program | `C:\Program Files\AssetFlow` |
+<details>
+<summary><b>How do Google Drive backups work?</b></summary>
 
-## 📖 Documentation
+<br>
+
+Under **Settings → Google Drive backups**, each computer signs in with its own Google account, personal Gmail or work, and chooses a backup password. Each day's backup is then locked with that password and put in the folder **AssetFlow backups** in that Drive (the newest 14 are kept). Nobody can open the copies without the password, Google included, and AssetFlow can only see the files it put there. To get one back: download it, choose **File → Unlock a Drive backup…**, then **File → Put a backup back…**. The one-time Google setup is in [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md).
+
+</details>
+
+<details>
+<summary><b>Can other people work on it?</b></summary>
+
+<br>
+
+AssetFlow is one program on one computer. Other people are given what it produces: the week's report and period reports as Excel or PDF, or a workbook to fill in and send back for importing. To move everything to another computer, make a backup and put it back there.
+
+</details>
+
+<details>
+<summary><b>Why does Windows warn me about the installer?</b></summary>
+
+<br>
+
+The installer is not code-signed yet, so Windows SmartScreen does not recognise it and asks you to confirm. Choose **More info → Run anyway**. Only download it from this repository's Releases.
+
+</details>
+
+<details>
+<summary><b>Does AssetFlow collect data?</b></summary>
+
+<br>
+
+No. There is no telemetry, no analytics and no update check. Nothing leaves your computer unless you link a Google account for backups, and then only the locked backup copies go to your own Drive.
+
+</details>
+
+## Documentation
 
 | For | Read |
 |---|---|
 | What changed in each version | [Changelog](CHANGELOG.md) |
 | Using it day to day | [User guide](docs/USER-GUIDE.md) |
-| Installing, updating, backing up, moving to another computer | [Install](docs/INSTALL.md) |
-| Google Drive backups and the one-time Google setup | [Google Drive](docs/GOOGLE-DRIVE.md) |
-| How it is built | [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) |
-| Building it from source and testing | [Development](docs/DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md) |
+| Installing, updating, backing up, moving computers | [Install](docs/INSTALL.md) |
+| Google Drive backups and the one-time setup | [Google Drive](docs/GOOGLE-DRIVE.md) |
+| How it is built and kept safe | [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) |
+| Building from source and testing | [Development](docs/DEVELOPMENT.md) |
 
-## 🛠️ How it is built
+## Contributing
 
-```
-AssetFlow window (Electron)
-        │ starts and stops
-Engine (Node.js)  ──  the application (Next.js 16, React 19)    127.0.0.1 only
-        │
-     PostgreSQL 17                                              127.0.0.1 only
-```
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers how to contribute, and [Development](docs/DEVELOPMENT.md) how to build and test it. Under the hood: Electron, Next.js and React, PostgreSQL 17, TypeScript, tested with Vitest and Playwright with accessibility checks.
 
-TypeScript, Electron, Next.js, React, PostgreSQL 17, Drizzle ORM, ExcelJS, PDFKit. Tested with Vitest (unit and database tests) and Playwright with axe accessibility checks, at desktop, tablet and phone sizes.
+## Credits
 
-## ⚠️ Limits worth knowing
+[Electron](https://www.electronjs.org/) · [Next.js](https://nextjs.org/) · [PostgreSQL](https://www.postgresql.org/) · [Drizzle ORM](https://orm.drizzle.team/) · [ExcelJS](https://github.com/exceljs/exceljs) · [PDFKit](https://pdfkit.org/) · [Mona Sans](https://github.com/github/mona-sans) (SIL Open Font Licence)
 
-- One computer, one set of records. Records move between computers by backup or by Excel workbook.
-- Anyone using the same Windows profile can open the records; there is no application password in the desktop program.
-- English only. Reporting weeks end on Friday.
-- The installer is not code-signed yet, so SmartScreen asks you to confirm it.
+## Legal
 
-## Licence
+AssetFlow is released under the [MIT licence](LICENSE). Bundled programs keep their own licences: Node.js (MIT), PostgreSQL (PostgreSQL Licence), Electron (MIT). It is provided as it is, without warranty: keep backups of your records.
 
-[MIT](LICENSE). Bundled programs keep their own licences: Node.js (MIT), PostgreSQL (PostgreSQL Licence), Electron (MIT). The Mona Sans typeface is under the SIL Open Font Licence.
+<div align="center">
+<br>
+
+**AssetFlow** · *Keep assets moving. Keep work organised.*
+
+</div>
