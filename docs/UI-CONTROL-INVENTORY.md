@@ -175,6 +175,16 @@ The owner asked for these two to leave the sidebar. This is a removal from the m
 - **Background work.** The menu entry (and so its command-palette entry) is gone. The `/jobs` page, its route and every control on it are kept, because the finished monthly Excel is downloaded there. It is reached from the "Open it" link of the export notice on the Reports period screen, from the Import page's note (its "Background work" words are now a link, added for this), or by address.
 - **Local workspace footer.** On this computer's own workspace the footer showed only "Local workspace" and "Local — this computer", with no control in it. It is no longer drawn there. With accounts, the name, role and Sign out are unchanged.
 
+### Short names on the tablet rail (14 December 2026, owner's request)
+
+At tablet width the menu is a narrow rail, and four names were cut off there. Only the rail (and the phone's bottom bar, where an entry is on it) shows a shorter word; the full name stays everywhere else and stays each link's accessible name:
+- Needs maintenance → Repairs;
+- Procurement → Buying;
+- Team workspace → Team;
+- Configuration → Setup.
+
+Nothing was renamed, moved or removed. The wrench icon (Needs maintenance, Tools, Needs repair, the work order buttons) was redrawn because its outline was broken.
+
 ## 5c. IT-only fields (14 December 2026, owner's request)
 
 IP address, AnyDesk ID and the computer specifications (and Add computer specifications) are still in Add item and Edit item, and IP address and AnyDesk ID are still columns in Add multiple. They are now drawn only for IT equipment (`showsItFields` in `lib/client/item-kind.ts`):

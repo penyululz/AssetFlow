@@ -210,7 +210,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   );
 
   // `primary` destinations are the ones kept on the phone's bottom bar; everything is in the menu.
-  // `short` is the name used on the phone's bottom bar, where the full one does not fit.
+  // `short` is the name used on the tablet rail and the phone's bottom bar, where the full one does not fit.
   type NavEntry = { href: string; label: string; short?: string; icon: IconName; primary?: boolean };
   // With one lab, this week's inspection is one click away; with several, the Labs screen lists them.
   const oneLab = summary.labs.length === 1 ? summary.labs[0]! : null;
@@ -236,7 +236,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       heading: "Keep them working",
       crumb: "Maintenance",
       entries: [
-        { href: "/maintenance", label: "Needs maintenance", short: "Maintenance", icon: "wrench" },
+        { href: "/maintenance", label: "Needs maintenance", short: "Repairs", icon: "wrench" },
         ...(weekHref ? [{ href: weekHref, label: "Weekly inspection", icon: "clipboard" as const }] : []),
         { href: "/actions", label: "Issues and work orders", short: "Issues", icon: "warning", primary: true },
         { href: "/tickets", label: "Tickets", icon: "ticket" },
@@ -248,7 +248,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
       entries: [
         { href: "/transfers", label: "Transfers", icon: "move" },
         { href: "/checkouts", label: "Checkouts", icon: "people" },
-        { href: "/purchases", label: "Procurement", icon: "cart" },
+        { href: "/purchases", label: "Procurement", short: "Buying", icon: "cart" },
       ],
     },
     {
@@ -265,7 +265,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const devicesEntry: NavEntry[] = user.localWorkspace ? [] : [{ href: "/devices", label: "Paired computers", icon: "monitor" }];
   const records = staffGroups[staffGroups.length - 1]!;
   // On this computer, the way to an organisation's team workspace, if one is linked or is to be.
-  if (user.localWorkspace) records.entries.push({ href: "/team", label: "Team workspace", icon: "people" });
+  if (user.localWorkspace) records.entries.push({ href: "/team", label: "Team workspace", short: "Team", icon: "people" });
   if (devicesEntry.length) records.entries.push(...devicesEntry);
   // Parts the organisation does not use are left out of the menu (Settings). A requester's account is only ever shown its tickets.
   const hidden = hiddenHrefs(summary.settings.hiddenParts);
@@ -478,7 +478,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
                 <li className="nav-admin">
                   <button type="button" className="nav-link" onClick={toggleAdmin} aria-expanded={adminShown} title={collapsed ? "Configuration" : undefined}>
                     <Icon name="sliders" />
-                    <span>Configuration</span>
+                    <span data-short="Setup">Configuration</span>
                     <Icon name={adminShown ? "down" : "chevron"} size={16} />
                   </button>
                 </li>
