@@ -6,7 +6,7 @@
 
 **Keep assets moving. Keep work organised.**
 
-[![Download](https://img.shields.io/badge/Download-Windows_installer-08872B?logo=windows&logoColor=white)](https://github.com/penyululz/AssetFlow/releases/download/v3.2.0/AssetFlow-Setup-3.2.0.exe) [![Version](https://img.shields.io/github/v/release/penyululz/AssetFlow?color=08872B&label=Version)](https://github.com/penyululz/AssetFlow/releases/latest) [![Downloads](https://img.shields.io/github/downloads/penyululz/AssetFlow/total?color=08872B&label=Downloads&cacheSeconds=86400)](https://github.com/penyululz/AssetFlow/releases) [![Works offline](https://img.shields.io/badge/Works-offline-555)](docs/SECURITY.md) [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
+[![Download](https://img.shields.io/badge/Download-Windows_installer-08872B?logo=windows&logoColor=white)](https://github.com/penyululz/AssetFlow/releases/download/v3.2.0/AssetFlow-Setup-3.2.0.exe) [![Version](https://img.shields.io/github/v/release/penyululz/AssetFlow?color=08872B&label=Version&cacheSeconds=3600)](https://github.com/penyululz/AssetFlow/releases/latest) [![Downloads](https://img.shields.io/github/downloads/penyululz/AssetFlow/total?color=08872B&label=Downloads&cacheSeconds=3600)](https://github.com/penyululz/AssetFlow/releases) [![Works offline](https://img.shields.io/badge/Works-offline-555)](docs/SECURITY.md) [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
 
 </div>
 
