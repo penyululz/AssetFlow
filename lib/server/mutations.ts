@@ -14,6 +14,7 @@ import { parseEnsureWork, runEnsureWork } from "./actions/import-work";
 import { parseJobRef, parseJobStart, runJobCancel, runJobStart } from "./jobs";
 import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceCreate, runPlaceUpdate } from "./places";
 import { parseSettings, runSettingsUpdate } from "./settings";
+import { parseDelete, runDelete } from "./delete";
 import { parseViewDelete, parseViewSave, runViewDelete, runViewSave } from "./views";
 import {
   parsePurchaseCancel, parsePurchaseDecide, parsePurchaseOrder, parsePurchaseReceive, parsePurchaseRequest,
@@ -158,6 +159,13 @@ const handlers: Record<string, Handler<unknown>> = {
   "user.resetPassword": define({ parse: parsePasswordReset, run: runPasswordReset }),
   "user.create": define({ parse: parseUserCreate, run: runUserCreate }),
   "assignment.set": define({ parse: parseAssignmentSet, run: runAssignmentSet }),
+  // Deleting an archived thing for good (lib/server/delete.ts): administrators only, never on something in use.
+  "item.delete": define({ parse: parseDelete, run: runDelete("item") }),
+  "lab.delete": define({ parse: parseDelete, run: runDelete("lab") }),
+  "place.delete": define({ parse: parseDelete, run: runDelete("place") }),
+  "licence.delete": define({ parse: parseDelete, run: runDelete("licence") }),
+  "customField.delete": define({ parse: parseDelete, run: runDelete("customField") }),
+  "ref.delete": define({ parse: parseDelete, run: runDelete("ref") }),
 };
 
 /**
