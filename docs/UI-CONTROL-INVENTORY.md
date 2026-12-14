@@ -169,6 +169,20 @@ IP address, AnyDesk ID and the computer specifications (and Add computer specifi
 
 They are never drawn for a supply. They are always drawn when the item already has a value in any of them, so nothing stored is hidden. The server, the Excel register and the import are unchanged.
 
+## 5d. Parts of the app shown in the menu (14 December 2026, owner's request)
+
+Settings has a new group of checkboxes, **Parts of the app shown in the menu**: Tickets, Transfers, Checkouts, Procurement and Licences (`OPTIONAL_PARTS` in `lib/domain/parts.ts`). All are ticked by default. An unticked part is left out of:
+- the menu;
+- the command palette's Go to entries (and New ticket, for Tickets);
+- the Maintenance page's links.
+
+Nothing else changes:
+- every page still opens from its address and from links in other screens;
+- records are kept;
+- the Needs attention counts still report anything overdue in a hidden part.
+
+A requester's account always sees Tickets. The choice is stored as the `hiddenParts` setting and recorded in the audit trail like every other setting.
+
 ## 6. Preservation boundaries outside the screens
 
 **Desktop File menu** (`desktop/standalone.mjs`, not edited): File › Back up the records…, Put a backup back…, Open the backups folder, Open the records folder, Close AssetFlow (Alt+F4); View › reload, reset zoom, zoom in, zoom out, full screen; Help › version line and the offline note.

@@ -11,7 +11,7 @@ beforeAll(async () => {
 afterAll(async () => t.close());
 
 test("settings start at their defaults, only an administrator changes them, and every change is recorded", async () => {
-  expect(await getSettings(t.db)).toEqual({ organisationName: "Test Campus", licenceWarningDays: 60, defaultCurrency: "MYR", checkoutDueDays: null, timeZone: "Asia/Kuala_Lumpur" });
+  expect(await getSettings(t.db)).toEqual({ organisationName: "Test Campus", licenceWarningDays: 60, defaultCurrency: "MYR", checkoutDueDays: null, timeZone: "Asia/Kuala_Lumpur", hiddenParts: [] });
   const tech = await addUser(t, "technician", "Settings Tech");
   const change = { organisationName: "  North   Campus ", licenceWarningDays: 30, defaultCurrency: "sgd", checkoutDueDays: 14 };
   await expect(mutate(t.db, tech, "settings.update", change)).rejects.toMatchObject({ status: 403 });
@@ -45,4 +45,15 @@ test("saved views are private to the person, replace by name, and can be deleted
   await expect(mutate(t.db, two, "view.delete", { id: again.views[0]!.id })).rejects.toMatchObject({ status: 404 });
   await expect(mutate(t.db, one, "view.save", { screen: "users", name: "x", query: "" })).rejects.toMatchObject({ status: 400 });
   expect((await mutate<Views>(t.db, one, "view.delete", { id: again.views[0]!.id })).views.map((view) => view.name)).toEqual(["Supplies"]);
+});
+test("parts of the app can be taken out of the menu; leaving the list out keeps it; unknown parts are refused", async () => {
+  const base = { organisationName: "North Campus", licenceWarningDays: 30, defaultCurrency: "SGD", checkoutDueDays: null };
+  await mutate(t.db, t.admin, "settings.update", { ...base, hiddenParts: ["licences", "procurement"] });
+  expect((await getSettings(t.db)).hiddenParts).toEqual(["procurement", "licences"]);
+  await mutate(t.db, t.admin, "settings.update", base); // an older screen that does not send it changes nothing
+  expect((await getSettings(t.db)).hiddenParts).toEqual(["procurement", "licences"]);
+  const bad = await mutate(t.db, t.admin, "settings.update", { ...base, hiddenParts: ["inventory"] }).catch((error: AppError) => error);
+  expect((bad as AppError).issues.map((issue) => issue.path)).toEqual(["hiddenParts"]);
+  await mutate(t.db, t.admin, "settings.update", { ...base, hiddenParts: [] });
+  expect((await getSettings(t.db)).hiddenParts).toEqual([]);
 });

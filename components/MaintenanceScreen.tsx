@@ -56,9 +56,11 @@ export function MaintenanceScreen() {
         <Link href="/actions" className="button">
           <Icon name="warning" size={16} /> Issues and work orders
         </Link>
-        <Link href="/tickets" className="button">
-          <Icon name="ticket" size={16} /> Tickets
-        </Link>
+        {!summary.settings.hiddenParts.includes("tickets") && (
+          <Link href="/tickets" className="button">
+            <Icon name="ticket" size={16} /> Tickets
+          </Link>
+        )}
       </nav>
 
       <section className="stack" aria-labelledby="maintenance-items">

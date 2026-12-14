@@ -16,12 +16,13 @@ test("the menu runs Sites and places, Inventory, Maintenance; the Maintenance pa
   await admin.dispose();
   await signIn(page, tech.login, tech.password);
 
-  // The group headings are decorative (hidden from screen readers), so they are read from the page itself.
-  const headings = page.getByRole("navigation", { name: "Main" }).locator(".nav-heading");
+  // The group headings are decorative (hidden from screen readers), and on a phone the sidebar itself is folded away,
+  // so the menu is read from the page's markup rather than from what is visible.
+  const headings = page.locator('nav[aria-label="Main"] .nav-heading');
   await expect(headings).toHaveText(["Sites and places", "Inventory", "Maintenance", "Movement", "Records"]);
 
-  await page.getByRole("link", { name: "Items needing maintenance" }).first().click();
-  await expect(page).toHaveURL(/\/maintenance$/);
+  await expect(page.locator('nav[aria-label="Main"] a[href="/maintenance"]')).toHaveText(/Items needing maintenance/);
+  await page.goto("/maintenance");
   await expect(page.getByRole("heading", { level: 1, name: "Maintenance" })).toBeVisible();
   const list = page.getByTestId("maintenance-items");
   await expect(list).toContainText(broken);
@@ -37,4 +38,25 @@ test("the menu runs Sites and places, Inventory, Maintenance; the Maintenance pa
   await expect(page.getByLabel("Needs maintenance only")).toBeChecked();
   await expect(page.getByTestId("inventory").locator("tbody tr", { hasText: broken })).toHaveCount(1);
   await expect(page.getByTestId("inventory").locator("tbody tr", { hasText: fine })).toHaveCount(0);
+});
+
+test("an administrator unticks Licences in Settings and it leaves the menu; ticking it brings it back", async ({ page }) => {
+  await signIn(page, ADMIN.login, ADMIN.password);
+  // Read from the markup: on a phone the sidebar is folded away.
+  const licences = page.locator('nav[aria-label="Main"] a[href="/licences"]');
+  await expect(licences).toHaveCount(1);
+  await page.goto("/settings");
+  const form = page.getByTestId("settings-form");
+  await form.getByRole("checkbox", { name: /^Licences/ }).uncheck();
+  await form.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByTestId("toast")).toContainText("Settings saved.");
+  await expect(licences).toHaveCount(0);
+  await page.goto("/licences"); // the page itself still opens
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+  await page.goto("/settings");
+  await form.getByRole("checkbox", { name: /^Licences/ }).check();
+  await form.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByTestId("toast")).toContainText("Settings saved.");
+  await expect(licences).toHaveCount(1);
 });

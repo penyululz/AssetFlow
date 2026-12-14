@@ -3,11 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import Link from "next/link";
+import { OPTIONAL_PARTS, type PartKey } from "@/lib/domain/parts";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { useForm } from "./useForm";
 
-type Settings = { organisationName: string; licenceWarningDays: number; defaultCurrency: string; checkoutDueDays: number | null; timeZone: string };
+type Settings = { organisationName: string; licenceWarningDays: number; defaultCurrency: string; checkoutDueDays: number | null; timeZone: string; hiddenParts: PartKey[] };
 
 /** Settings an administrator can change. Everything here is recorded in the audit trail when it is saved. */
 export function SettingsScreen() {
@@ -19,6 +20,7 @@ export function SettingsScreen() {
     licenceWarningDays: String(current.licenceWarningDays),
     defaultCurrency: current.defaultCurrency,
     checkoutDueDays: current.checkoutDueDays === null ? "" : String(current.checkoutDueDays),
+    hiddenParts: current.hiddenParts as PartKey[],
   });
   const [issues, setIssues] = useState<{ path: string; message: string }[]>([]);
   const value = form.value;
@@ -52,7 +54,7 @@ export function SettingsScreen() {
           setIssues([]);
           void form.save<{ settings: Settings }>(
             "settings.update",
-            { organisationName: value.organisationName, licenceWarningDays: whole(value.licenceWarningDays), defaultCurrency: value.defaultCurrency, checkoutDueDays: whole(value.checkoutDueDays) },
+            { organisationName: value.organisationName, licenceWarningDays: whole(value.licenceWarningDays), defaultCurrency: value.defaultCurrency, checkoutDueDays: whole(value.checkoutDueDays), hiddenParts: value.hiddenParts },
             () => {
               shell.toast({ message: "Settings saved." });
               router.refresh(); // every screen reads the settings from the page it was served with
@@ -98,6 +100,25 @@ export function SettingsScreen() {
             {errorFor("checkoutDueDays") && <span className="error-text">{errorFor("checkoutDueDays")}</span>}
           </div>
         </div>
+        <fieldset className="field" aria-describedby="settings-parts-hint">
+          <legend className="label">Parts of the app shown in the menu</legend>
+          <span className="hint" id="settings-parts-hint">
+            Untick a part your organisation does not use to take it out of the menu. Nothing is deleted: its records are kept, and anything overdue in it is still shown under Needs attention.
+          </span>
+          {OPTIONAL_PARTS.map((part) => (
+            <label key={part.key} className="choice">
+              <input
+                type="checkbox"
+                checked={!value.hiddenParts.includes(part.key)}
+                onChange={(event) => set({ hiddenParts: event.target.checked ? value.hiddenParts.filter((key) => key !== part.key) : [...value.hiddenParts, part.key] })}
+              />
+              <span>
+                {part.label} <span className="muted">– {part.hint}</span>
+              </span>
+            </label>
+          ))}
+          {errorFor("hiddenParts") && <span className="error-text">{errorFor("hiddenParts")}</span>}
+        </fieldset>
         <dl className="facts">
           <div>
             <dt>Time zone for dates and reporting weeks</dt>

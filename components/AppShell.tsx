@@ -6,6 +6,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, u
 import { ApiError, getConnection, onConnection, post, read, setSessionGate, type Connection } from "@/lib/client/api";
 import { clearAllDrafts, hasDrafts } from "@/lib/client/drafts";
 import type { Actor, ChangePage, HomeSummary, ItemRow, Kind, LabRef } from "@/lib/client/types";
+import { hiddenHrefs } from "@/lib/domain/parts";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { AddItemPanel } from "./AddItemPanel";
 import { Icon, type IconName } from "./Icon";
@@ -258,7 +259,10 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   // On this computer, the way to an organisation's team workspace, if one is linked or is to be.
   if (user.localWorkspace) records.entries.push({ href: "/team", label: "Team workspace", icon: "people" });
   if (devicesEntry.length) records.entries.push(...devicesEntry);
-  const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry, ...devicesEntry] }] : staffGroups;
+  // Parts the organisation does not use are left out of the menu (Settings). A requester's account is only ever shown its tickets.
+  const hidden = hiddenHrefs(summary.settings.hiddenParts);
+  const shownGroups = staffGroups.map((group) => ({ ...group, entries: group.entries.filter((entry) => !hidden.has(entry.href)) })).filter((group) => group.entries.length > 0);
+  const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry, ...devicesEntry] }] : shownGroups;
   const adminEntries: NavEntry[] =
     user.role === "administrator"
       ? [
@@ -369,7 +373,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const commands = useMemo(() => {
     const all: { label: string; hint?: string; icon: IconName; run: () => void }[] = [];
     if (summary.canAddItems) all.push({ label: "Add item", icon: "plus", run: () => setAddItemOpen(true) });
-    all.push({ label: "New ticket", icon: "ticket", run: () => router.push("/tickets?new=1") });
+    if (ticketsOnly || !hidden.has("/tickets")) all.push({ label: "New ticket", icon: "ticket", run: () => router.push("/tickets?new=1") });
     if (user.role === "administrator") {
       all.push({ label: "Create a site", icon: "building", run: () => router.push("/labs?new=1") });
       if (!user.localWorkspace) all.push({ label: "Create a staff account", icon: "people", run: () => router.push("/users?new=1") });
