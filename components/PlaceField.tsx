@@ -5,6 +5,7 @@ import { newRequestId, write } from "@/lib/client/api";
 import { saveFailureText } from "@/lib/client/save";
 import { Icon } from "./Icon";
 import { usePlaces } from "./PlacesScreen";
+import { WHOLE_SITE, WHOLE_SITE_LABEL } from "@/lib/domain/whole-site";
 
 /** A visible " *" after a required field's label. Screen readers hear "required" from aria-required instead. */
 export const RequiredMark = () => <span aria-hidden="true"> *</span>;
@@ -41,7 +42,7 @@ export function PlaceField({
   const listed = labId && places ? places.filter((place) => place.labId === labId && (!place.archived || place.id === value)) : [];
   // A place chosen for another site does not belong to this one: clear it rather than save something that will be refused.
   useEffect(() => {
-    if (value && labId && places && !places.some((place) => place.labId === labId && place.id === value)) onChange("");
+    if (value && value !== WHOLE_SITE && labId && places && !places.some((place) => place.labId === labId && place.id === value)) onChange("");
   }, [labId, places, value, onChange]);
 
   async function addPlace() {
@@ -68,11 +69,13 @@ export function PlaceField({
   const id = fieldId("placeId");
   const hint = !labId
     ? "Choose a site first."
-    : places && listed.length === 0
-      ? "This site has no places yet. Add one here."
-      : required || value
-        ? "The room, store room or cabinet it is kept in."
-        : "Not recorded yet.";
+    : value === WHOLE_SITE
+      ? "It has no fixed place; it is somewhere in the site."
+      : places && listed.length === 0
+        ? "This site has no places yet. Add one here, or choose Anywhere in the site."
+        : required || value
+          ? "The room, store room or cabinet it is kept in, or Anywhere in the site."
+          : "Not recorded yet.";
   return (
     <div className="field">
       <label className="label" htmlFor={id}>
@@ -89,6 +92,7 @@ export function PlaceField({
         aria-describedby={[`${id}-hint`, error ? `${id}-error` : null].filter(Boolean).join(" ")}
       >
         <option value="">{!labId ? "Choose a site first" : required ? "Choose a place" : "Not recorded"}</option>
+        {labId && <option value={WHOLE_SITE}>{WHOLE_SITE_LABEL} (no fixed place)</option>}
         {listed.map((place) => (
           <option key={place.id} value={place.id}>
             {place.path}

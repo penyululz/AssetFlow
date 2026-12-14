@@ -8,6 +8,7 @@ import type { RefOption } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
 import { useForm } from "./useForm";
+import { WHOLE_SITE, WHOLE_SITE_LABEL } from "@/lib/domain/whole-site";
 
 export type Place = { id: string; labId: string; name: string; path: string; typeId: string | null; type: string | null; parentId: string | null; storage: boolean; itemCount: number; archived: boolean; version: number };
 
@@ -30,10 +31,18 @@ export function usePlaces(labId?: string) {
 }
 
 /** Where an item is kept in its lab. Shown on the item's page. */
-export function PlaceControl({ item, canWrite, onChanged }: { item: { id: string; labId: string; version: number; place: { id: string; path: string; storage: boolean } | null }; canWrite: boolean; onChanged: () => void }) {
+export function PlaceControl({
+  item,
+  canWrite,
+  onChanged,
+}: {
+  item: { id: string; labId: string; version: number; place: { id: string; path: string; storage: boolean } | null; wholeSite: boolean };
+  canWrite: boolean;
+  onChanged: () => void;
+}) {
   const shell = useShell();
   const { places } = usePlaces(item.labId);
-  const form = useForm(`place:item:${item.id}`, item.place?.id ?? "");
+  const form = useForm(`place:item:${item.id}`, item.place?.id ?? (item.wholeSite ? WHOLE_SITE : ""));
   if (!places) return null;
   return (
     <form
@@ -42,13 +51,13 @@ export function PlaceControl({ item, canWrite, onChanged }: { item: { id: string
       data-testid="place-control"
       onSubmit={(event) => {
         event.preventDefault();
-        void form.save("item.place", { id: item.id, expectedVersion: item.version, placeId: form.value || null }, () => { shell.toast({ message: form.value ? "Recorded where it is kept." : "Recorded that its place is not known." }); onChanged(); }, onChanged);
+        void form.save("item.place", { id: item.id, expectedVersion: item.version, placeId: form.value || null }, () => { shell.toast({ message: form.value === WHOLE_SITE ? "Recorded that it has no fixed place in the site." : form.value ? "Recorded where it is kept." : "Recorded that its place is not known." }); onChanged(); }, onChanged);
       }}
     >
       <h2>Where it is kept</h2>
       {places.length === 0 ? (
         <p className="muted">
-          No places have been set up for this site. {canWrite ? <Link href="/places">Add rooms, store rooms and cabinets</Link> : "Ask the site's technician to add them."}
+          {item.wholeSite ? `${WHOLE_SITE_LABEL}. ` : ""}No places have been set up for this site. {canWrite ? <Link href="/places">Add rooms, store rooms and cabinets</Link> : "Ask the site's technician to add them."}
         </p>
       ) : (
         <>
@@ -58,6 +67,7 @@ export function PlaceControl({ item, canWrite, onChanged }: { item: { id: string
             </label>
             <select id={`place-${item.id}`} value={form.value} onChange={(event) => form.set(event.target.value)} disabled={!canWrite} aria-describedby={`place-${item.id}-hint`}>
               <option value="">Not recorded</option>
+              <option value={WHOLE_SITE}>{WHOLE_SITE_LABEL} (no fixed place)</option>
               {places.map((place) => (
                 <option key={place.id} value={place.id}>
                   {place.path}

@@ -79,3 +79,45 @@ test("Add multiple puts every unit in the place", async () => {
   });
   for (const item of result.items) expect((await read(item.id)).place?.id).toBe(roomA.id);
 });
+
+// "Anywhere in the site": an item that has no fixed place is recorded as such, unlike one whose place was never given.
+
+test("create with 'anywhere in the site' records that, not an unknown place", async () => {
+  const item = (await create({ placeId: "site" })).item;
+  const row = await read(item.id);
+  expect(row.place).toBeNull();
+  expect(row.wholeSite).toBe(true);
+  expect(await placeAudits(item.id)).toEqual([{ from: null, to: "site" }]);
+  const never = (await create({})).item;
+  expect((await read(never.id)).wholeSite).toBe(false);
+});
+
+test("edit moves between a place and 'anywhere in the site', and keeps it when the place is not sent", async () => {
+  const item = (await create({ placeId: "site" })).item;
+  const edit = async (payload: Record<string, unknown>) =>
+    mutate(t.db, t.admin, "item.update", { id: item.id, expectedVersion: (await read(item.id)).version, name: "Oscilloscope", ...payload });
+
+  await edit({ placeId: roomA.id });
+  expect(await read(item.id)).toMatchObject({ place: { id: roomA.id }, wholeSite: false });
+  await edit({ placeId: "site" });
+  expect(await read(item.id)).toMatchObject({ place: null, wholeSite: true });
+  await edit({ model: "TBS1052C" }); // placeId left out: unchanged
+  expect(await read(item.id)).toMatchObject({ place: null, wholeSite: true });
+  await edit({ placeId: "" });
+  expect(await read(item.id)).toMatchObject({ place: null, wholeSite: false });
+  expect(await placeAudits(item.id)).toEqual([{ from: null, to: "site" }, { from: "site", to: roomA.id }, { from: roomA.id, to: "site" }, { from: "site", to: null }]);
+});
+
+test("the item page's place picker and Add multiple accept 'anywhere in the site'", async () => {
+  const item = (await create({ placeId: roomA.id })).item;
+  await mutate(t.db, t.admin, "item.place", { id: item.id, expectedVersion: item.version, placeId: "site" });
+  expect(await read(item.id)).toMatchObject({ place: null, wholeSite: true });
+  const batch = await mutate<{ items: { id: string }[] }>(t.db, t.admin, "item.batchCreate", {
+    labId: labA, kind: "equipment", name: "Probe set", placeId: "site", rows: [{ serial: "P-1" }, { serial: "P-2" }],
+  });
+  for (const unit of batch.items) expect((await read(unit.id)).wholeSite).toBe(true);
+});
+
+test("anything else that is not a place is refused", async () => {
+  expect((await failure(create({ placeId: "everywhere" }))).issues[0]?.path).toBe("placeId");
+});

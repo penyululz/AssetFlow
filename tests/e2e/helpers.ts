@@ -76,10 +76,11 @@ export async function fillRequired(page: Page | Locator, placeName = "Room 1", t
 /** Chooses the site's first place in the Place field, or makes one with Add a place when the site has none. */
 export async function choosePlace(scope: Page | Locator, placeName = "Room 1") {
   const place = scope.getByRole("combobox", { name: "Place", exact: true });
-  const none = scope.getByText("This site has no places yet. Add one here.");
-  await expect.poll(async () => (await place.locator("option").count()) > 1 || (await none.count()) > 0).toBe(true);
-  if ((await place.locator("option").count()) > 1) {
-    await place.selectOption({ index: 1 });
+  const none = scope.getByText("This site has no places yet. Add one here, or choose Anywhere in the site.");
+  // The first two choices are "Choose a place" and "Anywhere in the site"; real places follow.
+  await expect.poll(async () => (await place.locator("option").count()) > 2 || (await none.count()) > 0).toBe(true);
+  if ((await place.locator("option").count()) > 2) {
+    await place.selectOption({ index: 2 });
   } else {
     await scope.getByRole("button", { name: "Add a place" }).click();
     await scope.getByLabel("Place name").fill(placeName);

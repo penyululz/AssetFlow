@@ -1,0 +1,2 @@
+ALTER TABLE "items" ADD COLUMN "whole_site" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "items" ADD CONSTRAINT "items_whole_site_ck" CHECK (not "items"."whole_site" or "items"."place_id" is null);

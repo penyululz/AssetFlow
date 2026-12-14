@@ -335,7 +335,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
       </div>
 
       {tab === "details" && (
-        <PlaceControl key={`${item.id}:${item.version}`} item={{ id: item.id, labId: item.labId, version: item.version, place: item.place }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />
+        <PlaceControl key={`${item.id}:${item.version}`} item={{ id: item.id, labId: item.labId, version: item.version, place: item.place, wholeSite: item.wholeSite }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />
       )}
       {tab === "details" && item.tracking !== "stock" && (
         <PartsPanel item={{ id: item.id, name: item.name, tag: item.tag, labId: item.labId, version: item.version, tracking: item.tracking }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />

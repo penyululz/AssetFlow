@@ -1,3 +1,4 @@
+import { placeChoice, storedPlace } from "@/lib/domain/whole-site";
 import { requireDetached, requireNoParts } from "./parts";
 import { partsGuard, placesGuard, requireNoSeats } from "../guards";
 import { requireNotCheckedOut } from "../checkouts";
@@ -38,13 +39,13 @@ export function parseItemUpdate(payload: unknown): ItemUpdateInput {
   return data;
 }
 
-type Current = { place_id: string | null; custom: Record<string, string> | null; product_type_id: string | null; id: string; lab_id: string; tracking: string; quantity: number; tag: string; version: number; archived: boolean; in_transit: boolean; lifecycle: string };
+type Current = { place_id: string | null; whole_site: boolean; custom: Record<string, string> | null; product_type_id: string | null; id: string; lab_id: string; tracking: string; quantity: number; tag: string; version: number; archived: boolean; in_transit: boolean; lifecycle: string };
 
 export const inTransit = () => conflict("IN_TRANSIT", "This item is on a transfer that has not been received yet. Receive or cancel the transfer first.");
 
 async function lockItem(tx: Tx, id: string): Promise<Current> {
   const found = rows<Current>(
-    await tx.execute(sql`select place_id, custom, product_type_id, id, lab_id, tracking, quantity, tag, version, archived_at is not null as archived, transit_order_id is not null as in_transit, lifecycle from items where id = ${id} for update`),
+    await tx.execute(sql`select place_id, whole_site, custom, product_type_id, id, lab_id, tracking, quantity, tag, version, archived_at is not null as archived, transit_order_id is not null as in_transit, lifecycle from items where id = ${id} for update`),
   )[0];
   if (!found) throw notFound("That item no longer exists.");
   return found;
@@ -56,8 +57,10 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
   const current = await lockItem(tx, input.id);
   await requireLabWrite(tx, actor, current.lab_id);
   if (current.version !== input.expectedVersion) throw versionConflict("item");
-  // Not sent means unchanged; blank means not recorded.
-  const placeId = input.placeId === undefined ? current.place_id : input.placeId;
+  // Not sent means unchanged; blank means not recorded; "site" means anywhere in the site.
+  const before = placeChoice(current.place_id, current.whole_site);
+  const choice = input.placeId === undefined ? before : input.placeId;
+  const { placeId, wholeSite } = storedPlace(choice);
   if (placeId && placeId !== current.place_id) await checkPlace(tx, placeId, current.lab_id);
 
   const nameId = await resolveName(tx, actor, input.name);
@@ -90,9 +93,9 @@ export async function runItemUpdate(tx: Tx, actor: Actor, input: ItemUpdateInput
       purchase_date = ${input.purchaseDate ?? null}, notes = ${input.notes ?? null}, teaching_use = ${input.teachingUse ?? null},
       core_role = ${input.coreRole ?? null}, specs = ${specs.length ? JSON.stringify(Object.fromEntries(specs)) : null}::jsonb,
       ip_address = ${input.ipAddress ?? null}, anydesk_id = ${input.anydeskId ?? null}, product_type_id = ${productTypeId}, custom = ${custom ? JSON.stringify(custom) : null}::jsonb,
-      place_id = ${placeId}
+      place_id = ${placeId}, whole_site = ${wholeSite}
     where id = ${input.id}`);
-  await auditPlace(tx, actor, { id: input.id, labId: current.lab_id }, current.place_id, placeId);
+  await auditPlace(tx, actor, { id: input.id, labId: current.lab_id }, before, choice);
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'item.update', 'item', ${input.id}, ${current.lab_id}, ${JSON.stringify({ tag, name: input.name, quantity })}::jsonb)`);

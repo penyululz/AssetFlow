@@ -9,6 +9,7 @@ import { useShell } from "./AppShell";
 import { ErrorSummary, fieldLinks } from "./ErrorSummary";
 import { Icon } from "./Icon";
 import { OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
+import { WHOLE_SITE } from "@/lib/domain/whole-site";
 
 type Values = DetailValues & { name: string; quantity: number };
 type SaveState = "clean" | "unsaved" | "saving" | "saved" | "failed" | "conflict";
@@ -43,7 +44,7 @@ const toValues = (detail: ItemDetail): Values => ({
   specs: detail.specs ?? {},
   productTypeId: detail.productTypeId ?? "",
   custom: detail.custom ?? {},
-  placeId: detail.place?.id ?? "",
+  placeId: detail.place?.id ?? (detail.wholeSite ? WHOLE_SITE : ""),
 });
 
 /** Side panel for editing one item. A stale save is never applied silently: the two versions are shown side by side. */

@@ -137,6 +137,8 @@ export const items = pgTable(
     parentId: uuid("parent_id"),
     // Where in the lab it is kept (a room, a store room, a cabinet). Null when not recorded.
     placeId: uuid("place_id"),
+    // True when someone chose "Anywhere in the site": it has no fixed place, which is not the same as a place nobody recorded.
+    wholeSite: boolean("whole_site").notNull().default(false),
     // Values of the custom fields defined for its product type, keyed by custom field ID.
     custom: jsonb("custom"),
     // Stated when a record is made for something the lab already had (an import of earlier weekly reports):
@@ -190,6 +192,8 @@ export const items = pgTable(
     check("items_kind_ck", sql`${t.kind} in ('equipment','tool','supply')`),
     check("items_lifecycle_ck", sql`${t.lifecycle} in ('active','retired','disposed','lost')`),
     check("items_tracking_ck", sql`${t.tracking} in ('individual','group','stock')`),
+    // "Anywhere in the site" and a particular place cannot both be true.
+    check("items_whole_site_ck", sql`not ${t.wholeSite} or ${t.placeId} is null`),
     check("items_quantity_ck", sql`${t.quantity} >= 0`),
     check("items_individual_ck", sql`${t.tracking} <> 'individual' or ${t.quantity} = 1`),
     check("items_group_ck", sql`${t.tracking} <> 'group' or ${t.quantity} >= 1`),

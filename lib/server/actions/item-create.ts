@@ -1,6 +1,7 @@
 import { resolveCustom } from "../custom-fields";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { storedPlace, WHOLE_SITE } from "@/lib/domain/whole-site";
 import { isIpAddress } from "@/lib/domain/ip";
 import { normalizeName, tidyName } from "@/lib/domain/names";
 import { formatTag, KINDS, type Kind } from "@/lib/domain/tags";
@@ -41,8 +42,9 @@ export const detailFields = {
   specs: z.preprocess((value) => value ?? undefined, z.object(Object.fromEntries(SPEC_FIELDS.map((key) => [key, text(200)]))).optional()),
   // Product classification: the most specific level. Blank or null means not recorded; on an edit, leaving it out keeps the current value.
   productTypeId: z.preprocess((value) => (value === "" ? null : value), z.uuid("Choose a product type from the list.").nullable().optional()),
-  // Where in its site the item is kept: a place of that site. Blank or null means not recorded; on an edit, leaving it out keeps the current place.
-  placeId: z.preprocess((value) => (value === "" ? null : value), z.uuid("Choose a place from the list.").nullable().optional()),
+  // Where in its site the item is kept: a place of that site, or "site" for anywhere in the site (no fixed place).
+  // Blank or null means not recorded; on an edit, leaving it out keeps the current place.
+  placeId: z.preprocess((value) => (value === "" ? null : value), z.union([z.literal(WHOLE_SITE), z.uuid("Choose a place from the list.")], { error: "Choose a place from the list." }).nullable().optional()),
   // Answers to the custom fields of its product type, keyed by field ID. On an edit, leaving it out keeps what is stored.
   custom: z.preprocess((value) => value ?? undefined, z.record(z.string(), z.unknown()).optional()),
 };
@@ -211,7 +213,8 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
     if (!today.ok) throw validation([{ path: "inLabSince", message: "That date is in the future." }]);
   }
   const custom = await resolveCustom(tx, productTypeId, input.custom ?? {}, null);
-  const placeId = input.placeId ?? null;
+  const choice = input.placeId ?? null;
+  const { placeId, wholeSite } = storedPlace(choice);
   if (placeId) {
     await placesGuard(tx);
     await checkPlace(tx, placeId, lab.id);
@@ -229,17 +232,17 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
   const created = rows<{ id: string }>(
     await tx.execute(sql`
       insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, location, model, serial,
-        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, product_type_id, custom, in_lab_since, place_id, created_by)
+        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, product_type_id, custom, in_lab_since, place_id, whole_site, created_by)
       values (${lab.id}, ${nameId}, ${input.kind}, ${input.tracking}, ${input.quantity}, ${input.stockUnit ?? null}, ${tag},
         ${input.location ?? null}, ${input.model ?? null}, ${input.serial ?? null}, ${input.purchaseDate ?? null},
         ${input.notes ?? null}, ${input.teachingUse ?? null}, ${input.coreRole ?? null},
-        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${productTypeId}, ${custom ? JSON.stringify(custom) : null}::jsonb, ${input.inLabSince ?? null}, ${placeId}, ${actor.id})
+        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${productTypeId}, ${custom ? JSON.stringify(custom) : null}::jsonb, ${input.inLabSince ?? null}, ${placeId}, ${wholeSite}, ${actor.id})
       returning id`),
   )[0]!;
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'item.create', 'item', ${created.id}, ${lab.id}, ${JSON.stringify({ tag, name: input.name, kind: input.kind, quantity: input.quantity })}::jsonb)`);
-  await auditPlace(tx, actor, { id: created.id, labId: lab.id }, null, placeId);
+  await auditPlace(tx, actor, { id: created.id, labId: lab.id }, null, choice);
   if (input.tracking === "stock") {
     // The ledger starts with the opening quantity, so the balance is always the sum of its movements.
     await tx.execute(sql`insert into stock_movements (item_id, kind, delta, balance_after, actor_id) values (${created.id}, 'opening', ${input.quantity}, ${input.quantity}, ${actor.id})`);

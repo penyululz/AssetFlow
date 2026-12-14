@@ -173,3 +173,29 @@ test("a site with no places: Add a place inside the form, then save; Save & add 
   await page.goto(`/inventory/${row.id}`);
   await expect(page.getByTestId("place-control").getByLabel("Place at the site")).toHaveValue(place);
 });
+
+test("an item with no fixed place: Anywhere in the site saves, and Inventory and the item page say so", async ({ page, playwright, baseURL }) => {
+  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
+  const lab = await createLab(admin);
+  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  await admin.dispose();
+  await signIn(page, tech.login, tech.password);
+
+  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  const name = unique("Extension Reel");
+  await page.getByLabel("Item name").fill(name);
+  await fillRequired(page);
+  // fillRequired added a place; this item instead has none fixed.
+  await page.getByRole("combobox", { name: "Place", exact: true }).selectOption({ label: "Anywhere in the site (no fixed place)" });
+  await expect(page.getByText("It has no fixed place; it is somewhere in the site.")).toBeVisible();
+  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
+
+  const row = (await owner.query("select i.id, i.place_id, i.whole_site from items i join item_names n on n.id = i.name_id where n.name = $1", [name])).rows[0];
+  expect(row).toMatchObject({ place_id: null, whole_site: true });
+  await page.keyboard.press("Escape");
+  await page.goto(`/inventory?q=${encodeURIComponent(name)}`);
+  await expect(page.getByTestId("inventory").locator("tbody tr", { hasText: name })).toContainText("Anywhere in the site");
+  await page.goto(`/inventory/${row.id}`);
+  await expect(page.getByTestId("place-control").getByLabel("Place at the site")).toHaveValue("site");
+});

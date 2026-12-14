@@ -16,6 +16,7 @@ import { Icon } from "./Icon";
 import { BatchPanel } from "./BatchPanel";
 import { ItemEditPanel } from "./ItemEditPanel";
 import { StockPanel, TransferDialog } from "./StockPanel";
+import { WHOLE_SITE_LABEL } from "@/lib/domain/whole-site";
 
 export const KIND_LABEL = { equipment: "Equipment", tool: "Tool", supply: "Supply" } as const;
 
@@ -512,7 +513,7 @@ export function InventoryScreen() {
                   <td data-label="Site" data-col="lab">
                     {item.labCode} – {item.labName}
                   </td>
-                  <td data-label="Kind, model and location" data-col="kind">{[KIND_LABEL[item.kind], item.model, item.place?.path, item.location].filter(Boolean).join(", ")}</td>
+                  <td data-label="Kind, model and location" data-col="kind">{[KIND_LABEL[item.kind], item.model, item.place?.path ?? (item.wholeSite ? WHOLE_SITE_LABEL : null), item.location].filter(Boolean).join(", ")}</td>
                   <td data-label="Condition" data-col="condition">
                     {item.tracking === "stock" ? (
                       <span className="muted">Not applicable</span>

@@ -12,6 +12,7 @@
  * Owners, priorities and due dates have no dated history, so they are the values recorded at submission.
  * Completion details (outcome, test result, completion note) are kept only for work finished by the end of the week.
  */
+import { WHOLE_SITE_LABEL } from "@/lib/domain/whole-site";
 import { sql } from "drizzle-orm";
 import { TERMINAL } from "@/lib/domain/work-status";
 import { fieldsFor, type CustomField, type FieldKind } from "./custom-fields";
@@ -111,7 +112,8 @@ async function itemRecords(tx: Tx, report: WeekReport): Promise<ItemRecord[]> {
   const found = rows<Omit<ItemRecord, "custom" | "cpu" | "ram" | "storage" | "os" | "gpu" | "screen" | "network" | "otherSpecs"> & { specs: Record<string, unknown> | null; custom: Record<string, string> | null; productTypeId: string | null }>(
     await tx.execute(sql`
       select i.id as "itemId", i.tag, pt.label as "productType", i.product_type_id as "productTypeId", i.model, i.serial, i.location,
-        case when i.place_id is null then null else (
+        -- "Anywhere in the site" is written as such; a place never recorded stays empty.
+        case when i.place_id is null then (case when i.whole_site then ${WHOLE_SITE_LABEL} end) else (
           with recursive up as (
             select id, name, parent_id, 1 as depth from places where id = i.place_id
             union all select p.id, p.name, p.parent_id, up.depth + 1 from places p join up on p.id = up.parent_id where up.depth < 32)

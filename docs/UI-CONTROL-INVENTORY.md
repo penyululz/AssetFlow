@@ -138,6 +138,10 @@ The owner asked for an item's place to be chosen in Add item and Edit item, and 
 
 The item page's own "Where it is kept" control (`item.place`) is unchanged.
 
+### Anywhere in the site (14 December 2026, owner's request)
+
+The Place drop-down of Add item, Edit item and Add multiple, and the item page's "Place at the site", have a new choice: **Anywhere in the site (no fixed place)**, value `site`. It counts as filling the required Place. It is stored as `items.whole_site` with no place (migration 0029), so it stays distinct from a place nobody recorded. Inventory, the Maintenance list and the weekly Excel show it as "Anywhere in the site"; the audit trail records it as `site`.
+
 ## 5b. Menu order and the Maintenance page (14 December 2026, owner's request)
 
 Every menu entry is kept with the same address; the groups were reordered so the menu follows the work: set up sites and places, record items, keep them working, move them, then the records.

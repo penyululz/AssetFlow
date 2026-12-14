@@ -8,6 +8,7 @@ import type { InventoryPage, ItemRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
+import { WHOLE_SITE_LABEL } from "@/lib/domain/whole-site";
 
 /** Why an item is on the list, in plain words, from what the inventory row already carries. */
 export function maintenanceReason(item: Pick<ItemRow, "assessment" | "activeWork">): string {
@@ -111,7 +112,7 @@ export function MaintenanceScreen() {
                         <Link href={`/inventory/${item.id}`}>{item.name}</Link>
                       </th>
                       {!oneLab && <td>{item.labCode}</td>}
-                      <td>{item.place?.path ?? <span className="muted">Not recorded</span>}</td>
+                      <td>{item.place?.path ?? (item.wholeSite ? WHOLE_SITE_LABEL : <span className="muted">Not recorded</span>)}</td>
                       <td>{maintenanceReason(item)}</td>
                     </tr>
                   ))}

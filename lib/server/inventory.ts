@@ -60,6 +60,8 @@ export type ItemRow = {
   checkedOut: number;
   /** The place in the lab where it is kept: its id, its path from the outermost place inwards, and whether that is storage. Null when not recorded. */
   place: { id: string; path: string; storage: boolean } | null;
+  /** No fixed place: someone chose "Anywhere in the site". False when the place is simply not recorded. */
+  wholeSite: boolean;
 };
 
 const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -88,7 +90,8 @@ const itemColumns = sql`
       select id, name, parent_id, type_id, 1 as depth from places where id = i.place_id
       union all select p.id, p.name, p.parent_id, p.type_id, up.depth + 1 from places p join up on p.id = up.parent_id where up.depth < 32)
     select jsonb_build_object('id', i.place_id, 'path', string_agg(up.name, ' › ' order by up.depth desc), 'storage', coalesce(bool_or(t.seed_key = 'location_type.store_room'), false))
-    from up left join ref_options t on t.id = up.type_id) end as place`;
+    from up left join ref_options t on t.id = up.type_id) end as place,
+  i.whole_site as "wholeSite"`;
 const itemJoins = sql`from items i join item_names n on n.id = i.name_id join labs l on l.id = i.lab_id
   left join ref_options pt on pt.id = i.product_type_id left join ref_options pc on pc.id = pt.parent_id left join ref_options pg on pg.id = pc.parent_id
   left join lateral (

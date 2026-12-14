@@ -41,7 +41,7 @@ test("lists the site's places in use by their path", async () => {
   render(<PlaceField labId="lab-a" value="" onChange={vi.fn()} fieldId={fieldId} required canAdd={false} />);
   await screen.findByRole("option", { name: "Room 1" });
   const names = screen.getAllByRole("option").map((option) => option.textContent);
-  expect(names).toEqual(["Choose a place", "Room 1", "Store room › Cabinet 2"]);
+  expect(names).toEqual(["Choose a place", "Anywhere in the site (no fixed place)", "Room 1", "Store room › Cabinet 2"]);
 });
 
 test("changing to a site that does not have the chosen place clears it", async () => {
@@ -57,10 +57,21 @@ test("a site with no places: Add a place creates one and chooses it", async () =
   stored = [];
   const onChange = vi.fn();
   render(<PlaceField labId="lab-a" value="" onChange={onChange} fieldId={fieldId} required canAdd />);
-  await screen.findByText("This site has no places yet. Add one here.");
+  await screen.findByText("This site has no places yet. Add one here, or choose Anywhere in the site.");
   fireEvent.click(screen.getByRole("button", { name: "Add a place" }));
   fireEvent.change(screen.getByLabelText("Place name"), { target: { value: "Bench room" } });
   fireEvent.click(screen.getByRole("button", { name: "Save place" }));
   await waitFor(() => expect(onChange).toHaveBeenCalledWith("new-place"));
   expect(writes).toEqual([{ action: "place.create", payload: { labId: "lab-a", name: "Bench room" } }]);
+});
+
+test("Anywhere in the site is a choice of its own, kept when the site changes and explained in the hint", async () => {
+  const onChange = vi.fn();
+  const view = render(<PlaceField labId="lab-a" value="site" onChange={onChange} fieldId={fieldId} required canAdd={false} />);
+  await screen.findByRole("option", { name: "Room 1" });
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("site");
+  expect(screen.getByText("It has no fixed place; it is somewhere in the site.")).toBeTruthy();
+  view.rerender(<PlaceField labId="lab-b" value="site" onChange={onChange} fieldId={fieldId} required canAdd={false} />);
+  await screen.findByRole("option", { name: "Room 9" });
+  expect(onChange).not.toHaveBeenCalled();
 });

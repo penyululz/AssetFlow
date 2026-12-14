@@ -3,6 +3,7 @@
  * A place can be inside another place of the same lab. A store room (or anything inside one) counts as
  * storage, which is one of the facts availability is worked out from.
  */
+import { placeChoice, storedPlace, WHOLE_SITE } from "@/lib/domain/whole-site";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { requireLabWrite, visibleLabs, seesAllSites } from "./access";
@@ -182,9 +183,10 @@ export function parseItemPlace(payload: unknown): ItemPlaceInput {
   const issues: Issue[] = [];
   if (!isUuid(source.id)) issues.push({ path: "id", message: "That item no longer exists." });
   if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: "The page is out of date. Reload and try again." });
-  if (!blank(source.placeId) && !isUuid(source.placeId)) issues.push({ path: "placeId", message: "Choose a place from the list." });
+  const wholeSite = source.placeId === WHOLE_SITE;
+  if (!blank(source.placeId) && !wholeSite && !isUuid(source.placeId)) issues.push({ path: "placeId", message: "Choose a place from the list." });
   if (issues.length) throw validation(issues);
-  return { id: source.id as string, expectedVersion: source.expectedVersion as number, placeId: isUuid(source.placeId) ? source.placeId : null };
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, placeId: wholeSite ? WHOLE_SITE : isUuid(source.placeId) ? source.placeId : null };
 }
 /** Refuses a place that is not in use in the item's site. Call under the places guard. */
 export async function checkPlace(tx: Tx, placeId: string, labId: string) {
@@ -198,15 +200,18 @@ export async function auditPlace(tx: Tx, actor: Actor, item: { id: string; labId
   await tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail) values (${actor.id}, 'item.place', 'item', ${item.id}, ${item.labId}, ${JSON.stringify({ from, to })}::jsonb)`);
 }
 
-/** Records where in its lab an item is kept, or that this is not recorded. */
+/** Records where in its lab an item is kept, that it is anywhere in the site, or that this is not recorded. */
 export async function runItemPlace(tx: Tx, actor: Actor, input: ItemPlaceInput) {
   await placesGuard(tx);
-  const item = rows<{ id: string; lab_id: string; version: number; place_id: string | null }>(await tx.execute(sql`select id, lab_id, version, place_id from items where id = ${input.id} for update`))[0];
+  const item = rows<{ id: string; lab_id: string; version: number; place_id: string | null; whole_site: boolean }>(
+    await tx.execute(sql`select id, lab_id, version, place_id, whole_site from items where id = ${input.id} for update`),
+  )[0];
   if (!item) throw notFound("That item no longer exists.");
   await requireLabWrite(tx, actor, item.lab_id);
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
-  if (input.placeId) await checkPlace(tx, input.placeId, item.lab_id);
-  await tx.execute(sql`update items set place_id = ${input.placeId} where id = ${item.id}`);
-  await auditPlace(tx, actor, { id: item.id, labId: item.lab_id }, item.place_id, input.placeId);
+  const { placeId, wholeSite } = storedPlace(input.placeId);
+  if (placeId) await checkPlace(tx, placeId, item.lab_id);
+  await tx.execute(sql`update items set place_id = ${placeId}, whole_site = ${wholeSite} where id = ${item.id}`);
+  await auditPlace(tx, actor, { id: item.id, labId: item.lab_id }, placeChoice(item.place_id, item.whole_site), input.placeId);
   return { itemId: item.id, placeId: input.placeId };
 }
