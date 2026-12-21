@@ -1,26 +1,32 @@
-import { sql } from "drizzle-orm";
-import { rows } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
-import { listPurchases } from "@/lib/server/purchases";
+import { isUuid } from "@/lib/server/query-helpers";
+import {can} from "@/lib/domain/permissions";
+import {forbidden} from "@/lib/server/errors";
+import { listPurchases,sharedPurchase } from "@/lib/server/purchases";
 
 const PAGE = 100;
-const id = (value: string | null) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);
 
 /**
- * GET /api/purchases?lab=&open=1&after= : purchase requests the person may see, open ones first, 100 at a time,
- * and the supplies of the chosen lab that a request can name.
+ * GET /api/purchases?lab=&open=1&after=&id= : purchase requests, open ones first, 100 at a time.
  */
 export async function GET(request: Request) {
-  return route(request, async ({ db, actor }) => {
+  return route(request, "session", async ({ db, actor,principal }) => {
     const query = new URL(request.url).searchParams;
-    const labId = id(query.get("lab"));
-    const found = await listPurchases(db, actor, { labId, open: query.get("open") === "1", after: query.get("after") ?? undefined, limit: PAGE + 1 });
+    const lab = query.get("lab");
+    const labId = isUuid(lab) ? lab : undefined;
+    const hosted=principal.kind==="account";
+    const has=(permission:Parameters<typeof can>[1])=>!!labId && can(principal.grants,permission,labId);
+    const review=has("purchasing.approve");
+    const order=has("purchasing.order"),receive=has("purchasing.receive");
+    if(hosted && !review && !order && !receive && !has("purchasing.request")) throw forbidden("Purchase unavailable.","NOT_ALLOWED");
+    const id = query.get("id");
+    const ids = id === null ? undefined : isUuid(id) ? [id] : [];
+    const found = await listPurchases(db, actor, { labId, ids, requesterId:hosted&&!review&&has("purchasing.request")?actor.id:undefined,order:hosted&&!review&&order,receive:hosted&&!review&&receive,open: query.get("open") === "1", after: query.get("after") ?? undefined, limit: PAGE + 1 });
     const more = found.length > PAGE;
     const purchases = more ? found.slice(0, PAGE) : found;
     return {
-      purchases,
+      purchases:hosted?purchases.map(p=>sharedPurchase(p,actor.id,has("inventory.view"),has("finance.view"),order,review)):purchases,
       nextCursor: more ? purchases[PAGE - 1]!.cursor : null,
-      people: rows<{ id: string; name: string }>(await db.execute(sql`select id, name from users where active order by name`)),
     };
   });
 }

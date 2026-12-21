@@ -1,58 +1,69 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, post, read } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
 import type { GoogleStatus } from "@/lib/server/google-link";
-import { useShell } from "./AppShell";
+import {LocalProtection} from "./LocalProtection";
+import {DriveOptions} from "./DriveOptions";
+import type {BackupPage} from "./BackupFrame";
+import {DriveChange} from "./DriveChange";
+import {DriveUpload} from "./DriveUpload";
+import {DriveStatus} from "./DriveStatus";
+import {DriveSetup} from "./DriveSetup";
+import {BackupHistory,type BackupReply} from "./BackupHistory";
 
 type Issue = { path: string; message: string };
-const MIN_PASSWORD = 10;
 
 /**
  * Settings → Google Drive: this computer's link to one Google account, and its automatic backups.
  * Each computer links its own account, so each person's backups go to their own Drive (owner, 14 Dec 2026).
  */
-export function GoogleDriveSection() {
-  const shell = useShell();
+export function GoogleDriveSection({centre,copyId}:{centre?:BackupPage|"protection";copyId?:string|null}) {
   const [status, setStatus] = useState<GoogleStatus | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const [client, setClient] = useState({ clientId: "", clientSecret: "" });
-  const [password, setPassword] = useState({ password: "", confirm: "" });
-  const errorFor = (path: string) => issues.find((issue) => issue.path === path)?.message;
+  const sequence=useRef(0);
+  const pending=useRef(false);
 
   const load = useCallback(async () => {
+    if(pending.current)return;
+    const id=++sequence.current;
     try {
-      setStatus(await read<GoogleStatus>("/api/google", { background: true }));
-      setLoadFailed(false);
+      const result=await read<GoogleStatus>("/api/google",{background:true});
+      if(sequence.current===id){setStatus(result);setLoadFailed(false);}
     } catch {
-      setLoadFailed(true);
+      if(sequence.current===id)setLoadFailed(true);
     }
   }, []);
   useEffect(() => void load(), [load]);
   // While a sign-in is in progress in the browser, look every two seconds for its outcome.
-  const waiting = status?.signIn?.outcome === "waiting" && !status.linked;
+  const waiting = status?.signIn?.outcome === "waiting";
+  const quick=waiting||(centre==="upload"&&status?.copies.some(c=>c.working));
   useEffect(() => {
-    if (!waiting) return;
-    const timer = setInterval(() => void load(), 2000);
+    const timer = setInterval(() => {if(!document.hidden) void load();},quick?2000:30000);
     return () => clearInterval(timer);
-  }, [waiting, load]);
+  }, [quick, load]);
 
-  const act = async (body: Record<string, unknown>, done?: (result: { status: GoogleStatus; url?: string }) => void) => {
+  const act = async (body: Record<string, unknown>, done?: (result: BackupReply) => void) => {
+    if(pending.current)return;
+    pending.current=true;
+    sequence.current++;
     setBusy(true);
     setIssues([]);
     setProblem(null);
     try {
       const result = await post<{ status: GoogleStatus; url?: string }>("/api/google", body);
       setStatus(result.status);
+      setLoadFailed(false);
       done?.(result);
     } catch (failure) {
       if (failure instanceof ApiError && failure.issues.length) setIssues(failure.issues);
       else setProblem(failure instanceof Error ? failure.message : "That did not work. Try again.");
     } finally {
+      pending.current=false;
       setBusy(false);
     }
   };
@@ -66,12 +77,24 @@ export function GoogleDriveSection() {
     );
 
   const backups = status.backups;
+  const feedback=<>
+    {loadFailed&&<p role="alert">Could not refresh backup status. Check your connection.</p>}
+    {issues.map((issue,i)=><p key={i} role="alert">{issue.message}</p>)}
+    {problem&&<p role="alert">{problem}</p>}
+  </>;
+  if(centre==="protection")return <LocalProtection data={status} busy={busy} act={act} feedback={feedback}/>;
+  if(centre==="drive"&&!status.linked&&!status.needsRelink)return <DriveSetup status={status} busy={busy} refresh={load} act={act} feedback={feedback}/>;
+  if(centre==="change")return <DriveChange data={status} busy={busy} feedback={feedback} refresh={load} act={act}/>;
+  if(centre==="upload")return <DriveUpload key={copyId} data={status} copyId={copyId} busy={busy} refresh={load} act={act} feedback={feedback}/>;
+  if(centre==="options")return <DriveOptions data={status} busy={busy} act={act} feedback={feedback}/>;
+  if(centre)return <DriveStatus data={status} page={centre} copyId={copyId} busy={busy} act={act} feedback={feedback}/>;
+  const active=!status.linked&&(waiting||status.signIn?.outcome==="review");
   return (
     <section className="card stack" aria-labelledby="settings-google" data-testid="settings-google">
       <h2 id="settings-google">Google Drive backups</h2>
       <p className="muted">
         {status.automatic
-          ? `AssetFlow backs up the records by itself once a day into Documents\\Asset Management backups\\Automatic, keeping the newest ${status.kept}. Link a Google account to keep a locked copy in that account's Drive as well.`
+          ? `AssetFlow keeps ${status.kept} automatic copies on this computer. Backups run at ${status.policy.time ?? "08:00"} (${status.policy.zone ?? "Asia/Kuala_Lumpur"}) on the selected days while AssetFlow is open.`
           : "Automatic backups are made by the installed desktop program. You can still link an account here."}
       </p>
       <dl className="facts">
@@ -87,108 +110,23 @@ export function GoogleDriveSection() {
       {backups.lastError && (
         <p className="error-text" role="status">
           The last try did not work{backups.lastErrorAt ? ` (${formatDateTime(backups.lastErrorAt)})` : ""}: {backups.lastError}
-          {backups.uploadPending ? " The backup on this computer is safe; the upload is tried again every hour." : ""}
+          {backups.uploadPending ? " Open backup history to check the next retry." : ""}
         </p>
       )}
 
-      {!status.client ? (
-        <form
-          className="stack"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            void act({ action: "client", ...client }, () => setClient({ clientId: "", clientSecret: "" }));
-          }}
-        >
-          <p>
-            First enter the Google sign-in key. It is made once in Google Cloud, as described in <strong>docs/GOOGLE-DRIVE.md</strong>, and is the same for every computer.
-          </p>
-          <div className="form-grid">
-            <div className="field">
-              <label className="label" htmlFor="google-client-id">
-                Client ID
-              </label>
-              <input id="google-client-id" type="text" value={client.clientId} onChange={(event) => setClient({ ...client, clientId: event.target.value })} autoComplete="off" spellCheck={false} aria-invalid={Boolean(errorFor("clientId")) || undefined} />
-              {errorFor("clientId") && <span className="error-text">{errorFor("clientId")}</span>}
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="google-client-secret">
-                Client secret
-              </label>
-              <input id="google-client-secret" type="password" value={client.clientSecret} onChange={(event) => setClient({ ...client, clientSecret: event.target.value })} autoComplete="off" spellCheck={false} aria-invalid={Boolean(errorFor("clientSecret")) || undefined} />
-              {errorFor("clientSecret") && <span className="error-text">{errorFor("clientSecret")}</span>}
-            </div>
-          </div>
-          <div className="actions">
-            <button type="submit" className="button" disabled={busy}>
-              {busy ? "Saving…" : "Save the sign-in key"}
-            </button>
-          </div>
-        </form>
-      ) : status.linked ? (
-        <div className="stack">
-          <p>
-            Linked to <strong>{status.linked.email}</strong> since {formatDateTime(status.linked.linkedAt)}. Each day a locked copy goes to the folder <strong>{status.folder}</strong> in that Drive; the newest {status.kept} are kept.
-          </p>
-          <p className="hint">To open a copy from Drive, download it, then use File → Unlock a Drive backup… and type the backup password.</p>
-          <div className="actions">
-            <button type="button" className="button" disabled={busy || !status.automatic} onClick={() => void act({ action: "backupNow" }, () => shell.toast({ message: "A backup will start within a minute." }))}>
-              Back up now
-            </button>
-            <button type="button" className="button" disabled={busy} onClick={() => void act({ action: "unlink" }, () => shell.toast({ message: "Google account unlinked. Copies already in Drive stay there." }))}>
-              Unlink
-            </button>
-          </div>
-        </div>
-      ) : (
-        <form
-          className="stack"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            void act({ action: "start", ...password }, (result) => {
-              setPassword({ password: "", confirm: "" });
-              if (result.url) window.open(result.url, "_blank", "noopener");
-            });
-          }}
-        >
-          <p>
-            Sign in with the Google account whose Drive should hold this computer&apos;s backups: a personal Gmail or a work account. AssetFlow can only see the files it puts there.
-          </p>
-          <div className="form-grid">
-            <div className="field">
-              <label className="label" htmlFor="google-password">
-                Backup password
-              </label>
-              <input id="google-password" type="password" value={password.password} onChange={(event) => setPassword({ ...password, password: event.target.value })} autoComplete="new-password" aria-describedby="google-password-hint" aria-invalid={Boolean(errorFor("password")) || undefined} />
-              <span className="hint" id="google-password-hint">
-                At least {MIN_PASSWORD} characters. The copies in Drive are locked with it. Write it down: without it they cannot be opened.
-              </span>
-              {errorFor("password") && <span className="error-text">{errorFor("password")}</span>}
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="google-confirm">
-                Backup password again
-              </label>
-              <input id="google-confirm" type="password" value={password.confirm} onChange={(event) => setPassword({ ...password, confirm: event.target.value })} autoComplete="new-password" aria-invalid={Boolean(errorFor("confirm")) || undefined} />
-              {errorFor("confirm") && <span className="error-text">{errorFor("confirm")}</span>}
-            </div>
-          </div>
-          {waiting && <p role="status">Finish signing in in your browser. This page updates by itself.</p>}
-          {status.signIn?.outcome === "failed" && status.signIn.message && <p className="error-text">{status.signIn.message}</p>}
-          <div className="actions">
-            <button type="submit" className="button primary" disabled={busy}>
-              {busy ? "Opening…" : "Sign in with Google"}
-            </button>
-            {status.client.from === "settings" && (
-              <button type="button" className="button" disabled={busy} onClick={() => void act({ action: "forgetClient" })}>
-                Change the sign-in key
-              </button>
-            )}
-          </div>
-        </form>
-      )}
-      {problem && <p className="error-text">{problem}</p>}
+      {!active&&<BackupHistory data={status} busy={busy} act={act}/>}
+      {status.needsRelink ? <div className="stack">
+        <p role="alert">This Windows account cannot open the previous link. Reconnect to keep sending backups.</p>
+        <button type="button" className="button" disabled={busy} onClick={()=>void act({action:"unlink",linkedAt:status.unavailableSince})}>Forget unavailable link</button>
+      </div> : status.linked ? <div className="stack">
+        <p>Linked to <strong>{status.linked.email}</strong> since {formatDateTime(status.linked.linkedAt)}. Encrypted copies go to <strong>{status.folder}</strong>. Keep the newest {status.policy.driveKeep} automatic Drive copies.</p>
+        <p className="hint">To open a copy from Drive, download it, then use File → Unlock a Drive backup… and type the backup password.</p>
+      </div> : <div className="stack">
+        <h3>{active?"Connection pending":"Local backups only"}</h3>
+        <p>Drive is optional. You can keep backups on this computer without connecting a Google account.</p>
+        <div className="actions"><a className="button" href="/settings?backups=drive">{active?"Continue setup":"Set up Google Drive"}</a></div>
+      </div>}
+      {feedback}
     </section>
   );
 }

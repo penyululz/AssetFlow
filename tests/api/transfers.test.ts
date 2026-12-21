@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import { getTransfer, listTransfers, type TransferOrder } from "@/lib/server/transfers";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number; labId: string } };
 type Order = { transfer: TransferOrder };
@@ -134,21 +134,15 @@ describe("transfer rules", () => {
     expect((await getItemDetail(t.db, t.admin, tape.item.id)).quantity).toBe(3);
   });
 
-  test("the sender needs the source lab, the receiver the destination; others see nothing", async () => {
+  test("a transfer is listed while it travels and records who received it", async () => {
     const pc = await asset("Scoped PC");
-    const sender = await addUser(t, "technician", "Sender Sam", [labA]);
-    const receiver = await addUser(t, "technician", "Receiver Rina", [labB]);
-    const other = await addUser(t, "technician", "Other Omar", [(await addLab(t, "Elsewhere")).lab.id]);
-    expect((await failure(mutate(t.db, receiver, "transfer.dispatch", { fromLabId: labA, toLabId: labB, lines: [{ itemId: pc.item.id }] }))).status).toBe(403);
-    const order = await mutate<Order>(t.db, sender, "transfer.dispatch", { fromLabId: labA, toLabId: labB, lines: [{ itemId: pc.item.id }] });
+    const order = await mutate<Order>(t.db, t.admin, "transfer.dispatch", { fromLabId: labA, toLabId: labB, lines: [{ itemId: pc.item.id }] });
     const receipt = { id: order.transfer.id, expectedVersion: order.transfer.version, lines: [{ lineId: order.transfer.lines[0]!.id, quantity: 1 }] };
-    expect((await failure(mutate(t.db, sender, "transfer.receive", receipt))).status).toBe(403);
-    expect((await failure(getTransfer(t.db, other, order.transfer.id))).status).toBe(403);
-    expect((await listTransfers(t.db, other)).transfers.some((row) => row.id === order.transfer.id)).toBe(false);
-    expect((await listTransfers(t.db, receiver)).transfers.some((row) => row.id === order.transfer.id)).toBe(true);
-    const done = await mutate<Order>(t.db, receiver, "transfer.receive", receipt);
+    expect((await getTransfer(t.db, t.admin, order.transfer.id)).id).toBe(order.transfer.id);
+    expect((await listTransfers(t.db, t.admin)).transfers.some((row) => row.id === order.transfer.id)).toBe(true);
+    const done = await mutate<Order>(t.db, t.admin, "transfer.receive", receipt);
     expect(done.transfer.status).toBe("received");
-    expect(done.transfer.lines[0]!.receivedBy).toBe("Receiver Rina");
+    expect(done.transfer.lines[0]!.receivedBy).toBe("Local workspace");
   });
 
   test("two receipts at once cannot both take the same units; a stale receipt is refused", async () => {
@@ -173,7 +167,7 @@ describe("disposal and retirement", () => {
     expect((await failure(mutate(t.db, t.admin, "stock.dispose", { itemId: acid.item.id, quantity: 8, note: "Too many" }))).code).toBe("INSUFFICIENT_STOCK");
   });
 
-  test("retiring an asset is a recorded lifecycle change, not a deletion, and can be reversed by an administrator", async () => {
+  test("retiring an asset is a recorded lifecycle change, not a deletion, and can be reversed", async () => {
     const old = await asset("Old CRT");
     expect((await failure(mutate(t.db, t.admin, "item.retire", { id: old.item.id, lifecycle: "disposed" }))).issues[0]?.path).toBe("reason");
     const retired = await mutate<{ item: { lifecycle: string } }>(t.db, t.admin, "item.retire", { id: old.item.id, lifecycle: "disposed", reason: "Beyond repair, sent for e-waste" });
@@ -188,8 +182,6 @@ describe("disposal and retirement", () => {
     expect((await failure(mutate(t.db, t.admin, "item.create", { labId: labA, kind: "equipment", name: "New", tracking: "individual", tag: old.item.tag }))).code).toBe("DUPLICATE_TAG");
     expect((await failure(mutate(t.db, t.admin, "transfer.dispatch", { fromLabId: labA, toLabId: labB, lines: [{ itemId: old.item.id }] }))).status).toBe(409);
 
-    const tech = await addUser(t, "technician", "Retire Tech", [labA]);
-    expect((await failure(mutate(t.db, tech, "item.retire", { id: old.item.id, lifecycle: "active", reason: "Mistake" }))).status).toBe(403);
     const back = await mutate<{ item: { lifecycle: string } }>(t.db, t.admin, "item.retire", { id: old.item.id, lifecycle: "active", reason: "Retired by mistake" });
     expect(back.item.lifecycle).toBe("active");
   });

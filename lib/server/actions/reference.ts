@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { TAG_PREFIX } from "@/lib/domain/tag-prefixes";
-import { requireAdministrator } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue } from "../errors";
@@ -68,7 +67,6 @@ export function parseRefCreate(payload: unknown): RefCreateInput {
 }
 
 export async function runRefCreate(tx: Tx, actor: Actor, input: RefCreateInput): Promise<{ option: RefOption }> {
-  requireAdministrator(actor, "change reference data");
   const field = rows(await tx.execute(sql`select 1 from ref_fields where key = ${input.field}`)).length;
   if (!field) throw validation([{ path: "field", message: "Choose which list this belongs to." }]);
   checkPrefixField(input.field, input.tagPrefix);
@@ -115,7 +113,6 @@ export function parseRefUpdate(payload: unknown): RefUpdateInput {
 
 /** Renames, describes, reorders or moves a choice. Its ID and permanent key stay, so every record that uses it follows. */
 export async function runRefUpdate(tx: Tx, actor: Actor, input: RefUpdateInput): Promise<{ option: RefOption }> {
-  requireAdministrator(actor, "change reference data");
   const current = rows<{ field: string; parent_id: string | null; version: number; label: string; tag_prefix: string | null }>(
     await tx.execute(sql`select field, parent_id, version, label, tag_prefix from ref_options where id = ${input.id} for update`),
   )[0];
@@ -148,9 +145,11 @@ export function parseRefId(payload: unknown): { id: string } {
 
 /** Archived choices stay on the records that use them and in old reports; they are just not offered for new ones. Nothing is deleted. */
 async function setArchived(tx: Tx, actor: Actor, id: string, archived: boolean): Promise<{ option: RefOption }> {
-  requireAdministrator(actor, "change reference data");
   const current = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from ref_options where id = ${id} for update`))[0];
   if (!current) throw notFound("That choice no longer exists.");
+  if (archived && !current.archived && (await tx.execute(sql`select 1 from maintenance_schedules where active and priority_id = ${id} limit 1`)).rows.length) {
+    throw conflict("PRIORITY_IN_USE", "Change or pause the maintenance schedules using this priority first.");
+  }
   if (current.archived !== archived) await tx.execute(sql`update ref_options set archived_at = ${archived ? sql`now()` : sql`null`} where id = ${id}`);
   const option = (await getOption(tx, id))!;
   if (current.archived !== archived) await record(tx, actor, archived ? "ref.archive" : "ref.restore", option);

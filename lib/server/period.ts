@@ -9,13 +9,12 @@
  */
 import { sql } from "drizzle-orm";
 import { isDate, nextFriday, fridayOnOrAfter, weekLabel } from "@/lib/domain/weeks";
-import type { LabRef } from "./access";
+import type { LabRef } from "./labs";
 import type { Actor } from "./auth";
 import { reconcile, type Backlog } from "./backlog";
 import { timeZone } from "@/lib/domain/zone";
 import { rows, type Tx } from "./db";
 import { notFound, validation } from "./errors";
-import { requireLabRead } from "./inventory";
 import type { WeekReport } from "./reports";
 
 const DAY = 86_400_000;
@@ -65,7 +64,7 @@ export type PeriodReport = {
 
 export function parsePeriod(labId: unknown, from: unknown, to: unknown): { labId: string; from: string; to: string } {
   const issues = [];
-  if (typeof labId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(labId)) issues.push({ path: "lab", message: "Choose a lab." });
+  if (typeof labId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(labId)) issues.push({ path: "lab", message: "Choose a site." });
   if (!isDate(from)) issues.push({ path: "from", message: "Enter the first day of the period." });
   if (!isDate(to)) issues.push({ path: "to", message: "Enter the last day of the period." });
   if (isDate(from) && isDate(to)) {
@@ -79,8 +78,7 @@ export function parsePeriod(labId: unknown, from: unknown, to: unknown): { labId
 export async function buildPeriodReport(tx: Tx, actor: Actor, labId: string, from: string, to: string): Promise<PeriodReport> {
   parsePeriod(labId, from, to);
   const lab = rows<LabRef>(await tx.execute(sql`select id, code, name from labs where id = ${labId}`))[0];
-  if (!lab) throw notFound("That lab no longer exists.");
-  await requireLabRead(tx, actor, labId);
+  if (!lab) throw notFound("That site no longer exists.");
 
   // ---- weeks: one line per Friday in the period, figures only from stored reports ----
   const stored = rows<{ id: string; weekEnding: string; status: PeriodWeek["status"]; revision: number | null; snapshot: WeekReport | null }>(

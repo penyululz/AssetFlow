@@ -2,7 +2,7 @@
  * Importing a weekly-report workbook, as two pieces of background work:
  *
  *  workbook.read    Reads the file and says what is in it and what cannot be used. Changes nothing.
- *  workbook.import  After an administrator has said which room is which lab and which Friday each tab is
+ *  workbook.import  After the operator has said which room is which lab and which Friday each tab is
  *                   for: makes a record for each item the lab does not have yet, records each tab's
  *                   results in that week's inspection, and raises the problems and the work its rows report.
  *
@@ -20,12 +20,13 @@
  * changed afterwards on the record itself. An ID on a weekly row identifies a record only when the register
  * (or, for something the register does not list, the row itself) says which record it is.
  */
+import { edition } from "@/lib/edition/server";
+import {siteUpload,reviewSite,confirmSite,applySite,type SiteRead,type Confirmation} from "./site-workbook";
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { normalizeName } from "@/lib/domain/names";
 import { timeZone } from "@/lib/domain/zone";
 import { isDate, isFriday } from "@/lib/domain/weeks";
-import { requireAdministrator } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db } from "./db";
 import { AppError, validation } from "./errors";
@@ -35,6 +36,9 @@ import { registerJob } from "./jobs";
 import type { EnsureItemResult } from "./actions/import-item";
 import type { EnsureWorkResult } from "./actions/import-work";
 import { executeMutation, lookupMutation } from "./mutations";
+import { localPrincipal } from "./principal";
+import { assetNumberHolder } from "./actions/item-create";
+import { inactivePersonOnImport, normalizePersonName, peopleNamed } from "./people";
 import { readWorkbook, type EntryRow, type RegisterRow, type Workbook } from "./workbook";
 import { loadLists, mapRow, productTypeOf, type Lists, type Mapped } from "./workbook-map";
 import { isUuid } from "./query-helpers";
@@ -66,7 +70,7 @@ async function workbookOf(db: Db, actor: Actor, fileId: string): Promise<{ book:
 
 type Spec = {
   room: string; item: string; tag: string; type: string | null; model: string | null; baseline: number | null; largestWeek: number; since: string | null; inRegister: boolean; quantity: number;
-  detail: Pick<RegisterRow, "kind" | "serial" | "location" | "teachingUse" | "notes" | "ipAddress" | "specs" | "unitText"> | null;
+  detail: Pick<RegisterRow, "kind" | "serial" | "location" | "teachingUse" | "notes" | "ipAddress" | "specs" | "unitText" | "assetNumber" | "person"> | null;
 };
 
 /**
@@ -162,6 +166,66 @@ function workOf(week: { rows: EntryRow[] }, lists: Lists) {
   return week.rows.map((row) => ({ row, mapped: mapRow(row, lists) })).filter(({ mapped }) => mapped.issueType || mapped.workTitle || mapped.unavailable);
 }
 
+/**
+ * What the register's Asset number and Person in charge columns will do, for the preview. Nothing is written.
+ * A row is a problem when its asset number is held by a live item (retired ones included, archived ones not) or
+ * by an earlier row of the workbook, or when its person matches only an inactive person. A name nobody has is
+ * listed as a person that will be made when the import is run.
+ */
+async function profileProblems(db: Db, book: Workbook): Promise<{ problems: WorkbookPreview["problems"]; newPeople: string[] }> {
+  const problems: WorkbookPreview["problems"] = [];
+  const newPeople = new Map<string, string>();
+  const numbers = new Map<string, number>();
+  const squash = (text: string) => text.toLowerCase().replace(/\s+/g, "");
+  const labs = rows<{ id: string; code: string; name: string }>(await db.execute(sql`select id, code, name from labs where archived_at is null`));
+  /** The lab a row will land in, as the preview suggests it: the lab whose code or name is the room. */
+  const labOf = (room: string) => labs.find((lab) => lower(lab.code) === lower(room) || lower(lab.name) === lower(room))?.id ?? null;
+  /** Whether the import would find a record for the row rather than make one, as import.ensureItem looks for it. */
+  const exists = async (row: RegisterRow, labId: string | null) => {
+    if (row.assetId) return rows<{ one: number }>(await db.execute(sql`select 1 as one from item_tags where tag_lower = lower(${row.assetId})`)).length > 0;
+    if (!labId) return false;
+    return (
+      rows<{ one: number }>(
+        await db.execute(sql`
+          select 1 as one from items i join item_names n on n.id = i.name_id
+          where i.lab_id = ${labId} and n.normalized = ${normalizeName(row.item)} and i.archived_at is null and i.kind <> 'supply'`),
+      ).length > 0
+    );
+  };
+  for (const row of book.register) {
+    if (!row.active || (!row.assetNumber && !row.person)) continue;
+    const labId = labOf(row.room);
+    let refused = false;
+    if (row.assetNumber) {
+      const earlier = numbers.get(squash(row.assetNumber));
+      const holder = earlier === undefined ? await assetNumberHolder(db, row.assetNumber) : null;
+      // The record the row is about already holding its own number is no conflict: the import uses that record as it is.
+      // It is the same record by its asset ID, or by its name in the lab the row will land in.
+      let same = Boolean(holder && row.assetId && holder.tag.toLowerCase() === row.assetId.toLowerCase());
+      if (holder && !same && labId) {
+        const at = rows<{ lab_id: string; normalized: string }>(await db.execute(sql`select i.lab_id, n.normalized from items i join item_names n on n.id = i.name_id where i.id = ${holder.id}`))[0];
+        same = Boolean(at && at.lab_id === labId && at.normalized === normalizeName(row.item));
+      }
+      if (earlier !== undefined) {
+        problems.push({ sheet: row.sheet, row: row.row, message: `${row.item}: asset number ${row.assetNumber} is also on row ${earlier}. One number is one asset: correct it. The row is left out.` });
+        refused = true;
+      } else if (holder && !same) {
+        problems.push({ sheet: row.sheet, row: row.row, message: `Asset number ${row.assetNumber} is already used by ${holder.tag} ${holder.name}.` });
+        refused = true;
+      } else numbers.set(squash(row.assetNumber), row.row);
+    }
+    // The person is only used when the row makes a record.
+    if (row.person && !refused && !(await exists(row, labId))) {
+      const found = await peopleNamed(db, row.person);
+      if (!found.some((person) => person.active)) {
+        if (found[0]) problems.push({ sheet: row.sheet, row: row.row, message: inactivePersonOnImport(found[0].name) });
+        else if (!newPeople.has(normalizePersonName(row.person))) newPeople.set(normalizePersonName(row.person), row.person);
+      }
+    }
+  }
+  return { problems, newPeople: [...newPeople.values()] };
+}
+
 // ---- workbook.read ------------------------------------------------------------
 
 export type WorkbookPreview = {
@@ -172,17 +236,22 @@ export type WorkbookPreview = {
   /** `since` is the date the register gives for the item, if it gives one. Without it, a new record starts with the first imported week that lists the item, as an assumption. `tag` is its asset ID if the workbook gives one; "" means the lab's next ID is given automatically. */
   items: { room: string; item: string; tag: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null; productType?: string | null; productTypeBy?: "type" | "name" | null }[];
   /** What the fault and action columns will be recorded as. Nothing is raised for a row the workbook marks as resolved. */
-  work: { sheet: string; row: number; room: string; item: string; tag: string | null; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; priority: string | null; due: string | null; owner: string | null; ownerKnown: boolean; ownerAmbiguous: boolean; resolved: boolean }[];
+  work: { sheet: string; row: number; room: string; item: string; tag: string | null; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; priority: string | null; due: string | null; owner: string | null; resolved: boolean }[];
   workCount: number;
   problems: { sheet: string; row: number | null; message: string }[];
   problemCount: number;
+  /** People named in the register's Person in charge column that are not in the directory: made when the import is run, not before. */
+  newPeople: string[];
 };
 
-registerJob<{ fileId: string }, never>("workbook.read", {
+registerJob<{ fileId: string; scoped?:SiteRead }, never>("workbook.read", {
+  permission:"imports.run",
   title: () => "Reading a workbook for import",
-  allowed: (actor) => requireAdministrator(actor, "import a workbook"),
   async accept(tx, actor, payload) {
-    requireAdministrator(actor, "import a workbook");
+    if(await edition.sharedWorkspace(tx)){
+      const scoped=await siteUpload(tx,actor,payload);
+      return {labId:scoped.labId,payload:{fileId:scoped.fileId,scoped}};
+    }
     const fileId = (payload as { fileId?: unknown } | null)?.fileId;
     if (!isUuid(fileId)) throw validation([{ path: "fileId", message: "Choose a workbook." }]);
     const file = await requireFileRead(tx, actor, fileId);
@@ -192,11 +261,16 @@ registerJob<{ fileId: string }, never>("workbook.read", {
   async run({ db, actor, payload, progress }) {
     await progress({ done: 0, total: 1, message: "Reading the workbook." });
     const { book, name } = await workbookOf(db, actor, payload.fileId);
+    if(payload.scoped){
+      const result=await db.transaction(tx=>reviewSite(tx,actor,payload.scoped!,book,name),{isolationLevel:"repeatable read"});
+      return {result,message:"Review the proposed changes."};
+    }
     const labs = rows<{ id: string; code: string; name: string }>(await db.execute(sql`select id, code, name from labs where archived_at is null`));
     const lists = await loadLists(db);
     const { items, tagOf, whyNot } = planOf(book);
     // A tab that lists an item for a week before the date the register says it was added: both cannot be right.
-    const problems = [...book.problems];
+    const profile = await profileProblems(db, book);
+    const problems = [...book.problems, ...profile.problems];
     const work: WorkbookPreview["work"] = [];
     for (const week of book.weeks) {
       for (const row of week.rows) {
@@ -210,7 +284,7 @@ registerJob<{ fileId: string }, never>("workbook.read", {
         work.push({
           sheet: week.sheet, row: row.row, room: row.room, item: row.item, tag: tagOf(row), quantity: row.quantity, fault: row.fault, issueType: mapped.issueType?.label ?? null, unknownFault: mapped.unknownFault,
           action: mapped.workTitle, actionChoice: mapped.action?.label ?? null, priority: mapped.workTitle ? (mapped.priority?.label ?? null) : null, due: row.targetDate,
-          owner: row.owner, ownerKnown: Boolean(mapped.owner), ownerAmbiguous: mapped.ownerAmbiguous, resolved: mapped.resolved,
+          owner: row.owner, resolved: mapped.resolved,
         });
       }
       if (!week.weekEnding) continue;
@@ -228,7 +302,7 @@ registerJob<{ fileId: string }, never>("workbook.read", {
     const preview: WorkbookPreview = {
       fileId: payload.fileId,
       fileName: name,
-      // A lab is suggested only when its code or its name is exactly the room's name. The administrator still confirms it.
+      // A lab is suggested only when its code or its name is exactly the room's name. The operator still confirms it.
       rooms: book.rooms.map((room) => ({ room, items: items.filter((item) => item.room === room).length, suggestedLabId: labs.find((lab) => lower(lab.code) === lower(room) || lower(lab.name) === lower(room))?.id ?? null })),
       weeks: book.weeks.map(({ rows: entries, ...week }) => ({ ...week, rows: entries.length })),
       // The product type each new record would be given, and whether the equipment type or the item's name decided it.
@@ -240,6 +314,7 @@ registerJob<{ fileId: string }, never>("workbook.read", {
       workCount: work.length,
       problems: problems.slice(0, 300),
       problemCount: problems.length,
+      newPeople: profile.newPeople,
     };
     return { result: preview, message: `Read ${book.weeks.length} weekly ${book.weeks.length === 1 ? "tab" : "tabs"} and ${items.length} items. Nothing has been imported yet.` };
   },
@@ -248,7 +323,7 @@ registerJob<{ fileId: string }, never>("workbook.read", {
 // ---- workbook.import ----------------------------------------------------------
 
 /** `raise`: whether the problems and work the rows report are raised as issues and work orders. Absent on jobs begun before that existed, which did not. */
-type ImportPayload = { fileId: string; rooms: Record<string, string>; weeks: Record<string, string>; raise?: boolean };
+type ImportPayload = { scoped?:Confirmation; reviewId?:string; fileId: string; rooms: Record<string, string>; weeks: Record<string, string>; raise?: boolean };
 type Skipped = { sheet: string | null; room: string; item: string; reason: string };
 /** `v` is the format of the step identities. A job begun under an older format keeps it when it is resumed, so its finished steps are still recognised. */
 /**
@@ -260,6 +335,8 @@ const PLAN_VERSION = 2;
 type ImportState = {
   planVersion?: number; v?: number; next: number; created: number; existing: number; recorded: number; skipped: Skipped[]; items?: Record<string, string>;
   issuesRaised?: number; workRaised?: number; alreadyOpen?: number;
+  /** Names of the people the import made for the Person in charge column. */
+  peopleCreated?: string[];
   /** What the list of steps and the mappings behind it were when the job began. A resumed job whose list has changed since does not carry on from its saved place. */
   planFingerprint?: string;
   /** The day the job began, used wherever a date has to be assumed, so a job resumed after midnight assumes the same one. */
@@ -273,20 +350,23 @@ type Step =
   | { kind: "work"; sheet: string; room: string; item: string; tag: string; group: string };
 
 registerJob<ImportPayload, ImportState>("workbook.import", {
+  permission:"imports.run",
   title: (payload) => `Importing a workbook: ${Object.keys(payload.weeks).length} ${Object.keys(payload.weeks).length === 1 ? "week" : "weeks"}`,
-  allowed: (actor) => requireAdministrator(actor, "import a workbook"),
   async accept(tx, actor, payload) {
-    requireAdministrator(actor, "import a workbook");
+    if(await edition.sharedWorkspace(tx)){
+      const scoped=await confirmSite(tx,actor,payload);
+      return {labId:scoped.labId,payload:{fileId:scoped.fileId,reviewId:scoped.reviewId,scoped,rooms:{},weeks:{week:scoped.week}}};
+    }
     const source = (payload ?? {}) as Record<string, unknown>;
     if (!isUuid(source.fileId)) throw validation([{ path: "fileId", message: "Choose a workbook." }]);
     const file = await requireFileRead(tx, actor, source.fileId);
     if (file.purpose !== "import") throw validation([{ path: "fileId", message: "Choose a workbook that was sent for import." }]);
     const rooms = Object.fromEntries(Object.entries((source.rooms ?? {}) as Record<string, unknown>).filter((entry): entry is [string, string] => isUuid(entry[1])));
-    if (Object.keys(rooms).length === 0) throw validation([{ path: "rooms", message: "Say which lab at least one room is." }]);
+    if (Object.keys(rooms).length === 0) throw validation([{ path: "rooms", message: "Say which site at least one room is." }]);
     const labs = rows<{ id: string }>(await tx.execute(sql`select id from labs where archived_at is null`)).map((lab) => lab.id);
-    if (Object.values(rooms).some((labId) => !labs.includes(labId))) throw validation([{ path: "rooms", message: "Choose labs that are in use." }]);
+    if (Object.values(rooms).some((labId) => !labs.includes(labId))) throw validation([{ path: "rooms", message: "Choose sites that are in use." }]);
     // Two rooms may be the same lab, but then an item named in both could not be told apart.
-    if (new Set(Object.values(rooms)).size !== Object.keys(rooms).length) throw validation([{ path: "rooms", message: "Each room must be a different lab: two rooms cannot be imported into one lab." }]);
+    if (new Set(Object.values(rooms)).size !== Object.keys(rooms).length) throw validation([{ path: "rooms", message: "Each room must be a different site: two rooms cannot be imported into one site." }]);
     const weeks = Object.fromEntries(Object.entries((source.weeks ?? {}) as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""));
     const today = rows<{ today: string }>(await tx.execute(sql`select to_char((now() at time zone ${timeZone()})::date, 'YYYY-MM-DD') as today`))[0]!.today;
     for (const [sheet, date] of Object.entries(weeks)) {
@@ -298,6 +378,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
   },
 
   async run({ db, id, actor, payload, state, progress, guard }) {
+    if(payload.scoped) return applySite(db,id,payload.scoped,guard);
     const { book, name } = await workbookOf(db, actor, payload.fileId);
     const sheets = new Set(Object.keys(payload.weeks));
     const unknown = [...sheets].filter((sheet) => !book.weeks.some((week) => week.sheet === sheet));
@@ -354,12 +435,12 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     if (state && state.next > 0 && state.planVersion !== PLAN_VERSION) {
       throw new AppError(409, "IMPORT_REVIEW_REQUIRED", "This import was interrupted under an earlier version, which read the workbook differently, so its saved place no longer points at the right step. It has been stopped and nothing more was written. Start a new import of the same workbook: what is already recorded is kept and is not repeated.");
     }
-    // The same check for anything else the list is made from: the lists of choices, the people, the labs chosen.
+    // The same check for anything else the list is made from: the lists of choices and the labs chosen.
     // A choice renamed or archived while the job was interrupted can remove or reorder steps; the saved place
     // would then point at a different step, so the job stops before writing and is started again.
     const planFingerprint = createHash("sha256").update(JSON.stringify({ steps, lists, rooms: payload.rooms, weeks: payload.weeks, today })).digest("hex");
     if (state && state.next > 0 && state.planFingerprint !== planFingerprint) {
-      throw new AppError(409, "IMPORT_REVIEW_REQUIRED", "The lists this import maps the workbook to (issue types, actions, priorities, people) have changed since its progress was saved, so its saved place no longer points at the right step. It has been stopped and nothing more was written. Read the workbook again and start a new import: what is already recorded is kept and is not repeated.");
+      throw new AppError(409, "IMPORT_REVIEW_REQUIRED", "The lists this import maps the workbook to (issue types, actions, priorities) have changed since its progress was saved, so its saved place no longer points at the right step. It has been stopped and nothing more was written. Read the workbook again and start a new import: what is already recorded is kept and is not repeated.");
     }
     const now: ImportState = state ?? { v: 2, next: 0, created: 0, existing: 0, recorded: 0, skipped: [...unplaced], items: {}, issuesRaised: 0, workRaised: 0, alreadyOpen: 0 };
     now.planVersion = PLAN_VERSION;
@@ -367,6 +448,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     now.issuesRaised ??= 0;
     now.workRaised ??= 0;
     now.alreadyOpen ??= 0;
+    now.peopleCreated ??= [];
     if (!state) {
       // Saved before the first write, so an interruption at any point finds it.
       now.planFingerprint = planFingerprint;
@@ -384,7 +466,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     }
     // Every write is one transaction that first holds the job (this worker still owns it, and it has not been asked
     // to stop) and re-reads the person's account, then runs as that person through the ordinary save path.
-    const save = (action: string, body: unknown, step: string) => executeMutation(db, actor, { action, requestId: stepId(id, step), payload: body }, guard);
+    const save = (action: string, body: unknown, step: string) => executeMutation(db, localPrincipal(actor), { action, requestId: stepId(id, step), payload: body }, guard);
     const already = (step: string) => lookupMutation(db, actor, stepId(id, step));
 
     const views = new Map<string, WeekView & { inspectionId: string; open: boolean }>();
@@ -400,7 +482,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
       return views.get(key)!;
     }
     const continueStep = () => undefined;
-    const noRecord = (matches: number) => (matches === 0 ? "There is no record of it in that lab." : `That lab has ${matches} records with this name, and the workbook does not say which one it means.`);
+    const noRecord = (matches: number) => (matches === 0 ? "There is no record of it at that site." : `That site has ${matches} records with this name, and the workbook does not say which one it means.`);
 
     for (let index = now.next; index < steps.length; index++) {
       const step = steps[index]!;
@@ -422,7 +504,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
           spec.quantity < 1
             ? null
             : {
-                kind: detail?.kind ?? "equipment", tracking: spec.quantity > 1 ? "group" : "individual", quantity: spec.quantity > 1 ? spec.quantity : undefined, model: spec.model ?? undefined, inLabSince: since,
+                kind: detail?.kind ?? "equipment", assetNumber: detail?.assetNumber ?? undefined, tracking: spec.quantity > 1 ? "group" : "individual", quantity: spec.quantity > 1 ? spec.quantity : undefined, model: spec.model ?? undefined, inLabSince: since,
                 // Its asset ID, when the workbook gives one. Without one the lab's next ID is given, as for any new record.
                 tag: spec.tag || undefined,
                 productTypeId: productType?.id,
@@ -443,13 +525,14 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
               throw new AppError(409, "IMPORT_REVIEW_REQUIRED", `This import was begun by an earlier version, and its saved step for ${step.item} in ${step.room} does not match the workbook as it is read now. It has been stopped so nothing is recorded against the wrong item. Start a new import of the workbook: what is already recorded is kept and not repeated.`);
             }
             ensured = { itemId: made.id, created: true, matches: 0 };
-          } else ensured = (await save("import.ensureItem", { labId, name: step.item, create, tag: step.tag || undefined }, itemKey(step.room, step.item, step.tag))) as EnsureItemResult;
+          } else ensured = (await save("import.ensureItem", { labId, name: step.item, create, tag: step.tag || undefined, personName: detail?.person ?? undefined }, itemKey(step.room, step.item, step.tag))) as EnsureItemResult;
         } catch (error) {
           // A name or a value the ordinary add-item rules refuse: this item is left out and the rest carries on.
           if (!(error instanceof AppError) || error.code !== "VALIDATION") throw error;
           skip(`A record could not be made: ${error.issues[0]?.message ?? error.message}`);
         }
         if (ensured?.itemId) now.items[pair] = ensured.itemId;
+        if (ensured?.personCreated) now.peopleCreated.push(ensured.personCreated);
         if (!ensured) continueStep();
         else if (ensured.created) now.created++;
         else if (ensured.itemId) now.existing++;
@@ -468,7 +551,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
           const row = week.rows.find((entry) => entry.item.id === recordId && !entry.departed);
           const total = entries.reduce((sum, entry) => sum + entry.quantity, 0);
           if (!week.open) skip(`The week ending ${payload.weeks[step.sheet]} has already been submitted for that lab, so it was not changed.`);
-          else if (!row) skip("The record of it does not go back to that week, so it was not part of what the lab had to check then.");
+          else if (!row) skip("The record of it does not go back to that week, so it was not part of what the site had to check then.");
           else if (row.current) skip("It already has a result for that week, which was not overwritten.");
           else if (total > row.item.quantity) skip(`The workbook logs ${total} for that week, but the record held ${row.item.quantity}.`);
           else if (row.item.tracking === "individual" && entries.length !== 1) skip("It is one individual asset, but the workbook has several rows for it in that week.");
@@ -491,10 +574,9 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
         else {
           const { row, mapped } = first;
           // Several rows, one work order. Where they differ: the most urgent priority, the earliest due date and
-          // the earliest day noticed are taken; the owner is the first row's that names a person in the system;
-          // and every row's own remarks, owner and status are kept in the description.
+          // the earliest day noticed are taken; and every row's own remarks, owner and status are kept in the
+          // description. No owner is set: nothing new is written to the "assign to" columns, and nobody is notified.
           const urgent = mine.map((entry) => entry.mapped.priority).filter((choice): choice is NonNullable<typeof choice> => Boolean(choice)).sort((a, b) => lists.priorities.findIndex((one) => one.id === a.id) - lists.priorities.findIndex((one) => one.id === b.id))[0] ?? null;
-          const owner = mine.map((entry) => entry.mapped.owner).find(Boolean) ?? null;
           const due = mine.map((entry) => entry.row.targetDate).filter((date): date is string => Boolean(date)).sort()[0] ?? null;
           const sameType = reported.filter((entry) => entry.mapped.issueType?.id === mapped.issueType?.id);
           const earliest = sameType.map((entry) => entry.row.dateChecked).filter((date): date is string => Boolean(date) && date! <= today).sort()[0];
@@ -505,7 +587,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
           const summary = `${row.fault ?? ""}${row.remarks ? `${row.fault ? ": " : ""}${row.remarks}` : ""}`.trim() || mapped.issueType?.label || "";
           const said = [
             ...mine.flatMap((entry) => {
-              const about = [entry.row.remarks, entry.row.owner && (!entry.mapped.owner || entry.mapped.owner.id !== owner?.id) ? `Owner in the workbook: ${entry.row.owner}${entry.mapped.ownerAmbiguous ? " (more than one person has that name)" : ""}.` : null, entry.row.status ? `Status in the workbook: ${entry.row.status}.` : null].filter(Boolean).join(" ");
+              const about = [entry.row.remarks, entry.row.owner ? `Owner in the workbook: ${entry.row.owner}.` : null, entry.row.status ? `Status in the workbook: ${entry.row.status}.` : null].filter(Boolean).join(" ");
               return about ? [mine.length > 1 ? `Row ${entry.row.row} (${entry.row.quantity}): ${about}` : about] : [];
             }),
             origin,
@@ -513,7 +595,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
           const body = {
             itemId: recordId,
             issue: mapped.issueType ? { summary: `${summary.slice(0, 220)} (${origin})`.slice(0, 300), issueTypeIds: [mapped.issueType.id], affectedQuantity: affected, firstIdentified: noticed } : null,
-            work: mapped.workTitle && mapped.priority ? { title: mapped.workTitle, description: said.slice(0, 2000), actionIds: mapped.action ? [mapped.action.id] : [], priorityId: (urgent ?? mapped.priority).id, ownerId: owner?.id ?? null, dueDate: due, requiresTest: false } : null,
+            work: mapped.workTitle && mapped.priority ? { title: mapped.workTitle, description: said.slice(0, 2000), actionIds: mapped.action ? [mapped.action.id] : [], priorityId: (urgent ?? mapped.priority).id, dueDate: due, requiresTest: false } : null,
           };
           try {
             if (!body.issue && !body.work) continueStep();
@@ -531,7 +613,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
         }
       }
       now.next = index + 1;
-      await progress({ done: now.next, total: steps.length, message: step.kind === "item" ? "Making records for items the labs do not have yet." : step.kind === "result" ? `Recording the week ending ${payload.weeks[step.sheet]}.` : "Raising the problems and work the workbook reports.", state: now });
+      await progress({ done: now.next, total: steps.length, message: step.kind === "item" ? "Making records for items the sites do not have yet." : step.kind === "result" ? `Recording the week ending ${payload.weeks[step.sheet]}.` : "Raising the problems and work the workbook reports.", state: now });
     }
     const { next: _next, v: _v, items: _items, planVersion: _plan, planFingerprint: _fingerprint, effectiveDate: _date, ...totals } = now;
     const result: ImportResult = {

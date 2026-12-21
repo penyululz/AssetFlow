@@ -1,16 +1,28 @@
 /**
  * Measures how long the inventory list takes with many items, so a speed change is decided on numbers,
  * not guesses. It fills a throwaway database in the development cluster (never the real records), runs
- * the same queries the Inventory page sends, prints the middle of five timings for each, and removes the
+ * the same queries the Inventory page sends, prints the middle of five timings (by default) for each, and removes the
  * database again.
  *
- *   npx tsx scripts/bench-inventory.ts [items, default 20000]
+ * Every item also gets a weekly result in each of the last `weeks` weeks, so the current-condition lookup
+ * (Maintenance, the Home "not working" count) is measured against a year of history, not an empty table.
+ * At the defaults that is 20,000 x 52 = 1,040,000 weekly results.
+ *
+ *   npx tsx scripts/bench-inventory.ts [items, default 20000] [weeks, default 52] [runs, default 5]
+ *
+ * With one run, the timing printed is that run, not a middle value.
  */
+import { sql } from "drizzle-orm";
 import { performance } from "node:perf_hooks";
+import { attention } from "../lib/server/attention";
+import { currentConditionJoin, currentHasGroup } from "../lib/server/condition";
+import { rows } from "../lib/server/db";
 import { listInventory, type InventoryQuery } from "../lib/server/inventory";
 import { addLab, openTestDb } from "../tests/helpers/testdb";
 
 const count = Number(process.argv[2] ?? 20000);
+const weeks = Number(process.argv[3] ?? 52);
+const runs = Math.max(1, Number(process.argv[4] ?? 5));
 const t = await openTestDb("lr3_bench");
 try {
   const siteA = (await addLab(t, "Bench A")).lab;
@@ -48,19 +60,40 @@ try {
      select a.id, 1, case when abs(hashtext(a.item_id::text)) % 10 = 0 then $3::uuid else $2::uuid end from a`,
     [admin, working, broken],
   );
+  // A year of weekly checks: one inspection per site and Friday, and one result per item in each. Most are
+  // working; one in twenty not working; one in thirty on loan and not tested (a week that says nothing).
+  const started = performance.now();
+  await owner.query(
+    `insert into inspections (lab_id, week_ending, created_by, status)
+     select l.id, (current_date - ((extract(isodow from current_date)::int + 2) % 7)) - 7 * w, $1::uuid, 'approved'
+     from generate_series(0, $2::int - 1) w, unnest(array[$3::uuid, $4::uuid]) l(id)`,
+    [admin, weeks, siteA.id, siteB.id],
+  );
+  await owner.query(
+    `insert into observations (inspection_id, item_id, quantity, presence, condition, checked_by, checked_at, pool_revision)
+     select ins.id, i.id, 1,
+            case when abs(hashtext(i.id::text || ins.week_ending::text)) % 30 = 0 then 'loaned' else 'present' end,
+            case when abs(hashtext(i.id::text || ins.week_ending::text)) % 30 = 0 then 'not_tested'
+                 when abs(hashtext(ins.week_ending::text || i.id::text)) % 20 = 0 then 'not_working' else 'working' end,
+            $1::uuid, ins.week_ending + interval '10 hours', i.pool_revision
+     from inspections ins join items i on i.lab_id = ins.lab_id`,
+    [admin],
+  );
+  const seeded = Number((await owner.query("select count(*)::int as n from observations")).rows[0].n);
+  console.log(`seeded ${seeded} weekly results (${weeks} weeks) in ${((performance.now() - started) / 1000).toFixed(0)} s`);
   await owner.query("analyze");
 
   const time = async (label: string, query: InventoryQuery) => {
-    const runs: number[] = [];
+    const took: number[] = [];
     let total = 0;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < runs; i++) {
       const start = performance.now();
       const page = await listInventory(t.db, t.admin, query);
-      runs.push(performance.now() - start);
+      took.push(performance.now() - start);
       total = page.total;
     }
-    runs.sort((a, b) => a - b);
-    console.log(`${label.padEnd(38)} ${runs[2]!.toFixed(0).padStart(6)} ms   (${total} matching)`);
+    took.sort((a, b) => a - b);
+    console.log(`${label.padEnd(38)} ${took[Math.floor(runs / 2)]!.toFixed(0).padStart(6)} ms   (${total} matching)`);
   };
   console.log(`\n${count} items\n`);
   await time("first page, newest", {});
@@ -76,6 +109,27 @@ try {
   await time("condition: not working", { conditions: [broken] });
   await time("condition: never assessed", { conditions: ["none"] });
   await time("needs maintenance only", { needsMaintenance: true });
+
+  const timeOf = async (label: string, run: () => Promise<string>) => {
+    const took: number[] = [];
+    let said = "";
+    for (let i = 0; i < runs; i++) {
+      const start = performance.now();
+      said = await run();
+      took.push(performance.now() - start);
+    }
+    took.sort((a, b) => a - b);
+    console.log(`${label.padEnd(38)} ${took[Math.floor(runs / 2)]!.toFixed(0).padStart(6)} ms   (${said})`);
+  };
+  await timeOf("Home: not working count", async () => {
+    const found = rows<{ n: number }>(
+      await t.db.execute(sql`
+        select count(*)::int as n from items i ${currentConditionJoin}
+        where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply' and ${currentHasGroup(["functional_condition.not_working"])}`),
+    );
+    return `${found[0]!.n} not working`;
+  });
+  await timeOf("Home: every attention line", async () => `${(await attention(t.db, t.admin)).length} lines`);
 } finally {
   await t.close();
 }

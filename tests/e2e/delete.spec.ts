@@ -1,15 +1,14 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { ADMIN, apiAs, createLab, mutate, signIn, unique } from "./helpers";
+import { api, createLab, mutate, unique } from "./helpers";
 
-test("an administrator deletes an archived item, after a confirmation that says it cannot be undone", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
+test("an archived item is deleted, after a confirmation that says it cannot be undone", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
   const name = unique("Mistaken Scope");
-  const made = await mutate<{ item: { id: string; tag: string } }>(admin, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name });
-  await mutate(admin, "item.archive", { id: made.item.id });
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+  const made = await mutate<{ item: { id: string; tag: string } }>(local, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name });
+  await mutate(local, "item.archive", { id: made.item.id });
+  await local.dispose();
 
   await page.goto(`/inventory?lab=${lab.id}&archived=1`);
   const row = page.getByRole("row").filter({ hasText: name });

@@ -1,16 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, mutate, signIn, unique } from "./helpers";
+import { api, createLab, mutate, unique } from "./helpers";
 
 type Item = { item: { id: string; tag: string } };
 
 test("an item starts as not assessed; an assessment is recorded without defaults, amended as a new revision, and turned into a linked work order", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  const laptop = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Laptop"), tracking: "individual" });
-  await admin.dispose();
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const laptop = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Laptop"), tracking: "individual" });
+  await local.dispose();
 
-  await signIn(page, tech.login, tech.password);
   await page.goto(`/inventory/${laptop.item.id}?tab=assess`);
   await expect(page.getByTestId("assessment-latest")).toContainText("Not assessed yet");
 

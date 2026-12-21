@@ -1,8 +1,11 @@
 import { sql } from "drizzle-orm";
 import { rows } from "@/lib/server/db";
+import { repairState } from "@/lib/server/repair-state";
 import { route } from "@/lib/server/http";
-import { listWorkOrders, page } from "@/lib/server/issues";
-import { ticketsForWork } from "@/lib/server/tickets";
+import { hostedOrder, listWorkOrders, page } from "@/lib/server/issues";
+import { edition } from "@/lib/edition/server";
+import { repairCosts } from "@/lib/server/repair-costs";
+import { getSettings } from "@/lib/server/settings";
 
 const PAGE = 100;
 const id = (value: string | null) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);
@@ -10,29 +13,41 @@ const ids = (value: string | null) => (value ? value.split(",").filter((entry) =
 
 /**
  * GET /api/workorders?lab=&item=&priority=&status=&open=1&after=   (100 at a time, most urgent first)
- * Priority and status filters apply to the same work order. Also returns the people who can own work.
+ * Priority and status filters apply to the same work order.
  */
 export async function GET(request: Request) {
-  return route(request, async ({ db, actor }) => {
+  return route(request, { permission: "repairs.work" }, async ({ db, actor, labs, principal }) => {
     const query = new URL(request.url).searchParams;
     const found = page(
       await listWorkOrders(db, actor, {
+        labs: labs("repairs.work"),
         labId: id(query.get("lab")),
         itemId: id(query.get("item")),
         priorityIds: ids(query.get("priority")),
         statusIds: ids(query.get("status")),
+        pendingReturn: query.get("pending") === "1",
+        ids: query.has("id") ? [id(query.get("id"))].filter((v):v is string => !!v) : undefined,
         open: query.get("open") === "1",
         after: query.get("after") ?? undefined,
         limit: PAGE + 1,
       }),
       PAGE,
     );
+    if (principal.kind === "local") return { workOrders: found.rows, nextCursor: found.nextCursor };
+    const order = query.has("id") ? found.rows[0] : undefined;
+    const linkedRequests=order?await edition.linkedRequests(db,principal,order.labId,order.id):undefined;
+    const state = order ? await repairState(db,order.id,order.labId,actor.id) : null;
+    // Labour and parts are shown and recorded only with finance access at the order's site.
+    const costs = order ? repairCosts(principal, order) : null;
+    const currency = costs?.canEdit ? (await getSettings(db)).defaultCurrency : null;
+    const priorities = query.has("priorities") ? rows<{id:string; label:string}>(await db.execute(sql`
+      select id,label from ref_options where seed_key like 'priority.%' and archived_at is null order by sort_order`)) : [];
+    const issueTypes=query.has("intake")?rows<{id:string;label:string}>(await db.execute(sql`
+      select id,label from ref_options where field='issue_types' and seed_key is distinct from 'issue_types.no_issue'
+        and archived_at is null order by sort_order,label`)):undefined;
     return {
-      // The tickets each work order is linked to, for the link back. References only, and only tickets the person may open.
-      tickets: await ticketsForWork(db, actor, { workOrderIds: found.rows.map((order) => order.id) }),
-      workOrders: found.rows,
+      state, linkedRequests, priorities, issueTypes, costs, currency, workOrders: found.rows.map(hostedOrder),
       nextCursor: found.nextCursor,
-      owners: rows<{ id: string; name: string }>(await db.execute(sql`select id, name from users where active and role in ('technician', 'administrator') order by name`)),
     };
   });
 }

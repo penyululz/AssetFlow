@@ -1,9 +1,8 @@
-import { notify } from "../attention";
+import { requireEvidence } from "../repair-state";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { isDate, todayIn } from "@/lib/domain/weeks";
 import { COMPLETED, NEEDS_REASON, PENDING, REOPEN_TO, TERMINAL, TRANSITIONS } from "@/lib/domain/work-status";
-import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
@@ -41,7 +40,6 @@ type ItemState = { id: string; lab_id: string; quantity: number; tracking: strin
 async function itemFor(tx: Tx, actor: Actor, itemId: string): Promise<ItemState> {
   const item = rows<ItemState>(await tx.execute(sql`select id, lab_id, quantity, tracking from items where id = ${itemId} for update`))[0];
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabWrite(tx, actor, item.lab_id);
   return item;
 }
 
@@ -105,7 +103,6 @@ async function lockIssue(tx: Tx, actor: Actor, id: string, expectedVersion: numb
       from issues s join items i on i.id = s.item_id where s.id = ${id} for update of i, s`),
   )[0];
   if (!issue) throw notFound("That issue no longer exists.");
-  await requireLabWrite(tx, actor, issue.lab_id);
   if (issue.version !== expectedVersion) throw stale("issue");
   return issue;
 }
@@ -164,6 +161,30 @@ export async function runIssueReopen(tx: Tx, actor: Actor, input: IssueReopenInp
   return oneIssue(tx, actor, issue.id);
 }
 
+/** A fault and the work it requires must either both be recorded or neither. */
+export function parseRepairIntake(payload:unknown){
+  const s=(payload??{}) as Record<string,unknown>;
+  if(!isUuid(s.labId)||!Number.isInteger(s.expectedVersion)){
+    throw validation([{path:"itemId",message:"Select the asset again."}]);
+  }
+  if(typeof s.summary!=="string"||s.summary.trim().length>160){
+    throw validation([{path:"summary",message:"Use a short summary of up to 160 characters."}]);
+  }
+  const issue=parseIssueCreate({itemId:s.itemId,summary:s.summary,issueTypeIds:[s.issueTypeId],affectedQuantity:s.affectedQuantity});
+  const order=parseWorkOrderCreate({itemId:issue.itemId,title:issue.summary,priorityId:s.priorityId,requiresTest:true});
+  return {itemId:issue.itemId,labId:s.labId,expectedVersion:s.expectedVersion as number,issue,order};
+}
+
+export async function runRepairIntake(tx:Tx,actor:Actor,input:ReturnType<typeof parseRepairIntake>){
+  const current=await tx.execute(sql`
+    select id from items where id=${input.itemId} and lab_id=${input.labId} and version=${input.expectedVersion}
+      and archived_at is null and lifecycle='active' and transit_order_id is null and tracking<>'stock'
+    for update`);
+  if(!current.rowCount)throw conflict("VERSION_CONFLICT","This asset has changed. Select the asset again.");
+  const {issue}=await runIssueCreate(tx,actor,input.issue);
+  return runWorkOrderCreate(tx,actor,{...input.order,issueId:issue.id});
+}
+
 // ---- workorder.create -------------------------------------------------------
 
 export type WorkOrderCreateInput = {
@@ -174,7 +195,6 @@ export type WorkOrderCreateInput = {
   description: string | null;
   actionIds: string[];
   priorityId: string;
-  ownerId: string | null;
   dueDate: string | null;
   requiresTest: boolean;
 };
@@ -190,7 +210,9 @@ export function parseWorkOrderCreate(payload: unknown): WorkOrderCreateInput {
   if (!isUuid(source.priorityId)) issues.push({ path: "priorityId", message: "Choose a priority." });
   if (source.issueId != null && source.issueId !== "" && !isUuid(source.issueId)) issues.push({ path: "issueId", message: "Choose an issue from the list." });
   if (source.assessmentId != null && source.assessmentId !== "" && !isUuid(source.assessmentId)) issues.push({ path: "assessmentId", message: "That assessment no longer exists." });
-  if (source.ownerId != null && source.ownerId !== "" && !isUuid(source.ownerId)) issues.push({ path: "ownerId", message: "Choose a person from the list." });
+  // Nothing new is written to a work order's owner: there are no staff accounts to give it to. An owner recorded
+  // before stays shown. Who will do the work goes in the description.
+  if (source.ownerId != null && source.ownerId !== "") issues.push({ path: "ownerId", message: "A work order no longer has an owner chosen from a list. Write who will do it in the description." });
   if (source.dueDate != null && source.dueDate !== "" && !isDate(source.dueDate)) issues.push({ path: "dueDate", message: "Enter the due date." });
   if (issues.length) throw validation(issues);
   return {
@@ -201,13 +223,12 @@ export function parseWorkOrderCreate(payload: unknown): WorkOrderCreateInput {
     description: text(source.description, 2000),
     actionIds: actions!,
     priorityId: source.priorityId as string,
-    ownerId: isUuid(source.ownerId) ? source.ownerId : null,
     dueDate: isDate(source.dueDate) ? source.dueDate : null,
     requiresTest: source.requiresTest === true,
   };
 }
 
-export async function runWorkOrderCreate(tx: Tx, actor: Actor, input: WorkOrderCreateInput) {
+export async function runWorkOrderCreate(tx: Tx, actor: Actor, input: WorkOrderCreateInput, scheduleId: string | null = null) {
   const item = await itemFor(tx, actor, input.itemId);
   const actions = await optionsOf(tx, "required_actions", input.actionIds, "actionIds");
   exclusive(actions, "required_actions.no_action_needed", "actionIds");
@@ -223,20 +244,15 @@ export async function runWorkOrderCreate(tx: Tx, actor: Actor, input: WorkOrderC
     const source = rows<{ item_id: string }>(await tx.execute(sql`select item_id from assessments where id = ${input.assessmentId}`))[0];
     if (!source || source.item_id !== item.id) throw validation([{ path: "assessmentId", message: "Choose an assessment of this item." }]);
   }
-  if (input.ownerId) {
-    const owner = rows<{ active: boolean }>(await tx.execute(sql`select active from users where id = ${input.ownerId}`))[0];
-    if (!owner?.active) throw validation([{ path: "ownerId", message: "Choose a person who can sign in." }]);
-  }
   const pending = rows<{ id: string }>(await tx.execute(sql`select id from ref_options where seed_key = ${PENDING}`))[0]!;
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into work_orders (item_id, issue_id, assessment_id, title, description, priority_id, status_id, owner_id, due_date, requires_test, created_by)
-      values (${item.id}, ${input.issueId}, ${input.assessmentId}, ${input.title}, ${input.description}, ${input.priorityId}, ${pending.id}, ${input.ownerId}, ${input.dueDate}, ${input.requiresTest}, ${actor.id})
+      insert into work_orders (item_id, issue_id, assessment_id, title, description, priority_id, status_id, due_date, requires_test, created_by, schedule_id)
+      values (${item.id}, ${input.issueId}, ${input.assessmentId}, ${input.title}, ${input.description}, ${input.priorityId}, ${pending.id}, ${input.dueDate}, ${input.requiresTest}, ${actor.id}, ${scheduleId})
       returning id`),
   )[0]!;
   for (const action of actions) await tx.execute(sql`insert into work_order_actions (work_order_id, option_id) values (${created.id}, ${action.id})`);
   await tx.execute(sql`insert into work_order_events (work_order_id, to_status_id, note, actor_id) values (${created.id}, ${pending.id}, ${input.title}, ${actor.id})`);
-  await notify(tx, actor, input.ownerId, "work", `You were given a work order: ${input.title}`, `/inventory/${item.id}?tab=work`, `workorder-owner:${created.id}`);
   await audit(tx, actor, "workorder.create", "workorder", created.id, item.lab_id, { itemId: item.id, title: input.title });
   return oneOrder(tx, actor, created.id);
 }
@@ -244,18 +260,19 @@ export async function runWorkOrderCreate(tx: Tx, actor: Actor, input: WorkOrderC
 // ---- workorder.transition / workorder.reopen --------------------------------
 
 type OrderState = {
+  repair_cycle: number; item_kind: string;
+  item_id: string; down: boolean; test_passed: boolean | null;
   id: string; lab_id: string; status_id: string; status_key: string | null; requires_test: boolean; test_result: string | null;
   outcome: string | null; completion_note: string | null; completed_by: string | null; completed_at: string | null; version: number;
 };
-async function lockOrder(tx: Tx, actor: Actor, id: string, expectedVersion: number): Promise<OrderState> {
+export async function lockOrder(tx: Tx, actor: Actor, id: string, expectedVersion: number): Promise<OrderState> {
   const order = rows<OrderState>(
     await tx.execute(sql`
-      select w.id, i.lab_id, w.status_id, st.seed_key as status_key, w.requires_test, w.test_result, w.outcome, w.completion_note,
+      select w.id, w.item_id, w.repair_cycle, i.kind as item_kind, w.downtime_since is not null as down, w.test_passed, i.lab_id, w.status_id, st.seed_key as status_key, w.requires_test, w.test_result, w.outcome, w.completion_note,
         w.completed_by, to_char(w.completed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as completed_at, w.version
       from work_orders w join items i on i.id = w.item_id join ref_options st on st.id = w.status_id where w.id = ${id} for update of i, w`),
   )[0];
   if (!order) throw notFound("That work order no longer exists.");
-  await requireLabWrite(tx, actor, order.lab_id);
   if (order.version !== expectedVersion) throw stale("work order");
   return order;
 }
@@ -275,7 +292,7 @@ export function parseTransition(payload: unknown): TransitionInput {
  * Moves a work order to its next status under the transition map. Finishing a work order records
  * that its own scope is done; it never changes the item's condition or resolves an issue by itself.
  */
-export async function runTransition(tx: Tx, actor: Actor, input: TransitionInput) {
+export async function runTransition(tx: Tx, actor: Actor, input: TransitionInput, hosted = false) {
   const order = await lockOrder(tx, actor, input.id, input.expectedVersion);
   const allowed = order.status_key ? (TRANSITIONS[order.status_key] ?? []) : [];
   if (!allowed.includes(input.to)) {
@@ -293,15 +310,26 @@ export async function runTransition(tx: Tx, actor: Actor, input: TransitionInput
   if (NEEDS_REASON.includes(input.to) && !input.note) {
     issues.push({ path: "note", message: input.to.endsWith("waiting_for_parts") ? "Say which parts it is waiting for." : input.to.endsWith("waiting_for_approval") ? "Say whose approval it is waiting for." : "Give the reason." });
   }
+  // A free-text entry cannot replace a recorded pass/fail check.
+  if (order.test_passed !== null && input.testResult && input.testResult !== order.test_result) {
+    issues.push({ path: "testResult", message: "Record a new service test to change this result." });
+  }
   const testResult = input.testResult ?? order.test_result;
+  if (input.to === COMPLETED && order.down && order.test_passed === null) {
+    issues.push({ path: "testResult", message: "Record the service test as passed or failed before completing this repair." });
+  }
   if (input.to === COMPLETED) {
     if (!input.note) issues.push({ path: "note", message: "Say what was done." });
     if (!input.outcome) issues.push({ path: "outcome", message: "Record the outcome, for example Repaired, or Found beyond repair." });
-    if (order.requires_test && !testResult) issues.push({ path: "testResult", message: "This work needs a test result before it can be completed." });
+    if (!order.down && order.requires_test && !testResult) issues.push({ path: "testResult", message: "This work needs a test result before it can be completed." });
   }
   if (issues.length) throw validation(issues);
 
   const done = input.to === COMPLETED;
+  if (hosted && done) {
+    if (!order.down || order.status_key !== "work_status.under_testing") throw conflict("TEST_REQUIRED","Enter testing before completing a repair.");
+    await requireEvidence(tx,order.id,order.lab_id,actor.id,false);
+  }
   await tx.execute(sql`
     update work_orders set status_id = ${target.id},
       hold_reason = ${NEEDS_REASON.includes(input.to) ? input.note : null},
@@ -327,7 +355,7 @@ export async function runWorkOrderReopen(tx: Tx, actor: Actor, input: IssueReope
   // trail, and cleared from the order so it cannot stand in for a new test or a new outcome.
   const earlier = [order.outcome && `outcome: ${order.outcome}`, order.test_result && `test result: ${order.test_result}`, order.completion_note && `what was done: ${order.completion_note}`].filter(Boolean);
   await tx.execute(sql`
-    update work_orders set status_id = ${target.id}, hold_reason = null, test_result = null, outcome = null, completion_note = null, completed_by = null, completed_at = null
+    update work_orders set repair_cycle = repair_cycle + 1, status_id = ${target.id}, hold_reason = null, test_result = null, test_passed = null, outcome = null, completion_note = null, completed_by = null, completed_at = null
     where id = ${order.id}`);
   await tx.execute(sql`
     insert into work_order_events (work_order_id, from_status_id, to_status_id, note, actor_id)

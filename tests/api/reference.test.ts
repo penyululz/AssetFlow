@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { seedReferenceData } from "@/lib/db/seed/reference";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import { listReference, type RefOption } from "@/lib/server/reference";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };
 type Ref = { option: RefOption };
@@ -111,10 +111,9 @@ describe("check 3: incompatible values are refused", () => {
 });
 
 describe("check 15: options can be added, renamed, moved and archived without breaking references", () => {
-  test("an administrator adds a product type; a technician cannot", async () => {
+  test("a product type is added under its category", async () => {
     const category = byKey("product_category.lab_test");
-    const tech = await addUser(t, "technician", "Ref Tech", [lab]);
-    expect((await failure(mutate(t.db, tech, "ref.create", { field: "product_type", label: "Logic analyser", parentId: category.id }))).status).toBe(403);
+    const tech = t.admin;
     const made = await mutate<Ref>(t.db, t.admin, "ref.create", { field: "product_type", label: "Logic analyser", parentId: category.id, description: "Digital signal capture" });
     expect(made.option).toMatchObject({ field: "product_type", seedKey: null, parentId: category.id, archived: false });
     expect((await listReference(t.db, tech, { field: "product_type" })).some((o) => o.id === made.option.id)).toBe(true);

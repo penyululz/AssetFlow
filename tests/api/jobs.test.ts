@@ -7,7 +7,7 @@ import { AppError } from "@/lib/server/errors";
 import { fileBytes, requireFileRead, storeFile } from "@/lib/server/files";
 import "@/lib/server/job-kinds";
 import { getJob, kick, listJobs, registerJob, type Job } from "@/lib/server/jobs";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Started = { job: Job };
 let t: TestDb;
@@ -27,10 +27,9 @@ beforeAll(async () => {
   process.env.LR3_FILES_DIR = dir;
   t = await openTestDb("lr3_jobs");
   lab = (await addLab(t, "Job Lab")).lab.id;
-  tech = await addUser(t, "technician", "Job Tech", [lab]);
-  other = await addUser(t, "technician", "Other Tech", []);
-  // Background work only runs for someone who has chosen their own password (the screens do not let anyone else start it).
-  await t.owner.query("update users set must_change_password = false where id = any($1::uuid[])", [[tech.id, other.id]]);
+  tech = t.admin;
+  // a staff account kept from before the upgrade: its jobs and files are still listed and opened
+  other = await formerStaff(t, "Other Tech");
   await mutate(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Job PC", tracking: "individual" });
   // A job of five steps that remembers which step is next, as a real import does.
   registerJob<{ steps: number }, { next: number }>("test.steps", {
@@ -51,8 +50,7 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("an export is prepared away from the request, kept as a file, and only its owner or an administrator can fetch it", async () => {
-  expect((await failure(start("export.period", { labId: lab, from: "2026-09-01", to: "2026-09-30", format: "xlsx" }, other))).status).toBe(403);
+test("an export is prepared away from the request and kept as a file", async () => {
   expect((await failure(start("export.period", { labId: lab, from: "2026-09-01", to: "2026-09-30", format: "docx" }))).issues[0]?.path).toBe("format");
   expect((await failure(start("no.such.kind", {}))).issues[0]?.path).toBe("kind");
 
@@ -66,10 +64,10 @@ test("an export is prepared away from the request, kept as a file, and only its 
   const file = await requireFileRead(t.db, tech, done.file!.id);
   const bytes = await fileBytes(file);
   expect(bytes.subarray(0, 2).toString("latin1")).toBe("PK"); // a real workbook
-  expect((await failure(requireFileRead(t.db, other, done.file!.id))).status).toBe(403);
-  await requireFileRead(t.db, t.admin, done.file!.id);
-  expect((await failure(getJob(t.db, other, asked.id))).status).toBe(404);
-  expect((await listJobs(t.db, t.admin)).some((job) => job.id === asked.id && !job.mine)).toBe(true);
+  // a job started before the upgrade by someone else is still listed, marked as not this workspace's own
+  const theirs = (await start("export.period", { labId: lab, from: "2026-09-01", to: "2026-09-30", format: "xlsx" }, other)).job;
+  expect((await listJobs(t.db, t.admin)).some((job) => job.id === theirs.id && !job.mine)).toBe(true);
+  await mutate(t.db, t.admin, "job.cancel", { id: theirs.id });
 });
 
 test("asking twice with the same request starts one job; a job that has not started is cancelled at once", async () => {
@@ -77,7 +75,6 @@ test("asking twice with the same request starts one job; a job that has not star
   const first = await mutate<Started>(t.db, tech, "job.start", { kind: "test.steps", payload: { steps: 5 } }, requestId);
   const again = await mutate<Started>(t.db, tech, "job.start", { kind: "test.steps", payload: { steps: 5 } }, requestId);
   expect(again.job.id).toBe(first.job.id);
-  expect((await failure(mutate(t.db, other, "job.cancel", { id: first.job.id }))).status).toBe(403);
   const cancelled = (await mutate<Started>(t.db, tech, "job.cancel", { id: first.job.id })).job;
   expect(cancelled.status).toBe("cancelled");
   steps.length = 0;
@@ -134,8 +131,6 @@ test("files are identified by their contents, not by their name or what the send
   expect((await failure(storeFile(t.db, tech, { name: "photo.png", bytes: Buffer.from("<script>alert(1)</script>"), purpose: "assessment" }))).issues[0]?.path).toBe("file");
   expect((await failure(storeFile(t.db, tech, { name: "empty.png", bytes: Buffer.alloc(0), purpose: "assessment" }))).issues[0]?.message).toBe("That file is empty.");
   expect((await failure(storeFile(t.db, t.admin, { name: "photo.png", bytes: png, purpose: "import" }))).issues[0]?.message).toContain("Excel workbook");
-  // not attached to anything yet: only the uploader and an administrator can open it
-  expect((await failure(requireFileRead(t.db, other, stored.id))).status).toBe(403);
   // the record of a file cannot be rewritten
   await expect(t.owner.query("update files set name = 'x' where id = $1", [stored.id])).rejects.toThrow();
 });

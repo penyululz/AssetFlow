@@ -1,26 +1,26 @@
 /**
- * The workbook AssetFlow makes for recording a lab's assets and a week's check away from the system,
+ * The workbook AssetFlow makes for recording a site's assets and a week's check away from the system,
  * to be imported afterwards (workbook.ts reads it; workbook-import.ts records it).
  *
  * Its columns are the system's own fields and its drop-downs are the system's own lists as they are now,
  * renamed and added choices included, so what is typed into it arrives as records and not as remarks:
  *
- *   Asset_Register   one row per record: the lab, the item, its asset ID, kind, product type, model, serial
+ *   Asset_Register   one row per record: the site, the item, its asset ID, kind, product type, model, serial
  *                    number, quantity, where it is kept. Asset ID may be left empty for something new: the
- *                    lab's next ID is then given on import, and can be changed on the record afterwards.
+ *                    site's next ID is then given on import, and can be changed on the record afterwards.
  *   WEEK <Friday>    one row per result: quantity, availability, condition, the day it was checked, and,
  *                    where something is wrong, the issue type, the action needed, its priority, owner and
  *                    due date. Those become an issue and a work order.
  *   Template         the same, blank, to copy for the next week.
  *   Lists            the choices behind the drop-downs.
  *
- * For a lab, the register and the week are filled in with what the lab has, each with its asset ID, so the
+ * For a site, the register and the week are filled in with what the site has, each with its asset ID, so the
  * person checking only chooses a condition.
  */
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 import { sql } from "drizzle-orm";
 import { isDate, isFriday } from "@/lib/domain/weeks";
-import { visibleLabs } from "./access";
+import { activeLabs } from "./labs";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound, validation } from "./errors";
@@ -28,6 +28,8 @@ import { loadLists } from "./workbook-map";
 
 export type TemplateAsset = {
   lab: string; item: string; tag: string; kind: string; type: string | null; model: string | null; serial: string | null; quantity: number; location: string | null; since: string | null;
+  /** The institution's own asset number and the person in charge, when the item has them. */
+  assetNumber?: string | null; person?: string | null;
   /** The specification and note columns. Filled only in an export of a report that recorded them. */
   cpu?: string | null; ram?: string | null; storage?: string | null; os?: string | null; ipAddress?: string | null; teachingUse?: string | null; notes?: string | null;
 };
@@ -40,22 +42,43 @@ export type TemplateData = {
   priorities: string[];
   people: string[];
   assets: TemplateAsset[];
+  /** Whether to offer the computer columns. */
+  computers?: boolean;
 };
 
-export const REGISTER_COLUMNS = ["Lab", "Item", "Asset ID", "Kind", "Product type", "Brand / model", "Serial number", "Quantity", "Location", "In lab since", "Active", "CPU", "RAM", "Storage", "Operating system", "IP address", "Teaching use", "Notes"];
-export const WEEK_COLUMNS = ["Lab", "Item", "Asset ID", "Quantity", "Availability", "Condition", "Date checked", "Issue type", "Action needed", "Priority", "Owner", "Due date", "Status", "Remarks"];
+/** What every kind of asset has, whether it is a vehicle, a chair or a server. */
+export const REGISTER_COLUMNS = ["Site", "Item", "Asset ID", "Asset number", "Person in charge", "Kind", "Product type", "Brand / model", "Serial number", "Quantity", "Location", "At this site since", "Active", "Used for", "Notes"];
+/** Added after them only where computers are recorded, so other workbooks are not left with empty columns. */
+export const COMPUTER_COLUMNS = ["CPU", "RAM", "Storage", "Operating system", "IP address"];
+const REGISTER_WIDTHS = [16, 34, 18, 18, 24, 12, 24, 24, 20, 10, 20, 14, 9, 22, 36, 16, 12, 14, 18, 16];
+/** The column names of 3.3 workbooks ("Lab", "In lab since", "Teaching use") are still read: see workbook.ts. */
+export const WEEK_COLUMNS = ["Site", "Item", "Asset ID", "Quantity", "Availability", "Condition", "Date checked", "Issue type", "Action needed", "Priority", "Owner", "Due date", "Status", "Remarks"];
 const CONDITIONS = ["Working", "Needs repair", "Not working", "Not tested", "Incomplete", "Missing"];
 const AVAILABILITY = ["Available", "Missing", "Loaned", "Under repair"];
 const STATUSES = ["Open", "In progress", "Waiting", "Resolved"];
 /** The most assets one workbook lists: what the import reads from one tab, with room left to add rows. */
 export const MOST_ASSETS = 4000;
-const INK = "FF1F2A37";
+/** The application's own green, for the headings of every exported table. */
+export const INK = "FF066A22";
 
 const columnLetter = (index: number) => String.fromCharCode(64 + index);
+
+/** Styles a heading row: white on green, as in every table AssetFlow exports. */
+export function head(sheet: ExcelJS.Worksheet, rowNumber: number) {
+  const row = sheet.getRow(rowNumber);
+  row.height = 32;
+  row.eachCell((cell) => {
+    cell.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: INK } };
+    cell.alignment = { vertical: "middle", wrapText: true };
+  });
+}
 
 export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
   // Lists, number checks and lines reach past the last asset listed, so rows added below still have them.
   const ROWS = Math.max(400, data.assets.length + 200);
+  const registerColumns = data.computers ? [...REGISTER_COLUMNS, ...COMPUTER_COLUMNS] : REGISTER_COLUMNS;
+  const { default: ExcelJS } = await import("exceljs");
   const book = new ExcelJS.Workbook();
   book.creator = "AssetFlow";
   const nextWeek = new Date(new Date(`${data.week}T00:00:00Z`).getTime() + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -65,15 +88,16 @@ export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
   guide.getColumn(1).width = 118;
   const lines: [string, boolean?][] = [
     ["AssetFlow workbook", true],
-    ["Fill this in when you cannot use AssetFlow itself. An administrator then imports it (Import a workbook), and is shown everything that will be recorded before anything is saved."],
+    ["Fill this in when you cannot use AssetFlow itself. It is then imported (Import a workbook), and is shown everything that will be recorded before anything is saved."],
     [""],
-    ["1. Asset_Register: what each lab has", true],
-    ["One row for each record. Something you track one by one (a laptop, a server) has a row of its own with quantity 1. Things kept as a number (20 patch cables) share one row with their quantity."],
-    ["Asset ID is the label on the asset. Leave it empty for something new: it is given the lab's next ID when the workbook is imported, and can be changed on its record afterwards. Never reuse an ID for a different asset."],
-    ["Lab, Kind and Product type are chosen from their lists. Brand / model, Serial number, Location, the specifications and Notes go onto the record as they are."],
+    ["1. Asset_Register: what each site has", true],
+    ["One row for each record. Something you track one by one (a vehicle, a projector, a laptop) has a row of its own with quantity 1. Things kept as a number (20 folding chairs) share one row with their quantity."],
+    ["Asset ID is the label on the asset. Leave it empty for something new: it is given the site's next ID when the workbook is imported, and can be changed on its record afterwards. Never reuse an ID for a different asset."],
+    ["Site, Kind and Product type are chosen from their lists. Brand / model, Serial number, Location, Used for and Notes go onto the record as they are."],
+    ["Asset number is the number your organisation gave the asset. It must be different for every asset, however it is spaced or capitalised; a row whose number is already used is not imported, and is said. Person in charge is a name: someone already in the directory is matched however it is typed, and a new name is added when the workbook is imported. Both may be left empty, and workbooks made by earlier versions still import."],
     [""],
     [`2. WEEK ${data.week}: this week's check`, true],
-    ["One row for each thing you checked, with the same Lab, Item and Asset ID as in the register. Choose its Condition and enter the Date checked (day/month/year, within the week)."],
+    ["One row for each thing you checked, with the same Site, Item and Asset ID as in the register. Choose its Condition and enter the Date checked (day/month/year, within the week)."],
     ["If some of a quantity differ, use one row for each: 8 Working and 2 Not working are two rows with the same Item and Asset ID. A row with no Condition is not counted as working: it is left out and said."],
     ["Availability may be left empty, which means Available."],
     [""],
@@ -97,7 +121,7 @@ export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
 
   // ---- lists (added last so it is the last tab, but its ranges are needed now)
   const lists: [string, string[]][] = [
-    ["Lab", data.labs], ["Kind", ["Equipment", "Tool"]], ["Product type", data.productTypes], ["Availability", AVAILABILITY], ["Condition", CONDITIONS],
+    ["Site", data.labs], ["Kind", ["Equipment", "Tool"]], ["Product type", data.productTypes], ["Availability", AVAILABILITY], ["Condition", CONDITIONS],
     ["Issue type", data.issueTypes], ["Action needed", data.actions], ["Priority", data.priorities], ["Owner", data.people], ["Status", STATUSES], ["Active", ["Yes", "No"]],
   ];
   const range = (name: string) => {
@@ -106,15 +130,6 @@ export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
     return length ? `Lists!$${columnLetter(index + 1)}$2:$${columnLetter(index + 1)}$${length + 1}` : null;
   };
 
-  const head = (sheet: ExcelJS.Worksheet, rowNumber: number) => {
-    const row = sheet.getRow(rowNumber);
-    row.height = 32;
-    row.eachCell((cell) => {
-      cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: INK } };
-      cell.alignment = { vertical: "middle", wrapText: true };
-    });
-  };
   const choose = (sheet: ExcelJS.Worksheet, column: number, from: number, list: string, strict = true) => {
     const source = range(list);
     if (!source) return;
@@ -135,19 +150,19 @@ export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
 
   // ---- the register
   const register = book.addWorksheet("Asset_Register", { views: [{ state: "frozen", ySplit: 1, xSplit: 3 }] });
-  register.columns = [16, 34, 18, 12, 24, 24, 20, 10, 20, 14, 9, 16, 12, 14, 18, 16, 20, 36].map((width) => ({ width }));
-  register.getRow(1).values = REGISTER_COLUMNS;
+  register.columns = registerColumns.map((_, index) => ({ width: REGISTER_WIDTHS[index]! }));
+  register.getRow(1).values = registerColumns;
   head(register, 1);
-  choose(register, at(REGISTER_COLUMNS, "Lab"), 2, "Lab");
+  choose(register, at(REGISTER_COLUMNS, "Site"), 2, "Site");
   choose(register, at(REGISTER_COLUMNS, "Kind"), 2, "Kind");
   choose(register, at(REGISTER_COLUMNS, "Product type"), 2, "Product type", false);
   choose(register, at(REGISTER_COLUMNS, "Active"), 2, "Active");
   whole(register, at(REGISTER_COLUMNS, "Quantity"), 2, 1);
-  dates(register, at(REGISTER_COLUMNS, "In lab since"), 2);
-  lined(register, 2, REGISTER_COLUMNS.length);
-  register.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REGISTER_COLUMNS.length } };
+  dates(register, at(REGISTER_COLUMNS, "At this site since"), 2);
+  lined(register, 2, registerColumns.length);
+  register.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: registerColumns.length } };
   data.assets.forEach((asset, index) => {
-    register.getRow(2 + index).values = [asset.lab, asset.item, asset.tag, asset.kind === "tool" ? "Tool" : "Equipment", asset.type, asset.model, asset.serial, asset.quantity, asset.location, asset.since ? new Date(`${asset.since}T00:00:00Z`) : null, "Yes"];
+    register.getRow(2 + index).values = [asset.lab, asset.item, asset.tag, asset.assetNumber ?? null, asset.person ?? null, asset.kind === "tool" ? "Tool" : "Equipment", asset.type, asset.model, asset.serial, asset.quantity, asset.location, asset.since ? new Date(`${asset.since}T00:00:00Z`) : null, "Yes"];
   });
 
   // ---- a week
@@ -163,7 +178,7 @@ export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
     for (const cell of ["B1", "B2"]) sheet.getCell(cell).border = { bottom: { style: "thin", color: { argb: INK } } };
     sheet.getRow(4).values = WEEK_COLUMNS;
     head(sheet, 4);
-    choose(sheet, at(WEEK_COLUMNS, "Lab"), 5, "Lab");
+    choose(sheet, at(WEEK_COLUMNS, "Site"), 5, "Site");
     whole(sheet, at(WEEK_COLUMNS, "Quantity"), 5, 1);
     choose(sheet, at(WEEK_COLUMNS, "Availability"), 5, "Availability");
     choose(sheet, at(WEEK_COLUMNS, "Condition"), 5, "Condition");
@@ -196,23 +211,29 @@ export async function buildWorkbook(data: TemplateData): Promise<Buffer> {
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 
-/** The workbook for a week: blank, or filled in with what one lab has. Only labs the person may see are offered or filled in. */
-export async function templateFor(tx: Tx, actor: Actor, query: { labId: string | null; week: string }): Promise<{ bytes: Buffer; name: string }> {
+/** The workbook for a week: blank, or filled in with what one site has. Only sites the person may see are offered or filled in. */
+export async function templateFor(tx: Tx, actor: Actor, query: { labId: string | null; week: string; site?:string; hidePeople?:boolean }): Promise<{ bytes: Buffer; name: string }> {
   if (!isDate(query.week) || !isFriday(query.week)) throw validation([{ path: "week", message: "Reporting weeks end on a Friday." }]);
-  const labs = await visibleLabs(tx, actor);
+  const labs = (await activeLabs(tx)).filter(l=>!query.site || l.id===query.site);
+  if(query.site && !labs.length) throw notFound("Site unavailable.");
   const lab = query.labId ? labs.find((one) => one.id === query.labId) : null;
-  if (query.labId && !lab) throw notFound("That lab no longer exists.");
+  if (query.labId && !lab) throw notFound("That site no longer exists.");
   const lists = await loadLists(tx);
   const assets = lab
     ? rows<TemplateAsset>(
         await tx.execute(sql`
-          select ${lab.code}::text as lab, n.name as item, i.tag, i.kind, p.label as type, i.model, i.serial, i.quantity, i.location, to_char(i.in_lab_since, 'YYYY-MM-DD') as since
-          from items i join item_names n on n.id = i.name_id left join ref_options p on p.id = i.product_type_id
+          select ${lab.code}::text as lab, n.name as item, i.tag, i.kind, p.label as type, i.model, i.serial, i.quantity, i.location, to_char(i.in_lab_since, 'YYYY-MM-DD') as since,
+            i.asset_number as "assetNumber", case when ${!!query.hidePeople} then null else pe.name end as person
+          from items i join item_names n on n.id = i.name_id left join ref_options p on p.id = i.product_type_id left join people pe on pe.id = i.person_id
           where i.lab_id = ${lab.id} and i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply'
           order by n.name, i.tag`),
       )
     : [];
-  if (assets.length > MOST_ASSETS) throw validation([{ path: "lab", message: `This lab has ${assets.length.toLocaleString("en-GB")} records. One workbook lists up to ${MOST_ASSETS.toLocaleString("en-GB")}, which is what an import reads from one tab: record this lab's week in AssetFlow itself.` }]);
+  if (assets.length > MOST_ASSETS) throw validation([{ path: "lab", message: `This site has ${assets.length.toLocaleString("en-GB")} records. One workbook lists up to ${MOST_ASSETS.toLocaleString("en-GB")}, which is what an import reads from one tab: record this site's week in AssetFlow itself.` }]);
+  const shown = (lab ? [lab] : labs).map((one) => one.id);
+  const computers = shown.length > 0 && rows<{ any: boolean }>(await tx.execute(sql`
+    select exists (select 1 from items where lab_id in (${sql.join(shown.map((id) => sql`${id}::uuid`), sql`, `)}) and archived_at is null
+      and (ip_address is not null or specs is not null)) as any`))[0]!.any;
   const bytes = await buildWorkbook({
     week: query.week,
     labs: (lab ? [lab] : labs).map((one) => one.code),
@@ -220,8 +241,9 @@ export async function templateFor(tx: Tx, actor: Actor, query: { labId: string |
     issueTypes: lists.issueTypes.map((choice) => choice.label),
     actions: lists.actions.map((choice) => choice.label),
     priorities: lists.priorities.map((choice) => choice.label),
-    people: lists.people.map((person) => person.name),
+    people: [], // the Owner column is free text: owners are kept in a work order's description, not chosen
     assets,
+    computers,
   });
   return { bytes, name: `${lab ? lab.code : "Asset-Management"}-week-${query.week}.xlsx`.replace(/[^A-Za-z0-9._-]/g, "_") };
 }
@@ -246,28 +268,21 @@ const day = (date: string | null) => (date ? new Date(`${date.slice(0, 10)}T00:0
  * and can be imported into another copy of AssetFlow as it is.
  */
 export function addTemplateTabs(book: ExcelJS.Workbook, data: { week: string; preparedBy: string | null; assets: TemplateAsset[]; rows: FilledWeekRow[] }) {
-  const head = (sheet: ExcelJS.Worksheet, rowNumber: number) => {
-    const row = sheet.getRow(rowNumber);
-    row.height = 32;
-    row.eachCell((cell) => {
-      cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: INK } };
-      cell.alignment = { vertical: "middle", wrapText: true };
-    });
-  };
+  const computers = data.assets.some((asset) => asset.cpu || asset.ram || asset.storage || asset.os || asset.ipAddress);
+  const registerColumns = computers ? [...REGISTER_COLUMNS, ...COMPUTER_COLUMNS] : REGISTER_COLUMNS;
   const register = book.addWorksheet("Asset_Register", { views: [{ state: "frozen", ySplit: 1, xSplit: 3 }], pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
-  register.columns = [16, 34, 18, 12, 24, 24, 20, 10, 20, 14, 9, 16, 12, 14, 18, 16, 20, 36].map((width) => ({ width }));
-  register.getRow(1).values = REGISTER_COLUMNS;
+  register.columns = registerColumns.map((_, index) => ({ width: REGISTER_WIDTHS[index]! }));
+  register.getRow(1).values = registerColumns;
   head(register, 1);
   data.assets.forEach((asset, index) => {
     register.getRow(2 + index).values = [
-      asset.lab, asText(asset.item), asText(asset.tag), asset.kind === "tool" ? "Tool" : "Equipment", asText(asset.type), asText(asset.model), asText(asset.serial), asset.quantity, asText(asset.location), day(asset.since), "Yes",
-      asText(asset.cpu), asText(asset.ram), asText(asset.storage), asText(asset.os), asText(asset.ipAddress), asText(asset.teachingUse), asText(asset.notes),
+      asset.lab, asText(asset.item), asText(asset.tag), asText(asset.assetNumber), asText(asset.person), asset.kind === "tool" ? "Tool" : "Equipment", asText(asset.type), asText(asset.model), asText(asset.serial), asset.quantity, asText(asset.location), day(asset.since), "Yes",
+      asText(asset.teachingUse), asText(asset.notes), ...(computers ? [asset.cpu, asset.ram, asset.storage, asset.os, asset.ipAddress].map(asText) : []),
     ];
-    register.getCell(2 + index, 10).numFmt = "dd/mm/yyyy";
+    register.getCell(2 + index, REGISTER_COLUMNS.indexOf("At this site since") + 1).numFmt = "dd/mm/yyyy";
     register.getRow(2 + index).alignment = { vertical: "top", wrapText: true };
   });
-  if (data.assets.length) register.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REGISTER_COLUMNS.length } };
+  if (data.assets.length) register.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: registerColumns.length } };
   register.pageSetup.printTitlesRow = "1:1";
 
   const week = book.addWorksheet(`WEEK ${data.week}`, { views: [{ state: "frozen", ySplit: 4, xSplit: 3 }], pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });

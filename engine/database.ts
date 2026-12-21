@@ -1,3 +1,4 @@
+import { migrateEdition } from "../lib/db/edition";
 /**
  * The host's own PostgreSQL: created at installation, with generated passwords, listening on this computer only.
  * It never connects to, reads from or reuses any other PostgreSQL installation on the machine.
@@ -9,15 +10,17 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { seedReferenceData } from "../lib/db/seed/reference";
-import { paths, programs, type Settings } from "./config";
+import { programFile } from "./platform";
+import { paths, programs, serverAddress, type Settings } from "./config";
 import type { AdminSecrets, Secrets } from "./secrets";
+import { upgradeGuard } from "./upgrade";
 
 export const OWNER_ROLE = "labreport_owner";
 export const APP_ROLE = "labreport_app";
-const bin = (name: string) => path.join(programs().pgBin, `${name}.exe`);
+const bin = (name: string) => programFile(programs().pgBin, name);
 
 export const databaseUrl = (role: "postgres" | typeof OWNER_ROLE | typeof APP_ROLE, password: string, config: Settings, database = config.database) =>
-  `postgres://${role}:${encodeURIComponent(password)}@127.0.0.1:${config.ports.database}/${database}`;
+  `postgres://${role}:${encodeURIComponent(password)}@${serverAddress(config).host}:${serverAddress(config).port}/${database}`;
 
 /** The options the server always runs with: this computer only, on the host's port. */
 export const serverOptions = (config: Settings) => ["-p", String(config.ports.database), "-c", "listen_addresses=127.0.0.1", "-c", "max_connections=60", "-c", "logging_collector=off"];
@@ -32,7 +35,7 @@ export function initCluster(secrets: AdminSecrets, root?: string): boolean {
   if (readdirSync(where.pgdata).length > 0) throw new Error(`The database folder ${where.pgdata} holds files but is not a complete database, probably from a set-up that was interrupted. If this host has never held records, delete that folder (as an administrator) and run set-up again.`);
   const pwFile = path.join(where.bootstrapDir, "pw.tmp");
   mkdirSync(path.dirname(pwFile), { recursive: true });
-  writeFileSync(pwFile, secrets.superPassword);
+  writeFileSync(pwFile, secrets.superPassword,{flag:"wx",mode:0o600});
   try {
     try {
       execFileSync(bin("initdb"), ["-D", where.pgdata, "-U", "postgres", "-A", "scram-sha-256", "--pwfile", pwFile, "-E", "UTF8", "--locale=C"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", windowsHide: true });
@@ -55,18 +58,21 @@ export const isRunning = (root?: string) => spawnSync(bin("pg_ctl"), ["status", 
  * afterwards only in that case, so set-up run again on a working host never stops its database.
  */
 export function startServer(config: Settings, root?: string): boolean {
+  if(config.server) return false;
   const where = paths(root);
   mkdirSync(where.logs, { recursive: true });
   if (isRunning(root)) return false; // someone else started it (the service, usually): it is not ours to stop
   execFileSync(bin("pg_ctl"), ["start", "-D", where.pgdata, "-w", "-l", path.join(where.logs, "database-setup.log"), "-o", serverOptions(config).join(" ")], { stdio: "ignore", windowsHide: true });
   return true;
 }
-export function stopServer(root?: string) {
+export function stopServer(root?: string, config?:Settings) {
+  if(config?.server) return;
   if (isRunning(root)) execFileSync(bin("pg_ctl"), ["stop", "-D", paths(root).pgdata, "-m", "fast", "-w"], { stdio: "ignore", windowsHide: true });
 }
 
 /** Creates the owner and application roles if they are missing. Needed by every host, including one that will receive a backup. Safe to run again. */
 export async function ensureRoles(config: Settings, secrets: Secrets) {
+  if (![secrets.appPassword,secrets.ownerPassword].every(value=>/^[A-Za-z0-9_-]{24,128}$/.test(value))) throw Error("Invalid generated role credentials.");
   const admin = new pg.Client({ connectionString: databaseUrl("postgres", secrets.superPassword, config, "postgres") });
   await admin.connect();
   try {
@@ -81,7 +87,11 @@ export async function ensureRoles(config: Settings, secrets: Secrets) {
 }
 
 /** Creates the roles and the database if they are missing, and brings the schema up to date. Safe to run again. */
-export async function prepareDatabase(config: Settings, secrets: Secrets) {
+/**
+ * Before any migration, a database made by a newer program is refused and one with records is backed up (engine/upgrade.ts).
+ * `backupBeforeUpgrade: false` is for a database that is itself being restored from a backup.
+ */
+export async function prepareDatabase(config: Settings, secrets: Secrets, options: { root?: string; backupBeforeUpgrade?: boolean } = {}) {
   if (!/^[a-z][a-z0-9_]{0,50}$/.test(config.database)) throw new Error("Unsafe database name.");
   await ensureRoles(config, secrets);
   const admin = new pg.Client({ connectionString: databaseUrl("postgres", secrets.superPassword, config, "postgres") });
@@ -99,7 +109,14 @@ export async function prepareDatabase(config: Settings, secrets: Secrets) {
   // Migrations run as the owner. The application's own role can never change the schema.
   const owner = new pg.Pool({ connectionString: databaseUrl(OWNER_ROLE, secrets.ownerPassword, config), max: 1 });
   try {
+    const { pending } = await upgradeGuard(config, secrets, options.root, { backup: options.backupBeforeUpgrade !== false });
+    // Each journal is transactional. Retry an interrupted extension before starting the app.
     await migrate(drizzle(owner), { migrationsFolder: programs().migrations });
+    await migrateEdition(owner, programs().migrations);
+    if (pending > 0) {
+      const now = (await owner.query("select count(*)::int as n from drizzle.__drizzle_migrations")).rows[0].n;
+      console.log(`[upgrade] Schema changes applied. The database is at ${now}.`);
+    }
     await seedReferenceData(owner);
   } finally {
     await owner.end();

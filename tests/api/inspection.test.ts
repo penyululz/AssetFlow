@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter, isFriday, previousFriday, weekLabel } from "@/lib/domain/weeks";
 import { getWeek } from "@/lib/server/inspections";
-import { addLab, failure, addUser, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { buildWeekReport } from "@/lib/server/reports";
+import { addLab, failure, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type Opened = { inspection: { id: string; ref: string; status: string; weekEnding: string } };
@@ -166,22 +167,131 @@ describe("carry-forward", () => {
   });
 });
 
-describe("who can inspect", () => {
-  test("a technician inspects only assigned labs and cannot read another lab's week; an approver reads but cannot record", async () => {
-    const pc = await mutate<One>(t.db, t.admin, "item.create", { labId: lab.id, kind: "equipment", name: "Scoped PC", tracking: "individual" });
-    const { inspection } = await open(W1);
-    const mine = await addUser(t, "technician", "Inspector Ina", [lab.id]);
-    const theirs = await addUser(t, "technician", "Outsider Omar", [other]);
-    const approver = await addUser(t, "approver", "Reader Rahim");
-    const group = [{ quantity: 1, presence: "present", condition: "working" }];
-    await observe(inspection.id, pc.item.id, group, mine);
-    expect((await rowOf(W1, pc.item.id)).current!.checkedBy).toBe("Inspector Ina");
-    expect((await failure(observe(inspection.id, pc.item.id, group, theirs))).status).toBe(403);
-    expect((await failure(getWeek(t.db, theirs, lab.id, W1))).status).toBe(403);
-    expect((await failure(observe(inspection.id, pc.item.id, group, approver))).status).toBe(403);
-    expect((await getWeek(t.db, approver, lab.id, W1)).rows.length).toBeGreaterThan(0);
-    expect((await failure(mutate(t.db, theirs, "inspection.open", { labId: lab.id, weekEnding: W3 }))).status).toBe(403);
+describe("unit-count revision on weekly results", () => {
+  test("a weekly result records which unit count it describes", async () => {
+    // A site of its own, so that no other test's unchecked items stop the week from being submitted.
+    const own = (await addLab(t, "Revision Lab")).lab.id;
+    const group = await mutate<One>(t.db, t.admin, "item.create", { labId: own, kind: "equipment", name: "Revision Stools", tracking: "group", quantity: 5 });
+    const first = await open(W1, own);
+    await observe(first.inspection.id, group.item.id, [{ quantity: 5, presence: "present", condition: "working" }]);
+    const revisionOf = async (inspectionId: string) =>
+      (await t.owner.query("select o.pool_revision as stamped, i.pool_revision as current, o.auto_carried from observations o join items i on i.id = o.item_id where o.inspection_id = $1 and o.item_id = $2 and o.superseded_at is null", [inspectionId, group.item.id])).rows;
+    const recorded = await revisionOf(first.inspection.id);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].stamped).toBe(recorded[0].current);
+
+    // A recount changes the unit count, so the item's revision moves on; the old result keeps the revision it described.
+    await mutate(t.db, t.admin, "item.update", { id: group.item.id, expectedVersion: group.item.version, name: "Revision Stools", quantity: 6 });
+    const moved = Number((await t.owner.query("select pool_revision from items where id = $1", [group.item.id])).rows[0].pool_revision);
+    expect(moved).toBeGreaterThan(Number(recorded[0].stamped));
+
+    // An untouched week is submitted: the carried-over row copies the source row's revision, not the item's new one.
+    const second = await open(W2, own);
+    const checklist = (await buildWeekReport(t.db, t.admin, own, W2)).checklist;
+    for (const entry of checklist?.items ?? []) await mutate(t.db, t.admin, "inspection.answer", { inspectionId: second.inspection.id, itemKey: entry.key, result: "pass", note: null });
+    const preview = await buildWeekReport(t.db, t.admin, own, W2);
+    if (preview.blockers.some((gap) => gap.step === 2)) await mutate(t.db, t.admin, "inspection.declare", { inspectionId: second.inspection.id, noIncidents: true });
+    const version = Number((await t.owner.query("select version from inspections where id = $1", [second.inspection.id])).rows[0].version);
+    await mutate(t.db, t.admin, "inspection.submit", { inspectionId: second.inspection.id, expectedVersion: version });
+    const carried = await revisionOf(second.inspection.id);
+    expect(carried).toHaveLength(1);
+    expect(carried[0].auto_carried).toBe(true);
+    expect(carried[0].stamped).toBe(recorded[0].stamped);
+    expect(carried[0].stamped).not.toBe(carried[0].current);
   });
+});
+
+describe("what Confirm unchanged may copy", () => {
+  const optionId = async (seedKey: string) => (await t.owner.query("select id from ref_options where seed_key = $1", [seedKey])).rows[0].id as string;
+  const confirm = (inspectionId: string, itemId: string) => mutate(t.db, t.admin, "inspection.confirmUnchanged", { inspectionId, itemIds: [itemId] });
+
+  test("an assessment newer than last week's result stops it being confirmed unchanged", async () => {
+    const own = (await addLab(t, "Newer Assessment Lab")).lab.id;
+    const pc = await mutate<One>(t.db, t.admin, "item.create", { labId: own, kind: "equipment", name: "Reassessed PC", tracking: "individual" });
+    const kept = await mutate<One>(t.db, t.admin, "item.create", { labId: own, kind: "equipment", name: "Assessed Earlier PC", tracking: "individual" });
+    // An assessment made before the weekly check does not stop it.
+    await mutate(t.db, t.admin, "assessment.create", { itemId: kept.item.id, assessedAt: new Date(Date.now() - 86_400_000).toISOString(), groups: [{ quantity: 1, functionalConditionId: await optionId("functional_condition.working") }] });
+    const first = await open(W1, own);
+    await observe(first.inspection.id, pc.item.id, [{ quantity: 1, presence: "present", condition: "working" }]);
+    await observe(first.inspection.id, kept.item.id, [{ quantity: 1, presence: "present", condition: "working" }]);
+    await mutate(t.db, t.admin, "assessment.create", { itemId: pc.item.id, groups: [{ quantity: 1, functionalConditionId: await optionId("functional_condition.not_working") }] });
+    const number = (await t.owner.query("select number from assessments where item_id = $1", [pc.item.id])).rows[0].number;
+
+    const second = await open(W2, own);
+    const rowFor = async (id: string) => (await getWeek(t.db, t.admin, own, W2)).rows.find((row) => row.item.id === id)!;
+    const row = await rowFor(pc.item.id);
+    expect(row.previous).toMatchObject({ canConfirm: false, newerAssessment: { ref: `A-${number}` }, loanChanged: false });
+    expect((await rowFor(kept.item.id)).previous).toMatchObject({ canConfirm: true, newerAssessment: null });
+
+    const refused = await failure(confirm(second.inspection.id, pc.item.id));
+    expect(refused).toMatchObject({ status: 409, code: "NEWER_ASSESSMENT" });
+    expect(refused.message).toBe(`${pc.item.tag}: An assessment is newer than last week's result. Record what you find now.`);
+    // Nothing was copied, and the assessment still decides.
+    expect((await rowFor(pc.item.id)).current).toBeNull();
+    await confirm(second.inspection.id, kept.item.id);
+    expect((await rowFor(kept.item.id)).current).toMatchObject({ carried: true });
+  });
+
+  test("a result cannot be confirmed once the number checked out has changed", async () => {
+    const own = (await addLab(t, "Loan Changed Lab")).lab.id;
+    const kits = await mutate<One>(t.db, t.admin, "item.create", { labId: own, kind: "equipment", name: "Changed Kits", tracking: "group", quantity: 4 });
+    const first = await open(W1, own);
+    await observe(first.inspection.id, kits.item.id, [{ quantity: 4, presence: "present", condition: "working" }]);
+    const second = await open(W2, own);
+    const rowFor = async () => (await getWeek(t.db, t.admin, own, W2)).rows.find((row) => row.item.id === kits.item.id)!;
+    expect((await rowFor()).previous).toMatchObject({ canConfirm: true, loanChanged: false });
+
+    const lent = await mutate<{ checkout: { id: string; version: number } }>(t.db, t.admin, "checkout.create", { itemId: kits.item.id, quantity: 1, recipientKind: "person", recipientName: "Class 4B" });
+    expect((await rowFor()).previous).toMatchObject({ canConfirm: false, loanChanged: true });
+    const refused = await failure(confirm(second.inspection.id, kits.item.id));
+    expect(refused).toMatchObject({ status: 409, code: "LOAN_CHANGED" });
+    expect(refused.message).toBe(`${kits.item.tag}: The number checked out has changed since this result. Record what you find now.`);
+
+    // Back to what the result recorded: it can be confirmed again.
+    await mutate(t.db, t.admin, "checkout.return", { id: lent.checkout.id, expectedVersion: lent.checkout.version });
+    expect((await rowFor()).previous).toMatchObject({ canConfirm: true, loanChanged: false });
+    await confirm(second.inspection.id, kits.item.id);
+  });
+
+  test("a confirmed result records the item's unit-count revision as it is now", async () => {
+    const own = (await addLab(t, "Confirm Revision Lab")).lab.id;
+    const stools = await mutate<One>(t.db, t.admin, "item.create", { labId: own, kind: "equipment", name: "Confirm Stools", tracking: "group", quantity: 5 });
+    const first = await open(W1, own);
+    await observe(first.inspection.id, stools.item.id, [{ quantity: 5, presence: "present", condition: "working" }]);
+    // Recounted up and back down: the same number of units, but a later revision.
+    const updated = await mutate<One>(t.db, t.admin, "item.update", { id: stools.item.id, expectedVersion: stools.item.version, name: "Confirm Stools", quantity: 6 });
+    await mutate(t.db, t.admin, "item.update", { id: stools.item.id, expectedVersion: updated.item.version, name: "Confirm Stools", quantity: 5 });
+    const second = await open(W2, own);
+    await confirm(second.inspection.id, stools.item.id);
+    const stamped = await t.owner.query(
+      "select o.pool_revision as stamped, i.pool_revision as current from observations o join items i on i.id = o.item_id where o.inspection_id = $1 and o.item_id = $2 and o.superseded_at is null",
+      [second.inspection.id, stools.item.id],
+    );
+    expect(stamped.rows).toHaveLength(1);
+    expect(stamped.rows[0].stamped).toBe(stamped.rows[0].current);
+    const earlier = await t.owner.query("select pool_revision from observations where inspection_id = $1 and item_id = $2", [first.inspection.id, stools.item.id]);
+    expect(stamped.rows[0].stamped).not.toBe(earlier.rows[0].pool_revision);
+  });
+});
+
+describe("units out in the week view", () => {
+  test("the week view says how many units of each item are checked out", async () => {
+    const own = (await addLab(t, "Loan Lab")).lab.id;
+    const group = await mutate<One>(t.db, t.admin, "item.create", { labId: own, kind: "equipment", name: "Loan Kits", tracking: "group", quantity: 6 });
+    const single = await mutate<One>(t.db, t.admin, "item.create", { labId: own, kind: "equipment", name: "Loan Scope", tracking: "individual" });
+    await open(W1, own);
+    const rowFor = async (id: string) => (await getWeek(t.db, t.admin, own, W1)).rows.find((row) => row.item.id === id)!;
+    expect((await rowFor(group.item.id)).checkedOut).toBe(0);
+    const handed = await mutate<{ checkout: { id: string; version: number } }>(t.db, t.admin, "checkout.create", { itemId: group.item.id, quantity: 4, recipientKind: "person", recipientName: "Class 4B" });
+    await mutate(t.db, t.admin, "checkout.create", { itemId: group.item.id, quantity: 1, recipientKind: "person", recipientName: "Class 4C" });
+    expect((await rowFor(group.item.id)).checkedOut).toBe(5);
+    expect((await rowFor(single.item.id)).checkedOut).toBe(0);
+    await mutate(t.db, t.admin, "checkout.return", { id: handed.checkout.id, expectedVersion: handed.checkout.version, quantity: 3 });
+    expect((await rowFor(group.item.id)).checkedOut).toBe(2);
+  });
+});
+
+describe("which items a week covers", () => {
 
   test("an item from another lab cannot be recorded in this lab's week", async () => {
     const elsewhere = await mutate<One>(t.db, t.admin, "item.create", { labId: other, kind: "equipment", name: "Other Lab PC", tracking: "individual" });

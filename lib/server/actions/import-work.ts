@@ -13,7 +13,6 @@
  */
 import { sql } from "drizzle-orm";
 import { TERMINAL } from "@/lib/domain/work-status";
-import { requireAdministrator } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { notFound, validation } from "../errors";
@@ -33,7 +32,6 @@ export function parseEnsureWork(payload: unknown): EnsureWorkInput {
 }
 
 export async function runEnsureWork(tx: Tx, actor: Actor, input: EnsureWorkInput): Promise<EnsureWorkResult> {
-  requireAdministrator(actor, "import a workbook");
   // Held to the end of the transaction: nothing else can raise an issue or work on this item in between.
   if (!rows(await tx.execute(sql`select id from items where id = ${input.itemId} for update`))[0]) throw notFound("That item no longer exists.");
   const result: EnsureWorkResult = { issueId: null, issueCreated: false, workOrderId: null, workCreated: false };

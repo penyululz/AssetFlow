@@ -4,6 +4,7 @@
  *
  *   standalone                  starts everything and runs until told to stop (see standalone.ts)
  *   standalone-backup <folder>  a backup of the records and uploaded files into a new folder, while it runs
+ *   standalone-check-backup <folder>  rehearse a restore in a temporary, separate database
  *   standalone-restore <folder> puts a backup in place of the records, while it is closed
  *
  * Nothing here needs an administrator, prints a password, or passes one on a command line.
@@ -12,9 +13,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { secretStore } from "./platform";
+import { restrictFolder, verifyRestricted } from "./acl";
 import { maintenanceLock } from "./backup";
 import { DEFAULT_PORTS, paths, programs, readSettings, requireRealFolder, writeSettings, type Settings } from "./config";
 import { APP_ROLE, databaseUrl, ensureRoles, initCluster, prepareDatabase, startServer, stopServer } from "./database";
+import { recoverInterruptedRestore } from "./recovery";
 import { createSecrets, loadAdminSecrets, loadAppSecrets } from "./secrets";
 
 export type InitOptions = {
@@ -31,11 +35,21 @@ export type InitOptions = {
 export async function init(options: InitOptions = {}): Promise<{ config: Settings; created: boolean }> {
   const where = paths();
   requireRealFolder(where.root);
+  requireRealFolder(where.configDir);
+  requireRealFolder(where.secretsDir);
   mkdirSync(where.secretsDir, { recursive: true }); // where the lock lives
+  mkdirSync(where.configDir, { recursive: true });
+  // Before anything is written into them: this account, SYSTEM and Administrators only (threat model T-F1).
+  for (const folder of [where.secretsDir, where.configDir]) {
+    if (verifyRestricted(folder).ok) continue;
+    restrictFolder(folder);
+    const check = verifyRestricted(folder);
+    if (!check.ok) throw new Error(`The folder ${folder} could not be limited to this account, SYSTEM and Administrators${check.extra.length ? ` (also open to ${check.extra.join(", ")})` : ""}. Nothing was written into it.`);
+  }
   // Never at the same time as a backup, a restore or another start. Taken first, before anything is changed.
   const release = maintenanceLock(undefined, "set-up");
   try {
-    for (const folder of [where.configDir, where.stateDir, where.pgdata, where.files, where.backups, where.logs]) mkdirSync(folder, { recursive: true });
+    for (const folder of [where.configDir, where.stateDir, where.pgdata, where.backups, where.logs]) mkdirSync(folder, { recursive: true });
     let config = readSettings();
     if (!config) {
       config = { id: randomBytes(3).toString("hex"), ports: { ...DEFAULT_PORTS, ...options.ports }, database: "asset_management" };
@@ -45,9 +59,11 @@ export async function init(options: InitOptions = {}): Promise<{ config: Setting
     const secrets = { ...loadAdminSecrets(), ...loadAppSecrets() };
     let created = false;
     try {
-      created = initCluster(secrets);
+      created = config.server ? false : initCluster(secrets);
       const startedHere = startServer(config);
       try {
+        await recoverInterruptedRestore(config, secrets);
+        mkdirSync(where.files, { recursive: true });
         // The roles are needed by every data folder, including one that will receive a backup; only the database itself waits for the restore.
         await ensureRoles(config, secrets);
         if (!options.forRestore) await prepareDatabase(config, secrets);
@@ -63,22 +79,57 @@ export async function init(options: InitOptions = {}): Promise<{ config: Setting
   }
 }
 
-/** The application, bound to this computer only, with its one credential taken from the protected store. */
-export function runApp(config: Settings): ChildProcess {
+/** One private file per hosted child. Even a crash leaves only DPAPI ciphertext on Windows. */
+export function appConnection(url: string, hosted: boolean, folder: string) {
+  if (!hosted) return { env: { DATABASE_URL: url }, dispose: () => {} };
+  requireRealFolder(folder);
+  if (!verifyRestricted(folder).ok) throw new Error("Application credentials require a private folder.");
+  const file = path.join(folder, "connection-" + randomBytes(16).toString("hex") + ".sealed");
+  secretStore().seal(file, url);
+  return { env: { DATABASE_URL_FILE:file }, dispose: () => rmSync(file, { force:true }) };
+}
+
+/**
+ * The application, bound to this computer only, with its one credential taken from the protected store. `host` is
+ * what a shared workspace adds (engine/host.ts): its host.json, and the port named there.
+ */
+export function runApp(config: Settings, host: Record<string, string> = {}): ChildProcess {
   const { appPassword } = loadAppSecrets();
   const run = programs();
   const standalone = path.join(run.app, "server.js");
   const args = existsSync(standalone) ? [standalone] : [run.next, "start", "-H", "127.0.0.1", "-p", String(config.ports.app)];
-  return spawn(run.node, args, {
-    cwd: run.app,
-    // Its output goes where ours goes. Its input is nobody's: whoever started us may be talking to us on ours.
-    stdio: ["ignore", "inherit", "inherit"],
-    windowsHide: true,
-    env: { ...process.env, AM_REQUIRE_LOGIN: "0", NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: databaseUrl(APP_ROLE, appPassword, config), LR3_FILES_DIR: paths().files, PORT: String(config.ports.app), HOSTNAME: "127.0.0.1" },
-  });
+  const env: NodeJS.ProcessEnv = { ...process.env, ...host };
+  const keys = Object.keys(env).filter(key => /^DATABASE_URL(?:_FILE)?$/i.test(key));
+  if (keys.length > 1) throw new Error("Cannot set both DATABASE_URL and DATABASE_URL_FILE.");
+  for (const key of keys) delete env[key];
+  const connection = appConnection(databaseUrl(APP_ROLE, appPassword, config), !!host.AM_HOST_CONFIG, paths().configDir);
+  try {
+    const child = spawn(run.node, args, {
+      cwd: run.app,
+      // The engine owns stdin, including private control requests.
+      stdio: ["ignore", process.env.AF_SERVICE_STDIN==="1" ? "ignore" : "inherit", "inherit"],
+      windowsHide: true,
+      env: { ...env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", ...connection.env,
+        LR3_FILES_DIR: paths().files, PORT: host.PORT ?? String(config.ports.app), HOSTNAME: "127.0.0.1" },
+    });
+    child.once("close", () => {
+      try { connection.dispose(); }
+      catch { console.error("Could not remove the private application connection file."); }
+    });
+    return child;
+  } catch (error) {
+    connection.dispose();
+    throw error;
+  }
 }
 
+import { runExtraCommand } from "./edition";
 async function main(command: string | undefined) {
+  if (process.env.AF_SERVICE_STDIN==="1") console.log=console.error;
+  if (command === "standalone" || command?.startsWith("standalone-")) {
+    delete process.env.AM_CONFIG_DIR;
+    delete process.env.AM_HOST_FILES;
+  }
   // Loaded when asked for, because standalone.ts uses this file.
   const standalone = await import("./standalone");
   if (command === "standalone") await standalone.runStandalone();
@@ -86,9 +137,22 @@ async function main(command: string | undefined) {
     if (!process.argv[3]) throw new Error("Say which new folder the backup should go into.");
     const made = await standalone.standaloneBackup(process.argv[3]);
     console.log(`Backup made in ${made.folder}: database ${made.manifest.dump.bytes} bytes, ${made.manifest.files.count} uploaded files.`);
+  } else if (command === "standalone-check-backup") {
+    if (!process.argv[3]) throw new Error("Say which backup folder to check.");
+    const result = await standalone.standaloneCheckBackup(process.argv[3]);
+    console.log(`Recovery check passed for the backup made at ${result.madeAt}. Sites: ${result.sites}. Items: ${result.items}. Upload records: ${result.uploads}. Files checked: ${result.files} (${result.bytes} bytes). Your records were not changed.`);
+  } else if(command==="standalone-recent"){
+    console.log(JSON.stringify(await standalone.standaloneRecent()));
+  } else if(command==="standalone-review"){
+    if(!process.argv[3]) throw Error("Choose a backup first.");
+    console.log(JSON.stringify(await standalone.standaloneReview(process.argv[3])));
   } else if (command === "standalone-restore") {
     if (!process.argv[3]) throw new Error("Say which backup folder to restore.");
-    const done = await standalone.standaloneRestore(process.argv[3]);
+    let confirmation="";
+    process.stdin.setEncoding("utf8");
+    for await(const chunk of process.stdin){confirmation+=chunk;if(confirmation.length>2048) throw Error("Confirmation too long.");}
+    if(!confirmation) throw Error("Rehearse first and confirm the workspace name.");
+    const done = await standalone.standaloneRestore(process.argv[3],JSON.parse(confirmation));
     console.log(`Restored the backup made at ${done.madeAt}.${done.keptDatabase ? ` What was here before is kept as the database ${done.keptDatabase}${done.keptFiles ? ` and the folder ${done.keptFiles}` : ""}.` : ""}`);
   } else if (command === "standalone-unlock") {
     if (!process.argv[3] || !process.argv[4]) throw new Error("Say which locked backup file to unlock, and which new folder to unlock it into.");
@@ -98,7 +162,8 @@ async function main(command: string | undefined) {
     const done = await standalone.standaloneUnlock(process.argv[3], process.argv[4], password.replace(/\r?\n$/, ""));
     console.log(`Unlocked ${done.files} files into ${process.argv[4]}, a backup made at ${done.manifest.madeAt}.`);
   } else {
-    console.log("Usage: standalone | standalone-backup <folder> | standalone-restore <folder> | standalone-unlock <file> <folder>");
+    if (await runExtraCommand(command)) return;
+    console.error("Usage: standalone | standalone-backup <folder> | standalone-check-backup <folder> | standalone-review <folder> | standalone-restore <folder> | standalone-unlock <file> <folder>");
     process.exitCode = 1;
   }
 }

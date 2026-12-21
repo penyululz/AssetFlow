@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type Option = { option: { id: string; version: number; tagPrefix: string | null } };
@@ -91,8 +91,6 @@ describe("tags follow the product type's prefix", () => {
     expect((await failure(mutate(t.db, t.admin, "ref.create", { field: "product_group", label: "Prefixed group", tagPrefix: "GR" }))).issues[0]?.path).toBe("tagPrefix");
     const groupOption = await optionOf(group);
     expect((await failure(mutate(t.db, t.admin, "ref.update", { id: group, expectedVersion: groupOption.version, label: "Renamed", tagPrefix: "GR" }))).issues[0]?.path).toBe("tagPrefix");
-    const tech = await addUser(t, "technician", "Prefix Tech");
-    expect((await failure(mutate(t.db, tech, "ref.update", { id: pcType, expectedVersion: current.version, label: "Desktop computer", tagPrefix: "DT" }))).status).toBe(403);
     expect((await optionOf(pcType)).tagPrefix).toBe("PC");
     // the database refuses a bad prefix too, whatever writes it
     await expect(t.owner.query("update ref_options set tag_prefix = 'x' where id = $1", [pcType])).rejects.toThrow(/ref_options_tag_prefix_ck/);

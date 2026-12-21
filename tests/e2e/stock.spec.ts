@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createPlace, createStaff, DESKTOP, fillRequired, mutate, ownerPool, signIn, unique } from "./helpers";
+import { api, createLab, createPlace, DESKTOP, fillRequired, mutate, ownerPool, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -9,13 +9,11 @@ type Item = { item: { id: string; tag: string; version: number } };
 const row = (page: Page, text: string) => page.getByTestId("inventory").locator("tbody tr", { hasText: text });
 
 test("stock: the balance after use is shown before saving, an overdraw is blocked, and the movement is recorded once", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
   const name = unique("Gloves");
-  const created = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "supply", name, quantity: 12, stockUnit: "boxes" });
-  await admin.dispose();
-  await signIn(page, tech.login, tech.password);
+  const created = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "supply", name, quantity: 12, stockUnit: "boxes" });
+  await local.dispose();
   await page.goto("/inventory");
 
   await row(page, name).getByRole("button", { name: /^Use stock/ }).click();
@@ -55,13 +53,11 @@ test("stock: the balance after use is shown before saving, an overdraw is blocke
 });
 
 test("add multiple assets: paste from Excel fills the grid, a bad row rejects everything, then all are saved together", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
   const taken = `TAKEN-${Date.now() % 100000}`;
-  await mutate(admin, "item.create", { labId: lab.id, kind: "tool", name: unique("Existing"), tracking: "individual", tag: taken });
-  await admin.dispose();
-  await signIn(page, tech.login, tech.password);
+  await mutate(local, "item.create", { labId: lab.id, kind: "tool", name: unique("Existing"), tracking: "individual", tag: taken });
+  await local.dispose();
   await page.goto("/inventory");
 
   await page.getByRole("button", { name: "Add multiple assets" }).click();
@@ -69,7 +65,7 @@ test("add multiple assets: paste from Excel fills the grid, a bad row rejects ev
   const name = unique("Workstation");
   await panel.getByLabel("Item name").fill(name);
   await panel.getByLabel("Model (optional)").fill("OptiPlex 7010");
-  await fillRequired(panel, "Room 1", DESKTOP);
+  await fillRequired(panel, "Room 1", DESKTOP, lab.id);
   await panel.getByLabel("How many").fill("3");
   await panel.getByRole("button", { name: "Next: tags and serials" }).click();
   await expect(panel.getByTestId("batch-grid").locator("tbody tr")).toHaveCount(3);
@@ -109,14 +105,12 @@ test("add multiple assets: paste from Excel fills the grid, a bad row rejects ev
 });
 
 test("transfer: an item moves to another lab and keeps its tag", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const from = await createLab(admin);
-  const to = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [from.id, to.id]);
+  const local = await api(playwright.request, baseURL!);
+  const from = await createLab(local);
+  const to = await createLab(local);
   const name = unique("Oscilloscope");
-  const created = await mutate<Item>(admin, "item.create", { labId: from.id, kind: "equipment", name, tracking: "individual" });
-  await admin.dispose();
-  await signIn(page, tech.login, tech.password);
+  const created = await mutate<Item>(local, "item.create", { labId: from.id, kind: "equipment", name, tracking: "individual" });
+  await local.dispose();
   await page.goto("/inventory");
 
   await row(page, name).getByRole("button", { name: /^Transfer/ }).click();
@@ -131,14 +125,15 @@ test("transfer: an item moves to another lab and keeps its tag", async ({ page, 
 });
 
 test("accessibility: the Stock panel, Add multiple grid and Transfer dialog have no WCAG 2.2 AA violations that axe can detect", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  await createLab(admin);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  await createLab(local);
   const supply = unique("Axe Paper");
-  await mutate(admin, "item.create", { labId: lab.id, kind: "supply", name: supply, quantity: 4, stockUnit: "reams" });
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+  await mutate(local, "item.create", { labId: lab.id, kind: "supply", name: supply, quantity: 4, stockUnit: "reams" });
+  await local.dispose();
   const scan = async (label: string) => {
+    // A dialog fades in. Its colours count once it is fully there.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))));
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
   };
@@ -163,17 +158,17 @@ test("accessibility: the Stock panel, Add multiple grid and Transfer dialog have
 });
 
 test("Add multiple: Next without Product type and Place lists what is missing; with them every unit gets the place", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const place = await createPlace(admin, lab.id, "Store cupboard");
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  await admin.dispose();
-  await signIn(page, tech.login, tech.password);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const place = await createPlace(local, lab.id, "Store cupboard");
+  await local.dispose();
   await page.goto("/inventory");
 
   await page.getByRole("button", { name: "Add multiple assets" }).click();
   const panel = page.getByRole("dialog", { name: "Add multiple assets" });
   const name = unique("Soldering Iron");
+  // The workspace has several sites, so the site is chosen first: this test is about the type and place.
+  await panel.getByLabel("Site").selectOption(lab.id);
   await panel.getByLabel("Item name").fill(name);
   await panel.getByRole("button", { name: "Next: tags and serials" }).click();
   await expect(panel.getByTestId("batch-required")).toContainText("Fill in Product type and Place to save this item.");

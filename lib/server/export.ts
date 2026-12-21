@@ -5,10 +5,10 @@
  * from it or from each other. Nothing here recalculates from live inventory.
  */
 import { timeZone } from "@/lib/domain/zone";
-import ExcelJS from "exceljs";
-import PDFDocument from "pdfkit";
+import type ExcelJS from "exceljs";
+import type PDFDocument from "pdfkit";
 import type { RevisionMeta, WeekReport } from "./reports";
-import { addTemplateTabs, type FilledWeekRow } from "./workbook-template";
+import { addTemplateTabs, head, INK, type FilledWeekRow } from "./workbook-template";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** 09-Oct-2026 from a plain date or an instant, in Malaysia time. */
@@ -49,7 +49,7 @@ const answerText = (answer: { kind: string; value: string } | undefined) =>
   !answer ? "" : answer.kind === "yes_no" ? (answer.value === "yes" ? "Yes" : answer.value === "no" ? "No" : answer.value) : answer.kind === "date" ? displayDate(answer.value) : answer.value;
 
 const AVAILABILITY_RULE =
-  "Availability counts units found present and working, out of all equipment and tools in the lab. Supplies are not counted. A unit nobody checked this week counts with its last result, carried over and marked as not re-checked; a unit with no result is not assumed to work.";
+  "Availability counts units found present and working, out of all equipment and tools at the site. Supplies are not counted. A unit nobody checked this week counts with its last result, carried over and marked as not re-checked; a unit with no result is not assumed to work.";
 
 /** One line per condition group of an item, the same breakdown the screen shows. */
 function findings(report: WeekReport) {
@@ -75,7 +75,7 @@ function templateRows(report: WeekReport) {
   const assets = report.rows.map((row) => {
     const detail = recorded.get(row.item.id);
     return {
-      lab, item: row.item.name, tag: row.item.tag, kind: row.item.kind, type: detail?.productType ?? null, model: row.item.model, serial: detail?.serial ?? null, quantity: row.item.quantity,
+      lab, item: row.item.name, tag: row.item.tag, kind: row.item.kind, type: detail?.productType ?? null, model: row.item.model, assetNumber: detail?.assetNumber ?? null, person: detail?.person ?? null, serial: detail?.serial ?? null, quantity: row.item.quantity,
       location: row.item.location, since: detail?.inLabSince ?? null, cpu: detail?.cpu, ram: detail?.ram, storage: detail?.storage, os: detail?.os, ipAddress: detail?.ipAddress, teachingUse: detail?.teachingUse, notes: detail?.notes,
     };
   });
@@ -136,33 +136,57 @@ export function addSheet(book: ExcelJS.Workbook, name: string, columns: SheetCol
       return [column.key, safeCell(typeof value === "number" || typeof value === "string" ? value : value == null ? "" : String(value))];
     })));
   }
-  ws.getRow(1).font = { bold: true };
   ws.eachRow((row) => (row.alignment = { vertical: "top", wrapText: true }));
   columns.forEach((column, index) => column.numeric && (ws.getColumn(index + 1).alignment = { horizontal: "right", vertical: "top" }));
+  head(ws, 1);
   if (data.length) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
   ws.pageSetup.printTitlesRow = "1:1";
   return ws;
 }
 
+/**
+ * The first sheet of an export: a title, then a label and its value on each line. A line with no value starts a
+ * section. No line is left blank, so the sheet can also be read by a program.
+ */
+export function addSummary(book: ExcelJS.Workbook, title: string, facts: [string, (string | number)?][]) {
+  const ws = book.addWorksheet("Summary", { pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  ws.columns = [{ width: 44 }, { width: 80 }];
+  ws.addRow([title]);
+  for (const [label, value] of facts) ws.addRow(value === undefined ? [label] : [label, safeCell(value)]);
+  ws.eachRow((row, number) => {
+    row.alignment = { vertical: "top", horizontal: "left", wrapText: true };
+    row.getCell(1).font = { name: "Calibri", size: 11, bold: true };
+    const section = number > 1 && facts[number - 2]![1] === undefined;
+    if (number > 1 && !section) return void row.eachCell((cell) => (cell.border = { bottom: { style: "hair", color: { argb: "FFD2D9D4" } } }));
+    for (const column of [1, 2]) row.getCell(column).fill = { type: "pattern", pattern: "solid", fgColor: { argb: section ? "FFE8F7ED" : INK } };
+    row.getCell(1).font = { name: "Calibri", bold: true, size: section ? 12 : 16, color: { argb: section ? INK : "FFFFFFFF" } };
+    row.height = section ? 22 : 30;
+    row.alignment = { vertical: "middle" };
+  });
+  return ws;
+}
+
 export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Promise<Buffer> {
+  const { default: ExcelJS } = await import("exceljs");
   const book = new ExcelJS.Workbook();
   book.creator = "AssetFlow";
   book.created = new Date(meta.submittedAt);
 
   const sheet = (name: string, columns: SheetColumn[], data: SheetRow[]) => addSheet(book, name, columns, data);
   const a = report.availability;
-  const summary = book.addWorksheet("Summary", { pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
-  summary.columns = [{ width: 30 }, { width: 80 }];
-  const facts: [string, string | number][] = [
+  addSummary(book, "Weekly report", [
     ["Report", meta.ref],
-    ["Lab", meta.lab],
+    ["Site", meta.lab],
     ["Week ending", displayDate(meta.weekEnding)],
     ["Revision", meta.revision],
     ["Submitted", `${meta.submittedBy}, ${displayDate(meta.submittedAt, true)}`],
     ["Review", reviewLine(meta)],
+    ["Result"],
     ["Status", STATUS[report.summary.status] ?? report.summary.status],
     ["Headline", report.summary.headline],
+    ...(report.inspectionNotes ? [["Inspection notes", report.inspectionNotes] as [string, string]] : []),
     ...report.summary.attention.map((line, index): [string, string] => [index === 0 ? "Needs attention" : "", line]),
+    ["Figures"],
     ["Availability (%)", a.percent === null ? "Not available" : a.percent],
     ["Working and present (units)", a.workingUnits],
     ["Registered units", a.eligibleUnits],
@@ -171,21 +195,19 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     ["Not checked (units)", a.unknownUnits],
     ["Open issues", report.issues.length],
     ["Open work orders", report.workOrders.length],
+    ["About this report"],
     ["How availability is counted", AVAILABILITY_RULE],
     ["Item details, issue and work order history", report.details ? DETAILS_RECORDED : NOT_RECORDED],
-  ];
-  for (const [label, value] of facts) summary.addRow([label, safeCell(value)]);
-  summary.getColumn(1).font = { bold: true };
-  summary.eachRow((row) => (row.alignment = { vertical: "top", wrapText: true }));
+  ]);
 
   // The register and the week in the layout of the workbook people fill in and import: the same columns, the
   // same words. Someone who knows the template can read the export, and it can be imported elsewhere as it is.
   addTemplateTabs(book, { week: meta.weekEnding, preparedBy: meta.submittedBy, ...templateRows(report) });
 
   sheet(
-    "Equipment",
+    "Inspection results",
     [
-      { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "name", width: 32 }, { header: "Registered units", key: "registered", width: 12, numeric: true },
+      { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "name", width: 32 }, { header: "Registered units", key: "registered", width: 12, numeric: true },
       { header: "Units in this finding", key: "units", width: 12, numeric: true }, { header: "Presence", key: "presence", width: 18 }, { header: "Condition", key: "condition", width: 22 },
       { header: "Fault or note", key: "note", width: 40 }, { header: "Checked", key: "checked", width: 14 }, { header: "Checked by", key: "by", width: 28 },
     ],
@@ -197,16 +219,21 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     // One column for every custom field answered on any item, in the order they first appear.
     const customLabels = [...new Set(details.items.flatMap((item) => item.custom.map((answer) => answer.label)))];
     const byId = new Map(report.rows.map((row) => [row.item.id, row.item]));
+    // Details only some kinds of asset have. Each gets a column only when an asset in this report has one.
+    const special: SheetColumn[] = [
+        { header: "Used for", key: "teachingUse", width: 22 }, { header: "Main role", key: "coreRole", width: 18 },
+        { header: "CPU", key: "cpu", width: 18 }, { header: "RAM", key: "ram", width: 12 }, { header: "Storage", key: "storage", width: 14 }, { header: "Operating system", key: "os", width: 18 },
+        { header: "Graphics", key: "gpu", width: 16 }, { header: "Screen", key: "screen", width: 14 }, { header: "Network", key: "network", width: 14 }, { header: "Other specifications", key: "otherSpecs", width: 24 },
+        { header: "IP address", key: "ipAddress", width: 16 }, { header: "AnyDesk ID", key: "anydeskId", width: 14 },
+    ].filter((column) => details.items.some((item) => (item as unknown as Record<string, unknown>)[column.key]));
     sheet(
       "Asset details",
       [
-        { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "name", width: 32 }, { header: "Kind", key: "kind", width: 12 }, { header: "Product type", key: "productType", width: 22 },
-        { header: "Brand / model", key: "model", width: 24 }, { header: "Serial number", key: "serial", width: 20 }, { header: "Units", key: "units", width: 8, numeric: true },
-        { header: "Location", key: "location", width: 18 }, { header: "Place", key: "place", width: 26 }, { header: "In lab since", key: "since", width: 14 }, { header: "Purchase date", key: "purchased", width: 14 },
-        { header: "CPU", key: "cpu", width: 18 }, { header: "RAM", key: "ram", width: 12 }, { header: "Storage", key: "storage", width: 14 }, { header: "Operating system", key: "os", width: 18 },
-        { header: "Graphics", key: "gpu", width: 16 }, { header: "Screen", key: "screen", width: 14 }, { header: "Network", key: "network", width: 14 }, { header: "Other specifications", key: "otherSpecs", width: 24 },
-        { header: "IP address", key: "ipAddress", width: 16 }, { header: "AnyDesk ID", key: "anydeskId", width: 14 }, { header: "Teaching use", key: "teachingUse", width: 22 }, { header: "Core role", key: "coreRole", width: 18 },
-        { header: "Status", key: "lifecycle", width: 12 }, { header: "Notes", key: "notes", width: 40 },
+        { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "name", width: 32 }, { header: "Kind", key: "kind", width: 12 }, { header: "Product type", key: "productType", width: 22 },
+        { header: "Brand", key: "brand", width: 18 }, { header: "Model", key: "model", width: 24 }, { header: "Serial number", key: "serial", width: 20 },
+        { header: "Asset number", key: "assetNumber", width: 18 }, { header: "Person in charge", key: "person", width: 24 }, { header: "Units", key: "units", width: 8, numeric: true },
+        { header: "Location", key: "location", width: 18 }, { header: "Place", key: "place", width: 26 }, { header: "At this site since", key: "since", width: 14 }, { header: "Purchase date", key: "purchased", width: 14 },
+        { header: "Status", key: "lifecycle", width: 12 }, { header: "Notes", key: "notes", width: 40 }, ...special,
         ...customLabels.map((label, index) => ({ header: label, key: `custom${index}`, width: 18 })),
       ],
       details.items.map(({ custom, ...item }) => {
@@ -221,7 +248,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     sheet(
       "Issues",
       [
-        { header: "Issue", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
+        { header: "Issue", key: "ref", width: 12 }, { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
         { header: "Types", key: "types", width: 28 }, { header: "First noticed", key: "first", width: 14 }, { header: "Age at report (days)", key: "ageDays", width: 12, numeric: true },
         { header: "Affected", key: "affected", width: 10, numeric: true }, { header: "Outstanding", key: "outstanding", width: 12, numeric: true },
         { header: "At the end of the week", key: "state", width: 16 }, { header: "Reported by", key: "reportedBy", width: 22 }, { header: "Recorded", key: "recorded", width: 18 },
@@ -236,7 +263,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     sheet(
       "Issue history",
       [
-        { header: "Issue", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 36 },
+        { header: "Issue", key: "ref", width: 12 }, { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 36 },
         { header: "Date and time", key: "at", width: 18 }, { header: "What happened", key: "what", width: 18 }, { header: "Units", key: "quantity", width: 8, numeric: true },
         { header: "Note", key: "note", width: 44 }, { header: "By", key: "by", width: 22 }, { header: "During this week", key: "inWeek", width: 12 },
       ],
@@ -248,7 +275,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     sheet(
       "Work orders",
       [
-        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
+        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
         { header: "Priority", key: "priority", width: 12 }, { header: "Status", key: "status", width: 22 }, { header: "Waiting on", key: "holdReason", width: 34 },
         { header: "Owner", key: "owner", width: 22 }, { header: "Due", key: "due", width: 14 }, { header: "Overdue at report", key: "overdue", width: 12 },
         { header: "Still open at the end of the week", key: "open", width: 14 }, { header: "Description", key: "description", width: 44 }, { header: "Issue", key: "issue", width: 12 },
@@ -265,7 +292,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     sheet(
       "Work order progress",
       [
-        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 36 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 28 },
+        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 36 }, { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 28 },
         { header: "Date and time", key: "at", width: 18 }, { header: "From", key: "from", width: 20 }, { header: "To", key: "to", width: 20 },
         { header: "Note", key: "note", width: 44 }, { header: "By", key: "by", width: 22 }, { header: "During this week", key: "inWeek", width: 12 },
       ],
@@ -278,7 +305,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     sheet(
       "Issues",
       [
-        { header: "Issue", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
+        { header: "Issue", key: "ref", width: 12 }, { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
         { header: "Types", key: "types", width: 28 }, { header: "First noticed", key: "first", width: 14 }, { header: "Age at report (days)", key: "ageDays", width: 12, numeric: true },
         { header: "Affected", key: "affected", width: 10, numeric: true }, { header: "Outstanding", key: "outstanding", width: 12, numeric: true },
       ],
@@ -288,7 +315,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
     sheet(
       "Work orders",
       [
-        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
+        { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
         { header: "Priority", key: "priority", width: 12 }, { header: "Status", key: "status", width: 22 }, { header: "Waiting on", key: "holdReason", width: 34 },
         { header: "Owner", key: "owner", width: 22 }, { header: "Due", key: "due", width: 14 }, { header: "Overdue at report", key: "overdue", width: 12 },
       ],
@@ -299,7 +326,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
   sheet(
     "Activity",
     [
-      { header: "Date", key: "on", width: 14 }, { header: "What happened", key: "what", width: 24 }, { header: "Reference", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 },
+      { header: "Date", key: "on", width: 14 }, { header: "What happened", key: "what", width: 24 }, { header: "Reference", key: "ref", width: 12 }, { header: "Asset ID", key: "tag", width: 16 },
       { header: "Item", key: "itemName", width: 30 }, { header: "Details", key: "text", width: 60 }, { header: "By", key: "by", width: 24 },
     ],
     (report.activity ?? []).map((line) => ({ ...line, on: displayDate(line.on), what: ACTIVITY[line.kind] ?? line.kind })),
@@ -307,7 +334,7 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
   sheet(
     "Assessments",
     [
-      { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Assessment", key: "ref", width: 16 }, { header: "Assessed", key: "assessed", width: 18 },
+      { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Assessment", key: "ref", width: 16 }, { header: "Assessed", key: "assessed", width: 18 },
       { header: "By", key: "assessor", width: 22 }, { header: "Condition", key: "condition", width: 50 }, { header: "Issue types", key: "types", width: 34 }, { header: "Actions needed", key: "actions", width: 34 },
       { header: "Recommendation", key: "recommendation", width: 22 }, { header: "Notes", key: "notes", width: 44 }, { header: "Attachments", key: "attachments", width: 12, numeric: true }, { header: "Caution", key: "caution", width: 44 },
     ],
@@ -328,18 +355,26 @@ export async function reportToExcel(meta: RevisionMeta, report: WeekReport): Pro
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 
+/** The application's own green. */
+const GREEN = "#066a22";
+
 export type Column = { header: string; width: number; right?: boolean };
 export type PdfTools = {
   doc: InstanceType<typeof PDFDocument>;
   left: number;
   width: number;
+  /** The band across the top of the first page: what this is, and what it covers. */
+  banner: (title: string, covers: string) => void;
+  /** The figures that matter most, side by side. */
+  figures: (entries: { label: string; value: string; note?: string }[]) => void;
   heading: (text: string) => void;
   line: (label: string, value: string) => void;
   table: (columns: Column[], data: string[][], empty: string) => void;
 };
 
 /** An A4 document with shared heading, line and table helpers, and a footer with the page number on every page. */
-export function pdfDocument(title: string, footer: string, body: (tools: PdfTools) => void): Promise<Buffer> {
+export async function pdfDocument(title: string, footer: string, body: (tools: PdfTools) => void): Promise<Buffer> {
+  const { default: PDFDocument } = await import("pdfkit");
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: title, Author: "AssetFlow" } });
     const chunks: Buffer[] = [];
@@ -350,9 +385,33 @@ export function pdfDocument(title: string, footer: string, body: (tools: PdfTool
     const left = doc.page.margins.left;
     const width = doc.page.width - left - doc.page.margins.right;
     const bottom = () => doc.page.height - doc.page.margins.bottom - 20;
+    const banner = (text: string, covers: string) => {
+      doc.font("Helvetica").fontSize(10);
+      const height = 62 + doc.heightOfString(covers, { width });
+      doc.rect(0, 0, doc.page.width, height).fill(GREEN);
+      doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(20).text(text, left, 24, { width });
+      doc.font("Helvetica").fontSize(10).text(covers, left, 50, { width });
+      doc.fillColor("#000000").fontSize(9);
+      doc.y = height + 14;
+    };
+    const figures = (entries: { label: string; value: string; note?: string }[]) => {
+      const gap = 8, box = (width - gap * (entries.length - 1)) / entries.length, top = doc.y + 4;
+      const note = (text?: string) => (text ? doc.font("Helvetica").fontSize(8).heightOfString(text, { width: box - 16 }) : 0);
+      const height = 46 + Math.max(...entries.map((entry) => note(entry.note)));
+      entries.forEach((entry, index) => {
+        const x = left + index * (box + gap);
+        doc.roundedRect(x, top, box, height, 4).fill("#e8f7ed");
+        doc.fillColor("#5a615c").font("Helvetica").fontSize(8).text(entry.label, x + 8, top + 8, { width: box - 16, lineBreak: false });
+        doc.fillColor(GREEN).font("Helvetica-Bold").fontSize(16).text(entry.value, x + 8, top + 19, { width: box - 16, lineBreak: false });
+        if (entry.note) doc.fillColor("#5a615c").font("Helvetica").fontSize(8).text(entry.note, x + 8, top + 38, { width: box - 16 });
+      });
+      doc.fillColor("#000000").font("Helvetica").fontSize(9);
+      doc.x = left;
+      doc.y = top + height + 8;
+    };
     const heading = (text: string) => {
       if (doc.y > bottom() - 60) doc.addPage();
-      doc.moveDown(0.8).font("Helvetica-Bold").fontSize(13).text(text, left, doc.y, { width }).moveDown(0.3).font("Helvetica").fontSize(9);
+      doc.moveDown(0.8).fillColor(GREEN).font("Helvetica-Bold").fontSize(13).text(text, left, doc.y, { width }).fillColor("#000000").moveDown(0.3).font("Helvetica").fontSize(9);
     };
     const line = (label: string, value: string) => {
       doc.font("Helvetica-Bold").text(`${label}: `, left, doc.y, { continued: true, width }).font("Helvetica").text(value);
@@ -375,11 +434,12 @@ export function pdfDocument(title: string, footer: string, body: (tools: PdfTool
         }
         const top = doc.y;
         let x = left;
+        if (bold) doc.rect(left, top, width, height).fill("#e4ebe6").fillColor("#000000");
         cells.forEach((cell, index) => {
           doc.text(cell || "", x + 3, top + 3, { width: widths[index]! - 6, align: columns[index]!.right ? "right" : "left" });
           x += widths[index]!;
         });
-        doc.moveTo(left, top + height).lineTo(left + width, top + height).lineWidth(bold ? 1 : 0.3).strokeColor("#888888").stroke();
+        doc.moveTo(left, top + height).lineTo(left + width, top + height).lineWidth(bold ? 1 : 0.3).strokeColor(bold ? GREEN : "#b8c0ba").stroke();
         doc.y = top + height;
       };
       draw(columns.map((column) => column.header), true);
@@ -387,7 +447,7 @@ export function pdfDocument(title: string, footer: string, body: (tools: PdfTool
       doc.font("Helvetica").fontSize(9);
     };
 
-    body({ doc, left, width, heading, line, table });
+    body({ doc, left, width, banner, figures, heading, line, table });
 
     // Footer on every page: what this is, and the page number.
     const pages = doc.bufferedPageRange();
@@ -404,28 +464,31 @@ export function pdfDocument(title: string, footer: string, body: (tools: PdfTool
 }
 
 export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buffer> {
-  return pdfDocument(`${meta.ref} weekly report`, `${meta.ref}, revision ${meta.revision}. As submitted ${displayDate(meta.submittedAt, true)}.`, ({ doc, left, width, heading, line, table }) => {
-    doc.font("Helvetica-Bold").fontSize(18).text("Weekly report", left, doc.y, { width });
-    doc.font("Helvetica").fontSize(11).text(`${meta.ref}   ${meta.lab}   Week ending ${displayDate(meta.weekEnding)}   Revision ${meta.revision}`, { width });
-    doc.fontSize(9).moveDown(0.4);
+  return pdfDocument(`${meta.ref} weekly report`, `${meta.ref}, revision ${meta.revision}. As submitted ${displayDate(meta.submittedAt, true)}.`, ({ doc, left, width, banner, figures, heading, line, table }) => {
+    const a = report.availability;
+    banner("Weekly report", `${meta.lab}   |   Week ending ${displayDate(meta.weekEnding)}   |   ${meta.ref}, revision ${meta.revision}`);
     line("Submitted", `${meta.submittedBy}, ${displayDate(meta.submittedAt, true)}`);
     line("Review", reviewLine(meta));
 
+    figures([
+      { label: "Availability", value: a.percent === null ? "No figure" : `${a.percent}%`, note: `${a.workingUnits} of ${a.eligibleUnits} units present and working` },
+      { label: "Checked this week", value: `${a.checkedUnits} of ${a.eligibleUnits}`, note: `${a.carriedUnits ? `${a.carriedUnits} carried over, ` : ""}${a.unknownUnits} not checked` },
+      { label: "Open issues", value: String(report.issues.length) },
+      { label: "Open work orders", value: String(report.workOrders.length), note: `${report.workOrders.filter((order) => order.overdue).length} overdue` },
+    ]);
+
     heading("Summary");
-    const a = report.availability;
     line("Status", STATUS[report.summary.status] ?? report.summary.status);
     doc.text(report.summary.headline, left, doc.y, { width });
     for (const entry of report.summary.attention) doc.text(`•  ${entry}`, left + 8, doc.y, { width: width - 8 });
     doc.moveDown(0.3);
-    line("Availability", a.percent === null ? "Not available" : `${a.percent}% (${a.workingUnits} of ${a.eligibleUnits} units present and working)`);
-    line("Checked this week", `${a.checkedUnits} of ${a.eligibleUnits} units; ${a.carriedUnits ? `${a.carriedUnits} carried over, not re-checked; ` : ""}${a.unknownUnits} not checked`);
     doc.fillColor("#555555").text(AVAILABILITY_RULE, left, doc.y, { width }).fillColor("#000000");
 
     heading("Equipment and tools");
     table(
-      [{ header: "Tag", width: 14 }, { header: "Item", width: 24 }, { header: "Units", width: 7, right: true }, { header: "Presence", width: 12 }, { header: "Condition", width: 14 }, { header: "Fault or note", width: 24 }, { header: "Checked", width: 18 }],
+      [{ header: "Asset ID", width: 14 }, { header: "Item", width: 24 }, { header: "Units", width: 10, right: true }, { header: "Presence", width: 12 }, { header: "Condition", width: 14 }, { header: "Fault or note", width: 24 }, { header: "Checked", width: 18 }],
       findings(report).map((f) => [f.tag, f.name, f.units ? `${f.units} of ${f.registered}` : String(f.registered), f.presence, f.condition, f.note, f.checked ? `${f.checked}, ${f.by}` : ""]),
-      "Nothing to inspect in this lab.",
+      "Nothing to inspect at this site.",
     );
 
     if (report.assessments) {
@@ -463,11 +526,15 @@ export function reportToPdf(meta: RevisionMeta, report: WeekReport): Promise<Buf
       "No open work orders.",
     );
 
+    if (report.inspectionNotes) {
+      heading("Inspection notes");
+      doc.text(report.inspectionNotes, left, doc.y, { width });
+    }
     heading(report.checklist ? `Checklist: ${report.checklist.name}, version ${report.checklist.version}` : "Checklist");
     table(
       [{ header: "Check", width: 46 }, { header: "Result", width: 14 }, { header: "Note", width: 40 }],
       (report.checklist?.items ?? []).map((item) => [item.text, item.result ? RESULT[item.result]! : "Not answered", item.note ?? ""]),
-      "No checklist is set up for this lab.",
+      "No checklist is set up for this site.",
     );
 
   });

@@ -1,5 +1,5 @@
 /**
- * The host's generated passwords, kept with Windows DPAPI in two files:
+ * The host's generated passwords, kept with Windows DPAPI or private Linux permissions in two files:
  *
  *   secrets/admin.bin   the database superuser's and the schema owner's passwords. Used by set-up, migration,
  *                       backup and restore. Readable by administrators and the system only.
@@ -7,36 +7,22 @@
  *                       Also readable by the application's service account.
  *
  * DPAPI's machine scope means a copy of either file is useless on another computer. It does NOT keep a file
- * from another account on this computer: that is what the folder permissions are for, which is why they are
- * set and verified before a file is written (see acl.ts and init in cli.ts).
+ * from another account on this computer: that is what the folder permissions are for. `init` in cli.ts sets them
+ * on both folders with acl.ts (inheritance off; this user, SYSTEM and Administrators only) and checks them before
+ * any file is written.
  */
-import { execFileSync } from "node:child_process";
+import { secretStore } from "./platform";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { existsSync } from "node:fs";
 import { paths } from "./config";
 
 export type AdminSecrets = { superPassword: string; ownerPassword: string };
 export type AppSecrets = { appPassword: string };
 export type Secrets = AdminSecrets & AppSecrets;
 
-const powershell = (script: string, input: string): string =>
-  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { input, encoding: "utf8", windowsHide: true, maxBuffer: 1024 * 1024 }).trim();
-
-// What is piped in and out is base64, so no secret is ever on a command line.
-const PROTECT = `Add-Type -AssemblyName System.Security; $plain=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($plain, [Text.Encoding]::UTF8.GetBytes('AssetManagement.v1'), 'LocalMachine'))`;
-const UNPROTECT = `Add-Type -AssemblyName System.Security; $sealed=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($sealed, [Text.Encoding]::UTF8.GetBytes('AssetManagement.v1'), 'LocalMachine'))`;
-
 export const newSecret = () => randomBytes(24).toString("base64url");
 
-function seal(file: string, value: unknown) {
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, Buffer.from(powershell(PROTECT, Buffer.from(JSON.stringify(value), "utf8").toString("base64")), "base64"), { flag: "wx" }); // never written over
-}
-function open<T>(file: string, what: string): T {
-  if (!existsSync(file)) throw new Error(`This host has not been set up: ${what} are missing.`);
-  return JSON.parse(Buffer.from(powershell(UNPROTECT, readFileSync(file).toString("base64")), "base64").toString("utf8")) as T;
-}
+const { seal, open } = secretStore();
 
 /** Creates the passwords if this host has none. Existing ones are never replaced. Call only after the folders have been restricted. */
 export function createSecrets(root?: string): boolean {

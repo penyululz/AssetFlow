@@ -7,7 +7,7 @@ export type ErrorBody = { error: string; code: string; refId: string | null; iss
 /** An error the user can understand and act on. Anything else is treated as a server fault. */
 export class AppError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 423 | 429,
+    readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 423 | 503,
     readonly code: string,
     message: string,
     readonly issues: Issue[] = [],
@@ -19,8 +19,11 @@ export class AppError extends Error {
 
 export const validation = (issues: Issue[]) =>
   new AppError(400, "VALIDATION", issues.length === 1 ? issues[0]!.message : "Some details need attention.", issues);
-export const sessionExpired = () => new AppError(401, "SESSION", "Please sign in again. Your unsaved entries are kept.");
 export const forbidden = (message: string, code = "FORBIDDEN") => new AppError(403, code, message);
+/** No live session. Says nothing about why: unknown, ended, expired or suspended all look the same. */
+/** The same answer for everything that is not offered on the internet address. */
+export const privateOnly = () => forbidden("Connect on the workplace network to do this.", "PRIVATE_ONLY");
+export const signedOut = () => new AppError(401, "SIGNED_OUT", "Sign in to continue.");
 export const notFound = (message: string) => new AppError(404, "NOT_FOUND", message);
 export const conflict = (code: string, message: string, issues: Issue[] = []) => new AppError(409, code, message, issues);
 

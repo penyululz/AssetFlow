@@ -1,0 +1,2 @@
+ALTER TABLE "checkouts" ADD COLUMN "included" text;--> statement-breakpoint
+ALTER TABLE "checkouts" ADD CONSTRAINT "checkouts_included_ck" CHECK ("checkouts"."included" is null or char_length("checkouts"."included") between 1 and 500);

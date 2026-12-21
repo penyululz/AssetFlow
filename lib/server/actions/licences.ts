@@ -3,7 +3,6 @@ import { lockChain, partsGuard } from "../guards";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { isDate, todayIn } from "@/lib/domain/weeks";
-import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
@@ -116,7 +115,6 @@ export function parseLicenceCreate(payload: unknown): LicenceCreateInput {
 }
 
 export async function runLicenceCreate(tx: Tx, actor: Actor, input: LicenceCreateInput) {
-  await requireLabWrite(tx, actor, input.labId);
   const lab = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${input.labId}`))[0];
   if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a site that is in use." }]);
   const created = rows<{ id: string }>(
@@ -138,7 +136,6 @@ async function lockLicence(tx: Tx, actor: Actor, id: string, expectedVersion?: n
     await tx.execute(sql`select id, lab_id, seats, version, archived_at is not null as archived, to_char(expiry_date, 'YYYY-MM-DD') as expiry from licences where id = ${id} for update`),
   )[0];
   if (!found) throw notFound("That licence no longer exists.");
-  await requireLabWrite(tx, actor, found.lab_id);
   if (expectedVersion !== undefined && found.version !== expectedVersion) throw stale();
   const used = rows<{ n: number }>(await tx.execute(sql`select count(*)::int as n from licence_seats where licence_id = ${id} and released_at is null`))[0]!.n;
   return { ...found, used };
@@ -183,6 +180,33 @@ export function parseLicenceRef(payload: unknown): LicenceRefInput {
   return { id: source.id as string, expectedVersion: source.expectedVersion as number };
 }
 
+/** Renewal deliberately leaves keys, financial details and classifications unchanged. */
+export function parseLicenceRenew(payload:unknown){
+  const ref=parseLicenceRef(payload);
+  const {seats,expiryDate}=payload as Record<string,unknown>;
+  if(!isDate(expiryDate))throw validation([{path:"expiryDate",message:"Choose a new expiry date."}]);
+  if(typeof seats!=="number"||!Number.isInteger(seats)||seats<1||seats>1_000_000){
+    throw validation([{path:"seats",message:"Enter a whole number of seats from 1 to 1,000,000."}]);
+  }
+  return {...ref,seats,expiryDate};
+}
+
+export async function runLicenceRenew(tx:Tx,actor:Actor,input:ReturnType<typeof parseLicenceRenew>){
+  const existing=await lockLicence(tx,actor,input.id,input.expectedVersion);
+  if(existing.archived)throw conflict("ARCHIVED","Restore this licence before renewing it.");
+  if(input.seats<existing.used)throw conflict("SEATS_IN_USE",existing.used+" seats are in use. Release seats before reducing the count.");
+  const start=rows<{date:string|null}>(await tx.execute(sql`
+    select to_char(start_date,'YYYY-MM-DD') as date from licences where id=${input.id}`))[0]!.date;
+  if((existing.expiry&&input.expiryDate<=existing.expiry)||(start&&input.expiryDate<start)){
+    throw validation([{path:"expiryDate",message:"Renewals must extend the current expiry and cannot end before the start date."}]);
+  }
+  await tx.execute(sql`update licences set seats=${input.seats},expiry_date=${input.expiryDate} where id=${input.id}`);
+  await audit(tx,actor,"licence.renew",input.id,existing.lab_id,{
+    previousExpiry:existing.expiry,expiryDate:input.expiryDate,previousSeats:existing.seats,seats:input.seats,
+  });
+  return getLicence(tx,actor,input.id);
+}
+
 const setArchived = (archived: boolean) => async (tx: Tx, actor: Actor, input: LicenceRefInput) => {
   const licence = await lockLicence(tx, actor, input.id, input.expectedVersion);
   if (archived && licence.used > 0) throw conflict("SEATS_IN_USE", `${licence.used} seats are in use. Release them before archiving the licence.`);
@@ -197,21 +221,21 @@ export const runLicenceRestore = setArchived(false);
 
 // ---- seat.assign / seat.release ---------------------------------------------
 
-export type SeatAssignInput = { licenceId: string; holderKind: "user" | "person" | "item"; userId: string | null; itemId: string | null; holderName: string | null; note: string | null };
+export type SeatAssignInput = { licenceId: string; holderKind: "person" | "item"; itemId: string | null; holderName: string | null; note: string | null };
 export function parseSeatAssign(payload: unknown): SeatAssignInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: FieldIssue[] = [];
   const kind = source.holderKind;
   const name = text(source.holderName, 120);
   if (!isUuid(source.licenceId)) issues.push({ path: "licenceId", message: "That licence no longer exists." });
-  if (kind !== "user" && kind !== "person" && kind !== "item") issues.push({ path: "holderKind", message: "Choose who or what the seat is for." });
-  if (kind === "user" && !isUuid(source.userId)) issues.push({ path: "userId", message: "Choose the person from the list." });
+  // A person named in words, or equipment. (Older seats may name a former staff account; new ones never do.)
+  if (kind !== "person" && kind !== "item") issues.push({ path: "holderKind", message: "Choose who or what the seat is for." });
   if (kind === "item" && !isUuid(source.itemId)) issues.push({ path: "itemId", message: "Choose the equipment." });
   if (kind === "person" && !name) issues.push({ path: "holderName", message: "Enter the person's name." });
   if (issues.length) throw validation(issues);
   return {
     licenceId: source.licenceId as string, holderKind: kind as SeatAssignInput["holderKind"],
-    userId: kind === "user" ? (source.userId as string) : null, itemId: kind === "item" ? (source.itemId as string) : null,
+    itemId: kind === "item" ? (source.itemId as string) : null,
     holderName: kind === "person" ? name : null, note: text(source.note),
   };
 }
@@ -238,11 +262,6 @@ export async function runSeatAssign(tx: Tx, actor: Actor, input: SeatAssignInput
   }
 
   let holderName = input.holderName;
-  if (input.userId) {
-    const user = rows<{ name: string; active: boolean }>(await tx.execute(sql`select name, active from users where id = ${input.userId}`))[0];
-    if (!user?.active) throw validation([{ path: "userId", message: "Choose a person who can sign in." }]);
-    holderName = user.name;
-  }
   if (input.itemId) {
     const item = rows<{ name: string; lab_id: string; kind: string; usable: boolean }>(
       await tx.execute(sql`
@@ -256,13 +275,13 @@ export async function runSeatAssign(tx: Tx, actor: Actor, input: SeatAssignInput
   const taken = rows<{ id: string }>(
     await tx.execute(sql`
       select id from licence_seats where licence_id = ${licence.id} and released_at is null
-        and ((${input.userId}::uuid is not null and user_id = ${input.userId}) or (${input.itemId}::uuid is not null and item_id = ${input.itemId}))`),
+        and ${input.itemId}::uuid is not null and item_id = ${input.itemId}`),
   )[0];
-  if (taken) throw conflict("ALREADY_HAS_SEAT", `${holderName} already has a seat of this licence.`, [{ path: input.userId ? "userId" : "itemId", message: "Already has a seat." }]);
+  if (taken) throw conflict("ALREADY_HAS_SEAT", `${holderName} already has a seat of this licence.`, [{ path: "itemId", message: "Already has a seat." }]);
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into licence_seats (licence_id, holder_kind, user_id, item_id, holder_name, note, assigned_by)
-      values (${licence.id}, ${input.holderKind}, ${input.userId}, ${input.itemId}, ${holderName}, ${input.note}, ${actor.id}) returning id`),
+      insert into licence_seats (licence_id, holder_kind, item_id, holder_name, note, assigned_by)
+      values (${licence.id}, ${input.holderKind}, ${input.itemId}, ${holderName}, ${input.note}, ${actor.id}) returning id`),
   )[0]!;
   await audit(tx, actor, "seat.assign", licence.id, licence.lab_id, { seatId: created.id, holder: holderName, kind: input.holderKind });
   return getLicence(tx, actor, licence.id);

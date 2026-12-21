@@ -1,5 +1,5 @@
 /**
- * The time zone that dates and reporting weeks are counted in. An administrator sets it under Settings
+ * The time zone that dates and reporting weeks are counted in. It is set under Settings
  * (owner, 14 Dec 2026); until then, and for anything that cannot be read, it is Malaysia time.
  *
  * One value per program: the server loads it from the settings, and each screen takes it from the settings it

@@ -1,12 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write, type Issue } from "@/lib/client/api";
 import type { LabRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
-import { useShell } from "./AppShell";
+import { useManagement } from "./AppShell";
 import { DeleteDialog } from "./DeleteDialog";
+import { WorkspaceHelp } from "./WorkspaceNav";
+import { FlowHeading, Glyph } from "./FlowUI";
+import { useWorkspaceWrite } from "./WorkspaceData";
+import { Button, Field } from "./WorkspaceUI";
 import { Icon } from "./Icon";
 
 const failureText = (error: unknown) =>
@@ -14,9 +18,39 @@ const failureText = (error: unknown) =>
 
 type LabResult = { lab: Pick<LabRow, "id" | "code" | "name" | "location" | "capacity" | "version" | "archived"> };
 
-export function LabsScreen() {
-  const shell = useShell();
-  const isAdmin = shell.user.role === "administrator";
+function NewSite({site, cancel, saved}: {site:string; cancel:()=>void; saved:(result:LabResult)=>void}) {
+  const help = useContext(WorkspaceHelp);
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [firstRoom, setRoom] = useState("");
+  const {busy, feedback, save} = useWorkspaceWrite<{lab:Pick<LabRow,"id"|"name"|"code">}>();
+  return <div className="af-wizard af-new-site">
+    <FlowHeading title="Create a site" kicker={"Assets  /  "+site} subtitle="Site directory"/>
+    <div className="af-panels">
+      <form className="af-panel" onSubmit={e=>{
+        e.preventDefault();
+        if(!busy)save("lab.create",{name,code,firstRoom},({lab})=>saved({lab:{...lab,location:null,capacity:null,version:1,archived:false}}));
+      }}>
+        <h2>Create a site</h2>
+        <Field label="Site name" required maxLength={80} disabled={busy} value={name} onChange={e=>setName(e.target.value)}/>
+        <Field label="Short code" maxLength={8} placeholder="Automatic" disabled={busy} value={code} onChange={e=>setCode(e.target.value)}/>
+        <Field label="First room" maxLength={80} placeholder="Optional" disabled={busy} value={firstRoom} onChange={e=>setRoom(e.target.value)}/>
+        {feedback}
+        <div className="ws-row">
+          <button type="submit" className="ws-action ws-primary" disabled={busy}>Create site</button>
+          <Button disabled={busy} onClick={()=>{if(!(name||code||firstRoom)||window.confirm("Discard this site?"))cancel();}}>Cancel</Button>
+        </div>
+      </form>
+      <aside className="af-panel"><Glyph name="info"/><h2>Good to know</h2>
+        <p>The short code prefixes new tags. Additional rooms, stores and cabinets can be added later.</p>
+        <button type="button" className="af-text af-wide" onClick={help}>Help centre</button>
+      </aside>
+    </div>
+  </div>;
+}
+
+export function LabsScreen({site}: {site?:string} = {}) {
+  const shell = useManagement();
   const [labs, setLabs] = useState<LabRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -36,15 +70,15 @@ export function LabsScreen() {
   useEffect(() => void load(), [load]);
   // Arriving from the Create menu opens the form straight away.
   useEffect(() => {
-    if (isAdmin && new URLSearchParams(window.location.search).get("new") === "1") setAdding(true);
-  }, [isAdmin]);
+    if (new URLSearchParams(window.location.search).get("new") === "1") setAdding(true);
+  }, []);
 
   const apply = (result: LabResult) => {
     setLabs((current) => {
       const list = current ?? [];
       const merged = list.some((lab) => lab.id === result.lab.id)
         ? list.map((lab) => (lab.id === result.lab.id ? { ...lab, ...result.lab } : lab))
-        : [...list, { ...result.lab, itemCount: 0, technicians: [] }];
+        : [...list, { ...result.lab, itemCount: 0 }];
       return merged;
     });
     if (result.lab.archived) shell.removeLab(result.lab.id);
@@ -53,12 +87,12 @@ export function LabsScreen() {
 
   async function setArchived(lab: LabRow, archived: boolean, viaUndo = false) {
     try {
-      const result = await write<LabResult>(archived ? "lab.archive" : "lab.restore", { id: lab.id }, newRequestId());
+      const result = await write<LabResult>(archived ? "lab.archive" : "lab.restore", { id: lab.id, expectedVersion:lab.version }, newRequestId());
       apply(result);
       if (viaUndo) return;
       shell.toast(
         archived
-          ? { message: `Archived ${lab.name}. Its items and history are kept.`, actionLabel: "Undo", onAction: () => void setArchived(lab, false, true) }
+          ? { message: `Archived ${lab.name}. Its items and history are kept.`, actionLabel: "Undo", onAction: () => void setArchived({...lab,...result.lab}, false, true) }
           : { message: `Restored ${lab.name}.` },
       );
     } catch (error) {
@@ -66,18 +100,29 @@ export function LabsScreen() {
     }
   }
 
+  if (shell.hosted && adding) {
+    const close = () => {
+      const url = new URL(location.href);
+      url.searchParams.delete("new");
+      history.replaceState(history.state,"",url);
+      setAdding(false);
+    };
+    return <NewSite site={site??"All sites"} cancel={close} saved={result=>{
+      apply(result);
+      close();
+      shell.toast({message:`Created ${result.lab.name} with code ${result.lab.code}.`});
+    }}/>;
+  }
   return (
     <div className="stack-lg">
       <header className="page-head">
         <div>
-          <h1>{shell.user.role === "technician" ? "My Sites" : "Sites"}</h1>
-          <p className="muted">{isAdmin ? "Create sites, set their details and see who works in them." : "The sites you work in."}</p>
+          <h1>Sites</h1>
+          <p className="muted">Create sites and set their details.</p>
         </div>
-        {isAdmin && (
-          <button type="button" className="button primary" onClick={() => setAdding(true)} aria-expanded={adding}>
-            <Icon name="plus" /> Add site
-          </button>
-        )}
+        <button type="button" className="button primary" onClick={() => setAdding(true)} aria-expanded={adding}>
+          <Icon name="plus" /> Add site
+        </button>
       </header>
 
       {loadError && (
@@ -103,11 +148,11 @@ export function LabsScreen() {
 
       {labs === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading sites" />
-      ) : labs.length === 0 ? (
+      ) : loadError && labs.length === 0 ? null : labs.length === 0 ? (
         <div className="empty">
           <Icon name="flask" size={32} />
-          <p>{isAdmin ? "No sites yet." : `You have no site assigned. ${shell.summary.administrators.join(", ") || "An administrator"} can assign you.`}</p>
-          {isAdmin && !adding && (
+          <p>No sites yet.</p>
+          {!adding && (
             <button type="button" className="button primary" onClick={() => setAdding(true)}>
               Create your first site
             </button>
@@ -147,42 +192,37 @@ export function LabsScreen() {
                       <dt>Items</dt>
                       <dd>{lab.itemCount}</dd>
                     </div>
-                    <div>
-                      <dt>Technicians</dt>
-                      <dd className={lab.technicians.length ? undefined : "muted"}>{lab.technicians.join(", ") || "None assigned"}</dd>
-                    </div>
                   </dl>
                   <div className="actions">
-                    {!lab.archived && (
+                    {!shell.hosted && !lab.archived && (
                       <>
                         <Link className="button small primary" href={`/labs/${lab.id}/week/${fridayOnOrAfter(todayIn())}`} aria-label={`Weekly inspection of ${lab.name}`}>
                           <Icon name="check" size={16} /> Weekly inspection
                         </Link>
                         <Link className="button small" href={`/inventory?lab=${lab.id}`}>
-                          <Icon name="box" size={16} /> Open inventory
+                          <Icon name="box" size={16} /> Open assets
                         </Link>
                       </>
                     )}
-                    {isAdmin && !lab.archived && (
+                    {!lab.archived && (
                       <button type="button" className="button small" onClick={() => setEditing(lab.id)} aria-label={`Edit ${lab.name}`}>
                         <Icon name="pencil" size={16} /> Edit
                       </button>
                     )}
-                    {isAdmin &&
-                      (lab.archived ? (
-                        <>
-                          <button type="button" className="button small" onClick={() => void setArchived(lab, false)} aria-label={`Restore ${lab.name}`}>
-                            <Icon name="undo" size={16} /> Restore
-                          </button>
-                          <button type="button" className="button small danger" onClick={() => setDeleting(lab)} aria-label={`Delete ${lab.name}`}>
-                            <Icon name="trash" size={16} /> Delete
-                          </button>
-                        </>
-                      ) : (
-                        <button type="button" className="button small" onClick={() => void setArchived(lab, true)} aria-label={`Archive ${lab.name}`}>
-                          <Icon name="archive" size={16} /> Archive
+                    {lab.archived ? (
+                      <>
+                        <button type="button" className="button small" onClick={() => void setArchived(lab, false)} aria-label={`Restore ${lab.name}`}>
+                          <Icon name="undo" size={16} /> Restore
                         </button>
-                      ))}
+                        {!shell.hosted && <button type="button" className="button small danger" onClick={() => setDeleting(lab)} aria-label={`Delete ${lab.name}`}>
+                          <Icon name="trash" size={16} /> Delete
+                        </button>}
+                      </>
+                    ) : (
+                      <button type="button" className="button small" onClick={() => void setArchived(lab, true)} aria-label={`Archive ${lab.name}`}>
+                        <Icon name="archive" size={16} /> Archive
+                      </button>
+                    )}
                   </div>
                 </>
               )}

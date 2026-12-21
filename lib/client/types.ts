@@ -1,10 +1,9 @@
 // Shapes the browser receives. Type-only imports keep server code out of the client bundle.
-export type { Actor, Role } from "@/lib/server/auth";
-export type { LabRef } from "@/lib/server/access";
+export type { Actor } from "@/lib/server/auth";
+export type { LabRef } from "@/lib/server/labs";
 export type { ItemRow, InventoryPage, ItemDetail, Duplicate, Sort } from "@/lib/server/inventory";
 export type { LabRow } from "@/lib/server/labs";
 export type { HomeSummary } from "@/lib/server/home";
-export type { UserRow } from "@/lib/server/users";
 export type { ChangePage } from "@/lib/server/changes";
 export type { Kind } from "@/lib/domain/tags";
 export type { TransferOrder, TransferLine } from "@/lib/server/transfers";
@@ -17,6 +16,6 @@ export type { ActivityLine } from "@/lib/server/asof";
 export type { Assessment, AssessmentGroup } from "@/lib/server/assessments";
 export type { Checkout, CheckoutRequest } from "@/lib/server/checkouts";
 export type { Licence, Seat } from "@/lib/server/licences";
+export type { Supplier } from "@/lib/server/suppliers";
 export type { Purchase } from "@/lib/server/purchases";
 export type { PeriodReport, PeriodWeek } from "@/lib/server/period";
-export type { Ticket, TicketComment, TicketEvent, TicketFile, TicketLink, TicketOptions, TicketStatus, TicketView } from "@/lib/server/tickets";

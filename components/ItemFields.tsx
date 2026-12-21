@@ -7,7 +7,9 @@ import { looksLikeComputer, showsItFields } from "@/lib/client/item-kind";
 import { useClassification } from "@/lib/client/reference";
 import type { Duplicate } from "@/lib/client/types";
 import { Icon } from "./Icon";
+import { PersonOptions } from "./ItemPersonPanel";
 import { PlaceField, RequiredMark } from "./PlaceField";
+import { usePeople } from "./PeopleScreen";
 
 export const SPEC_FIELDS: [string, string][] = [
   ["cpu", "Processor"],
@@ -23,8 +25,11 @@ export const SPEC_FIELDS: [string, string][] = [
 export type DetailValues = {
   tag: string;
   location: string;
+  brand: string;
   model: string;
   serial: string;
+  /** The institution's own number for the item; empty means none. */
+  assetNumber: string;
   purchaseDate: string;
   notes: string;
   teachingUse: string;
@@ -38,10 +43,12 @@ export type DetailValues = {
   custom: Record<string, string>;
   /** The place in the site where it is kept; empty means not recorded. */
   placeId: string;
+  /** The person in charge; empty means no one. */
+  personId: string;
 };
 
 export const emptyDetails = (): DetailValues => ({
-  tag: "", location: "", model: "", serial: "", purchaseDate: "", notes: "", teachingUse: "", coreRole: "", ipAddress: "", anydeskId: "", specs: {}, productTypeId: "", custom: {}, placeId: "",
+  tag: "", location: "", brand: "", model: "", serial: "", assetNumber: "", purchaseDate: "", notes: "", teachingUse: "", coreRole: "", ipAddress: "", anydeskId: "", specs: {}, productTypeId: "", custom: {}, placeId: "", personId: "",
 });
 
 
@@ -110,6 +117,34 @@ export function TextField(props: {
 }
 
 /**
+ * Who is in charge of the item, chosen from the people in charge, for Add item, Edit item and Add multiple.
+ * Only active people are offered; the item's own person stays listed, marked inactive, if they have since been made inactive.
+ */
+export function PersonField({ value, onChange, fieldId, error, current }: { value: string; onChange: (personId: string) => void; fieldId: (path: string) => string; error?: string; current?: { id: string; name: string; active: boolean } | null }) {
+  const { people } = usePeople();
+  const id = fieldId("personId");
+  return (
+    <div className="field">
+      <label className="label" htmlFor={id}>
+        Person in charge (optional)
+      </label>
+      <select id={id} value={value} onChange={(event) => onChange(event.target.value)} disabled={!people} aria-invalid={Boolean(error)} aria-describedby={[`${id}-hint`, error ? `${id}-error` : null].filter(Boolean).join(" ")}>
+        <PersonOptions people={people ?? []} current={current ?? null} />
+      </select>
+      <span className="hint" id={`${id}-hint`}>
+        <Link href="/people">Manage people in charge</Link>
+      </span>
+      {error && (
+        <span className="field-error" id={`${id}-error`}>
+          <Icon name="warning" size={16} />
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
  * What the item is and where it is kept: product type, its custom fields, the place and the spot within it.
  * Shared by Add item, Edit item and Add multiple. Add item and Add multiple require the type and the place.
  */
@@ -154,6 +189,7 @@ export function OptionalFields({
   kind,
   name,
   tagHint,
+  currentPerson,
 }: {
   values: DetailValues;
   onChange: (patch: Partial<DetailValues>) => void;
@@ -164,6 +200,8 @@ export function OptionalFields({
   kind: string;
   name: string;
   tagHint: string;
+  /** The item's person in charge as saved, so they stay listed after being made inactive. */
+  currentPerson?: { id: string; name: string; active: boolean } | null;
 }) {
   const classification = useClassification();
   const [duplicates, setDuplicates] = useState<Duplicate[]>([]);
@@ -202,8 +240,12 @@ export function OptionalFields({
   return (
     <div className="stack">
       <TextField id={fieldId("tag")} label="Tag" hint={tagHint} mono value={values.tag} onChange={(tag) => onChange({ tag })} error={issueFor("tag")} />
+      <TextField id={fieldId("brand")} label="Brand" value={values.brand} onChange={(brand) => onChange({ brand })} error={issueFor("brand")} />
       <TextField id={fieldId("model")} label="Model" value={values.model} onChange={(model) => onChange({ model })} error={issueFor("model")} />
       <TextField id={fieldId("serial")} label="Serial number" value={values.serial} onChange={(next) => onChange({ serial: next })} error={issueFor("serial")} notice={notice("serial")} />
+      <TextField id={fieldId("assetNumber")} label="Asset number (optional)" hint="Your organisation's own number, for example TTC-ICT-001. Capitals and spaces do not matter." mono value={values.assetNumber} onChange={(assetNumber) => onChange({ assetNumber })} error={issueFor("assetNumber")} />
+      {/* A supply is counted, not looked after by a person. */}
+      {kind !== "supply" && <PersonField value={values.personId} onChange={(personId) => onChange({ personId })} fieldId={fieldId} error={issueFor("personId")} current={currentPerson} />}
       <TextField id={fieldId("purchaseDate")} label="Purchase date" type="date" value={values.purchaseDate} onChange={(purchaseDate) => onChange({ purchaseDate })} error={issueFor("purchaseDate")} />
       {itFields && (
         <>
@@ -211,8 +253,8 @@ export function OptionalFields({
           <TextField id={fieldId("anydeskId")} label="AnyDesk ID" hint="The number shown in AnyDesk on that computer." value={values.anydeskId} onChange={(next) => onChange({ anydeskId: next })} error={issueFor("anydeskId")} notice={notice("anydeskId")} />
         </>
       )}
-      <TextField id={fieldId("teachingUse")} label="Teaching use" hint="For example staff training sessions." value={values.teachingUse} onChange={(teachingUse) => onChange({ teachingUse })} error={issueFor("teachingUse")} />
-      <TextField id={fieldId("coreRole")} label="Core-system role" hint="For example network switch, UPS or file server." value={values.coreRole} onChange={(coreRole) => onChange({ coreRole })} error={issueFor("coreRole")} />
+      <TextField id={fieldId("teachingUse")} label="Used for" hint="For example staff training, deliveries or site work." value={values.teachingUse} onChange={(teachingUse) => onChange({ teachingUse })} error={issueFor("teachingUse")} />
+      <TextField id={fieldId("coreRole")} label="Main role" hint="For example delivery van, backup generator or file server." value={values.coreRole} onChange={(coreRole) => onChange({ coreRole })} error={issueFor("coreRole")} />
       {!itFields ? null : showSpecs ? (
         <fieldset className="field">
           <legend className="label">Computer specifications</legend>
@@ -350,9 +392,9 @@ export function ClassificationFields({ productTypeId, onChange, fieldId, error, 
   );
 }
 
-type CustomFieldDef = { id: string; label: string; kind: "text" | "number" | "date" | "yes_no" | "choice"; choices: string[]; required: boolean; scope: string };
+type CustomFieldDef = { id: string; label: string; kind: "text" | "number" | "whole" | "date" | "yes_no" | "choice"; choices: string[]; required: boolean; scope: string };
 
-/** The extra fields an administrator has defined for the chosen product type. Nothing is shown when there are none. */
+/** The extra fields defined for the chosen product type. Nothing is shown when there are none. */
 export function CustomFieldInputs({ productTypeId, values, onChange, fieldId, issueFor }: { productTypeId: string; values: Record<string, string>; onChange: (custom: Record<string, string>) => void; fieldId: (path: string) => string; issueFor: (path: string) => string | undefined }) {
   const [fields, setFields] = useState<CustomFieldDef[]>([]);
   const [failed, setFailed] = useState(false);
@@ -382,7 +424,7 @@ export function CustomFieldInputs({ productTypeId, values, onChange, fieldId, is
           const error = issueFor(`custom.${field.id}`);
           const value = values[field.id] ?? "";
           const label = field.required ? field.label : `${field.label} (optional)`;
-          if (field.kind === "text" || field.kind === "number" || field.kind === "date")
+          if (field.kind === "text" || field.kind === "number" || field.kind === "whole" || field.kind === "date")
             return <TextField key={field.id} id={id} label={label} type={field.kind === "date" ? "date" : undefined} value={value} onChange={(next) => set(field.id, next)} error={error} />;
           const options = field.kind === "yes_no" ? [["yes", "Yes"], ["no", "No"]] : field.choices.map((choice) => [choice, choice]);
           return (

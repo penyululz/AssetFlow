@@ -7,7 +7,7 @@ import { buildPeriodReport, parsePeriod } from "@/lib/server/period";
 
 /** GET /api/reports/period/export?lab=&from=&to=&format=xlsx|pdf : the same report as the screen, after the same permission check. */
 export async function GET(request: Request) {
-  return route(request, async ({ db, actor }) => {
+  return route(request, "unmapped", async ({ db, actor }) => {
     const query = new URL(request.url).searchParams;
     const format = query.get("format");
     if (format !== "xlsx" && format !== "pdf") throw validation([{ path: "format", message: "Choose Excel or PDF." }]);

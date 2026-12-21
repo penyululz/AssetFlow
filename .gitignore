@@ -20,3 +20,22 @@ desktop/node_modules/
 .team/
 .google/
 MOVE-MANIFEST.txt
+
+# Stage 5 local build inputs and console output
+/assetflow-build-vm/
+/console-dist/
+
+/packaging/docker/secrets/
+/packaging/inputs/
+
+# Editions put together by scripts/assemble.ts
+/build/
+
+# Local licence and credentials
+*.licence
+*.pfx
+*.p12
+*.key
+.env.*
+pro/packaging/inputs/
+pro/packaging/docker/secrets/

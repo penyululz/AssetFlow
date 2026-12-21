@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
-import { visibleLabs, type LabRef, seesAllSites } from "./access";
+import {can} from "../domain/permissions";
+import type {Principal} from "./principal";
+import { type LabRef } from "./labs";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 import { forbidden, notFound } from "./errors";
@@ -16,7 +18,7 @@ export type TransferLine = {
   receivedQuantity: number;
   /** Confirmed back on the sending lab's records (returned, or never dispatched). */
   returnedQuantity: number;
-  /** Confirmed lost and written off by an administrator. */
+  /** Confirmed lost and written off. */
   writtenOffQuantity: number;
   /** Dispatched and not yet received, returned or written off. Held: not available to either lab. */
   unresolved: number;
@@ -46,7 +48,7 @@ export type TransferOrder = {
   legacyRestored: boolean;
   lines: TransferLine[];
   /** How units that did not arrive were accounted for, oldest first. */
-  resolutions: { kind: "returned_to_sender" | "never_dispatched" | "written_off" | "reported_lost"; quantity: number; note: string; lineId: string; actor: string; at: string }[];
+  resolutions: { kind: "returned_to_sender" | "never_dispatched" | "written_off" | "reported_lost" | "found_at_destination"; quantity: number; note: string; lineId: string; actor: string; at: string }[];
 };
 
 async function load(tx: Tx, where: ReturnType<typeof sql>, limit: number | null): Promise<TransferOrder[]> {
@@ -89,13 +91,19 @@ export async function readTransfer(tx: Tx, id: string): Promise<TransferOrder> {
   return found;
 }
 
-/** A transfer is visible to people who may see its source or its destination lab. */
-export async function getTransfer(db: Db, actor: Actor, id: string): Promise<TransferOrder> {
-  const found = await readTransfer(db, /^[0-9a-f-]{36}$/i.test(id) ? id : "00000000-0000-0000-0000-000000000000");
-  if (!seesAllSites(actor)) {
-    const labs = new Set((await visibleLabs(db, actor)).map((lab) => lab.id));
-    if (!labs.has(found.fromLab.id) && !labs.has(found.toLab.id)) throw forbidden("You are not assigned to either site of that transfer.", "NOT_ASSIGNED");
-  }
+export function transferScope(p:Principal,lab:string|null){
+  if(p.kind==="local") return {dispatch:true,where:sql`true`};
+  if(!lab || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(lab)) throw forbidden("Choose a site.","NOT_ALLOWED");
+  const dispatch=can(p.grants,"transfers.dispatch",lab),receive=can(p.grants,"transfers.receive",lab);
+  if(!dispatch && !receive) throw forbidden("Transfer unavailable.","NOT_ALLOWED");
+  return {dispatch,where:sql`((${dispatch} and o.from_lab_id=${lab}) or (${receive} and o.to_lab_id=${lab}))`};
+}
+
+/** One transfer, by id. */
+export async function getTransfer(db: Db, actor: Actor, id: string, scope=sql`true`): Promise<TransferOrder> {
+  if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) throw notFound("Transfer unavailable.");
+  const found=(await load(db,sql`o.id=${id} and ${scope}`,1))[0];
+  if(!found) throw notFound("Transfer unavailable.");
   return found;
 }
 
@@ -107,14 +115,7 @@ const UNRESOLVED = sql`o.status in ('in_transit', 'partially_received', 'closed_
  * however old, because those need action. Finished transfers follow newest first, 50 at a time:
  * pass `before` (the cursor of the previous page) for older ones.
  */
-export async function listTransfers(db: Db, actor: Actor, before?: number): Promise<{ transfers: TransferOrder[]; nextCursor: number | null }> {
-  let scope = sql`true`;
-  if (!seesAllSites(actor)) {
-    const labs = (await visibleLabs(db, actor)).map((lab) => lab.id);
-    if (labs.length === 0) return { transfers: [], nextCursor: null };
-    const list = sql`(${sql.join(labs.map((id) => sql`${id}::uuid`), sql`, `)})`;
-    scope = sql`(o.from_lab_id in ${list} or o.to_lab_id in ${list})`;
-  }
+export async function listTransfers(db: Db, actor: Actor, before?: number, scope=sql`true`): Promise<{ transfers: TransferOrder[]; nextCursor: number | null }> {
   const older = Number.isInteger(before) && before! > 0 ? sql`and o.number < ${before}` : sql``;
   const finished = await load(db, sql`${scope} and not ${UNRESOLVED} ${older}`, FINISHED_PAGE + 1);
   const more = finished.length > FINISHED_PAGE;

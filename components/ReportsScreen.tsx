@@ -1,4 +1,8 @@
 "use client";
+import {WeeklySummary} from "./WeeklySummary";
+import {InspectionDecision} from "./InspectionDecision";
+import {FlowHeading} from "./FlowUI";
+import {Button} from "./WorkspaceUI";
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -6,7 +10,7 @@ import { ApiError, read } from "@/lib/client/api";
 import { saveFailureText, useKept, useSaver } from "@/lib/client/save";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { RevisionMeta, WeekReport } from "@/lib/client/types";
-import { useShell } from "./AppShell";
+import { useManagement } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
 import { PeriodForm } from "./PeriodScreen";
 import { GroupSummary } from "./WeekScreen";
@@ -31,7 +35,7 @@ export function ReportView({ report }: { report: WeekReport }) {
   const status = STATUS[report.summary.status];
   const a = report.availability;
   return (
-    <div className="stack-lg report" data-testid="report">
+    <div className="stack-lg report" data-testid="report" tabIndex={-1}>
       <section className="card stack" aria-labelledby="summary-title">
         <h2 id="summary-title">Summary</h2>
         <p className="transfer-head">
@@ -280,6 +284,7 @@ export function ReportView({ report }: { report: WeekReport }) {
 
       <section className="card stack" aria-labelledby="checklist-title">
         <h2 id="checklist-title">Checklist</h2>
+        {report.inspectionNotes&&<p><strong>Inspection notes</strong> {report.inspectionNotes}</p>}
         {!report.checklist ? (
           <p className="muted">No checklist is set up for this site.</p>
         ) : (
@@ -321,8 +326,10 @@ export function ReportView({ report }: { report: WeekReport }) {
 }
 
 /** Reports: weeks waiting for review first, then everything that has been submitted. */
-export function ReportsScreen() {
-  const shell = useShell();
+export function ReportsScreen({ReviewList,Library,related,lab,preview,finance,review=true,exports,financialExport,approver}:ReportViews & {related?:{loans?:string;maintenance?:string};approver?:boolean;review?:boolean;exports?:boolean;financialExport?:boolean;lab?:string;preview?:boolean;finance?:boolean}) {
+  const [weekly,setWeekly]=useState(()=>!!lab&&new URLSearchParams(location.search).has("review"));
+  const suffix=lab?"&lab="+lab:"";
+  const shell = useManagement();
   const [data, setData] = useState<{ queue: RevisionMeta[]; history: RevisionMeta[]; nextCursor: string | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   /** Submitted reports come 100 at a time, newest first. This fetches the next 100 and adds them to the list. */
@@ -330,7 +337,7 @@ export function ReportsScreen() {
     if (!data?.nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const next = await read<{ history: RevisionMeta[]; nextCursor: string | null }>(`/api/review?after=${encodeURIComponent(data.nextCursor)}`);
+      const next = await read<{ history: RevisionMeta[]; nextCursor: string | null }>(`/api/review?after=${encodeURIComponent(data.nextCursor)}${suffix}`);
       setData({ ...data, history: [...data.history, ...next.history], nextCursor: next.nextCursor });
       setError(null);
     } catch (failure) {
@@ -340,23 +347,22 @@ export function ReportsScreen() {
     }
   }
   const [error, setError] = useState<string | null>(null);
-  const canReview = shell.user.role !== "technician";
 
   const load = useCallback(async () => {
     try {
-      setData(await read("/api/review"));
+      setData(await read("/api/review"+(lab?"?lab="+lab:"")));
       setError(null);
     } catch (failure) {
       setError(failureText(failure));
       setData((current) => current ?? { queue: [], history: [], nextCursor: null });
     }
-  }, []);
+  }, [lab]);
   useEffect(() => void load(), [load]);
 
   const row = (entry: RevisionMeta) => (
     <tr key={`${entry.inspectionId}-${entry.revision}`}>
       <td data-label="Report">
-        <Link href={`/reports/${entry.inspectionId}?revision=${entry.revision}`}>
+        <Link href={`/reports/${entry.inspectionId}?revision=${entry.revision}${suffix}${lab&&entry.decision===null&&review?"&review=1":""}`}>
           {entry.ref}
           {entry.revision > 1 ? `, revision ${entry.revision}` : ""}
         </Link>
@@ -391,14 +397,23 @@ export function ReportsScreen() {
     </thead>
   );
 
+  if(ReviewList&&lab&&approver&&review&&!weekly&&data&&!error){
+    return <ReviewList lab={lab} site={shell.summary.labs[0]?.name??"Site"} queue={data.queue} history={data.history} library={!!preview}/>;
+  }
+  if(lab&&approver&&review&&!weekly&&!data)return <p role="status">Loading reports…</p>;
   return (
     <div className="stack-lg">
-      <header className="page-head">
+      {Library&&lab&&preview&&!weekly?<Library related={{...related,period:"/reports?lab="+lab+"&review=1"}} site={shell.summary.labs[0]?.name??"Site"} lab={lab}
+        exports={!!exports} finance={!!finance} financialExport={!!financialExport}
+        weekly={()=>{setWeekly(true);window.scrollTo(0,0);}} review={review} queue={review&&data?.queue.length||0}/>
+        :lab&&<FlowHeading title="Weekly reports" kicker={"Reports  /  "+(shell.summary.labs[0]?.name??"Site")}
+          action={preview&&<Button onClick={()=>setWeekly(false)}>Report library</Button>}/>}
+      {!lab && <header className="page-head">
         <div>
           <h1>Reports</h1>
           <p className="muted">Submitted weekly reports. Each is kept exactly as submitted.</p>
         </div>
-      </header>
+      </header>}
       {error && (
         <p className="notice" role="status">
           <Icon name="info" /> {error}
@@ -411,9 +426,9 @@ export function ReportsScreen() {
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading reports" />
       ) : (
         <>
-          <section className="card stack" aria-labelledby="queue-title">
-            <h2 id="queue-title">{canReview ? `Waiting for your review (${data.queue.length})` : `Waiting for review (${data.queue.length})`}</h2>
-            {data.queue.length === 0 ? (
+          {review && (!lab||weekly||!preview||data.queue.length>0) && <section className="card stack" aria-labelledby="queue-title">
+            <h2 id="queue-title">{`Waiting for your review (${data.queue.length})`}</h2>
+            {error && data.queue.length === 0 ? null : data.queue.length === 0 ? (
               <p className="muted">Nothing is waiting for review.</p>
             ) : (
               <table className="plain-table" data-testid="review-queue">
@@ -421,15 +436,18 @@ export function ReportsScreen() {
                 <tbody>{data.queue.map(row)}</tbody>
               </table>
             )}
-          </section>
-          <section className="card stack" aria-labelledby="period-title">
-            <h2 id="period-title">Report for a month or another period</h2>
-            <p className="muted">A site&apos;s weekly reports together, with its issues and work orders reconciled across the period.</p>
-            <PeriodForm />
-          </section>
-          <section className="card stack" aria-labelledby="history-title">
+          </section>}
+
+          {!shell.hosted && (
+            <section className="card stack" aria-labelledby="period-title">
+              <h2 id="period-title">Report for a month or another period</h2>
+              <p className="muted">A site&apos;s weekly reports together, with its issues and work orders reconciled across the period.</p>
+              <PeriodForm />
+            </section>
+          )}
+          {(!lab||weekly||!preview)&&<section className="card stack" aria-labelledby="history-title">
             <h2 id="history-title">Submitted reports</h2>
-            {data.history.length === 0 ? (
+            {error && data.history.length === 0 ? null : data.history.length === 0 ? (
               <p className="muted">No reports yet. They are submitted from a site&apos;s weekly inspection.</p>
             ) : (
               <table className="plain-table" data-testid="report-history">
@@ -442,7 +460,7 @@ export function ReportsScreen() {
                 {loadingMore ? "Loading…" : "Show older reports"}
               </button>
             )}
-          </section>
+          </section>}
         </>
       )}
     </div>
@@ -450,12 +468,14 @@ export function ReportsScreen() {
 }
 
 /** One stored report revision, with the reviewer's decision controls when it is waiting for review. */
-export function ReportScreen({ inspectionId, revision }: { inspectionId: string; revision?: number }) {
-  const shell = useShell();
+/** `canDecide` is false for someone who may read the report but not review it (a hosted inspector). */
+export function ReportScreen({ inspectionId, revision, canDecide = true, exportWeek=false, canReport=false }: { canReport?:boolean;exportWeek?:boolean; inspectionId: string; revision?: number; canDecide?: boolean }) {
+  const shell = useManagement();
   const [data, setData] = useState<{ meta: RevisionMeta; report: WeekReport } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A comment being written, and a decision whose outcome is not known yet, are kept if the reviewer leaves this page.
   const reviewKey = `review:${inspectionId}`;
+  const [approvedHere,markApproved]=useState<number>();
   const commentKept = useKept(shell.user.id, reviewKey, "");
   const saver = useSaver(shell.user.id, reviewKey);
   const comment = commentKept.value;
@@ -476,7 +496,8 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
     if (!data || busy) return;
     const outcome = await saver.save("inspection.review", { inspectionId, expectedVersion: data.meta.inspectionVersion, decision, comment }, commentKept);
     if (outcome.ok) {
-      shell.toast({ message: decision === "approved" ? `Approved ${data.meta.ref}.` : `Returned ${data.meta.ref} for changes.` });
+      if(shell.hosted&&decision==="approved")markApproved(data.meta.revision);
+      if(!shell.hosted)shell.toast({ message: decision === "approved" ? `Approved ${data.meta.ref}.` : `Returned ${data.meta.ref} for changes.` });
       await load();
       return;
     }
@@ -496,20 +517,21 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
   }
   if (!data) return <div className="skeleton" role="status" aria-busy="true" aria-label="Loading the report" />;
   const { meta, report } = data;
-  const waiting = meta.decision === null && meta.inspectionStatus === "submitted";
-  const mayReview = shell.user.role !== "technician";
-  const own = meta.submittedById === shell.user.id && !shell.user.localWorkspace;
+  const waiting = canDecide && meta.decision === null && meta.inspectionStatus === "submitted";
 
-  return (
+  // Only a successful decision in this view should produce the approval receipt.
+  const guided=!!shell.hosted&&(waiting||(meta.decision==="approved"&&approvedHere===meta.revision));
+  const content=(
     <div className="stack-lg">
+      {shell.hosted&&<WeeklySummary key={meta.revision} meta={meta} report={report} canExport={exportWeek} canReport={canReport} secondary={guided}/>}
       <nav aria-label="Breadcrumb">
-        <Link href="/reports" className="back-link">
+        <Link href={shell.hosted?"/reports?lab="+meta.labId:"/reports"} className="back-link">
           <Icon name="back" size={16} /> Reports
         </Link>
       </nav>
       <header className="page-head">
         <div>
-          <h1>Weekly report</h1>
+          {shell.hosted?<h2>Submitted report</h2>:<h1>Weekly report</h1>}
           <p className="week-identity">
             <span className="tag plain">{meta.ref}</span>
             <strong>{meta.lab}</strong>
@@ -521,12 +543,16 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
           </p>
         </div>
         <div className="actions">
-          <a className="button" href={`/api/reports/${inspectionId}/export?format=pdf&revision=${meta.revision}`} download>
-            Download PDF
-          </a>
-          <a className="button" href={`/api/reports/${inspectionId}/export?format=xlsx&revision=${meta.revision}`} download>
-            Download Excel
-          </a>
+          {(!shell.hosted || exportWeek) && (
+            <>
+              <a className="button" href={`/api/reports/${inspectionId}/export?format=pdf&revision=${meta.revision}`} download>
+                Download PDF
+              </a>
+              <a className="button" href={`/api/reports/${inspectionId}/export?format=xlsx&revision=${meta.revision}`} download>
+                Download Excel
+              </a>
+            </>
+          )}
           <button type="button" className="button quiet" onClick={() => window.print()}>
             Print
           </button>
@@ -534,7 +560,7 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
       </header>
 
       {meta.decision ? (
-        <p className={meta.decision === "approved" ? "saved-note" : "notice"} data-testid="decision">
+        <p className={meta.decision === "approved" ? "saved-note" : "notice"} data-testid={guided?undefined:"decision"}>
           <Icon name={meta.decision === "approved" ? "check" : "info"} />
           <span>
             <strong>{DECISION[meta.decision]!.label}</strong> by {meta.reviewer}, {meta.reviewedAt ? formatDateTime(meta.reviewedAt) : ""}
@@ -547,7 +573,7 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
         </p>
       )}
 
-      {waiting && mayReview && (
+      {!shell.hosted&&waiting && (
         <form
           className="card stack"
           noValidate
@@ -557,36 +583,40 @@ export function ReportScreen({ inspectionId, revision }: { inspectionId: string;
           }}
         >
           <h2>Your decision</h2>
-          {own ? (
-            <p className="notice plain">
-              <Icon name="info" /> You submitted this report, so someone else must review it.
-            </p>
-          ) : (
-            <>
-              <div className="field">
-                <label className="label" htmlFor="review-comment">
-                  Comment
-                </label>
-                <textarea id="review-comment" rows={3} value={comment} onChange={(event) => setComment(event.target.value)} aria-describedby="review-comment-hint" />
-                <span className="hint" id="review-comment-hint">
-                  Needed when returning for changes: say what must change. Optional when approving.
-                </span>
-              </div>
-              {saver.problem}
-              <div className="actions">
-                <button type="submit" className="button primary" disabled={busy}>
-                  {busy ? "Saving…" : "Approve report"}
-                </button>
-                <button type="button" className="button" disabled={busy} onClick={() => void decide("returned")}>
-                  Return for changes
-                </button>
-              </div>
-            </>
-          )}
+          <div className="field">
+            <label className="label" htmlFor="review-comment">
+              Comment
+            </label>
+            <textarea id="review-comment" rows={3} value={comment} onChange={(event) => setComment(event.target.value)} aria-describedby="review-comment-hint" />
+            <span className="hint" id="review-comment-hint">
+              Needed when returning for changes: say what must change. Optional when approving.
+            </span>
+          </div>
+          {saver.problem}
+          <div className="actions">
+            <button type="submit" className="button primary" disabled={busy}>
+              {busy ? "Saving…" : "Approve report"}
+            </button>
+            <button type="button" className="button" disabled={busy} onClick={() => void decide("returned")}>
+              Return for changes
+            </button>
+          </div>
         </form>
       )}
 
       <ReportView report={report} />
     </div>
   );
+  if(guided)return <InspectionDecision meta={meta} report={report} waiting={waiting} busy={busy}
+    comment={comment} change={setComment} problem={saver.problem} decide={decide}>{content}</InspectionDecision>;
+  return content;
 }
+
+type ReportViews = {
+  ReviewList?: React.ComponentType<{ lab: string; site: string; queue: RevisionMeta[]; history: RevisionMeta[]; library: boolean }>;
+  Library?: React.ComponentType<{
+    lab: string; site: string; exports: boolean; finance: boolean; financialExport: boolean;
+    weekly: () => void; review: boolean; queue: number;
+    related?: { loans?: string; maintenance?: string; period?: string };
+  }>;
+};

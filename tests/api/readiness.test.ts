@@ -24,8 +24,11 @@ test("S01: an application that answers with an error, or something else on its p
   expect(await appReady(await web(502, "Bad Gateway"))).toBe(false);
   expect(await appReady(await web(200, "<html>some other program</html>"))).toBe(false);
   expect(await appReady(await web(200, JSON.stringify({ hello: "world" })))).toBe(false);
-  expect(await appReady(await web(200, JSON.stringify({ needsSetup: true })))).toBe(true);
-  expect(await appReady(await web(200, JSON.stringify({ needsSetup: false })))).toBe(true);
+  // the old setup question is no longer an answer
+  expect(await appReady(await web(200, JSON.stringify({ needsSetup: false })))).toBe(false);
+  expect(await appReady(await web(200, JSON.stringify({ ready: false })))).toBe(false);
+  expect(await appReady(await web(200, JSON.stringify({ ready: "yes" })))).toBe(false);
+  expect(await appReady(await web(200, JSON.stringify({ ready: true })))).toBe(true);
   const closed = await listen(net.createServer());
   await new Promise((resolve) => open.pop()!.close(resolve));
   expect(await appReady(closed)).toBe(false);

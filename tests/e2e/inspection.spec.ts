@@ -1,7 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fridayOnOrAfter, previousFriday, todayIn } from "../../lib/domain/weeks";
-import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, mutate, ownerPool, signIn, unique } from "./helpers";
+import { api, createLab, expectNoSidewaysScroll, mutate, ownerPool, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -12,16 +12,16 @@ const thisFriday = fridayOnOrAfter(todayIn());
 const lastFriday = previousFriday(thisFriday);
 
 test("scenario J in the browser: 25 workstations recorded as 19 + 2 + 3 + 1, and an overlap is blocked", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
   const name = unique("Workstation");
-  const group = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "group", quantity: 25 });
-  await mutate(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Projector"), tracking: "individual" });
-  await admin.dispose();
+  const group = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "group", quantity: 25 });
+  await mutate(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Projector"), tracking: "individual" });
+  await local.dispose();
 
-  await signIn(page, tech.login, tech.password);
-  await page.getByRole("link", { name: "Start weekly report" }).click();
+  await page.goto("/");
+  // Every site has its own weekly report on Home, and other tests have made sites, so this one's link is chosen by its code.
+  await page.getByRole("link", { name: new RegExp(`weekly report for ${lab.code}$`) }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Weekly inspection" })).toBeVisible();
   await expect(page.getByTestId("progress")).toContainText("0 of 2 items checked (0 of 26 units)");
 
@@ -62,20 +62,18 @@ test("scenario J in the browser: 25 workstations recorded as 19 + 2 + 3 + 1, and
 });
 
 test("last week's results are shown as not checked, then confirmed unchanged in one action; a missing unit cannot be marked tested", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  const good = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Good PC"), tracking: "individual" });
-  const noisy = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Noisy PC"), tracking: "individual" });
-  const fresh = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "tool", name: unique("New Meter"), tracking: "individual" });
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const good = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Good PC"), tracking: "individual" });
+  const noisy = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Noisy PC"), tracking: "individual" });
+  const fresh = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "tool", name: unique("New Meter"), tracking: "individual" });
   // Last week's results can only be recorded for equipment the lab had last week, so these two are dated back.
   await owner.query("update item_state_history set valid_from = now() - interval '60 days' where item_id = any($1::uuid[])", [[good.item.id, noisy.item.id]]);
-  const earlier = await mutate<Opened>(admin, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
-  await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: good.item.id, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
-  await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: noisy.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
-  await admin.dispose();
+  const earlier = await mutate<Opened>(local, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
+  await mutate(local, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: good.item.id, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
+  await mutate(local, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: noisy.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
+  await local.dispose();
 
-  await signIn(page, tech.login, tech.password);
   await page.goto(`/labs/${lab.id}/week/${thisFriday}`);
   const rowOf = (tag: string) => page.getByTestId("inspect-list").locator(`> li[data-item="${tag}"]`);
   await expect(rowOf(noisy.item.tag).getByTestId("result")).toContainText("Not checked this week");
@@ -110,15 +108,93 @@ test("last week's results are shown as not checked, then confirmed unchanged in 
   expect(weeks.rows).toEqual([{ w: lastFriday, n: 2 }, { w: thisFriday, n: 3 }]);
 });
 
+test("an item with units out starts with an On loan group, and recording them as present shows a warning", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const group = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Loan Laptop"), tracking: "group", quantity: 6 });
+  await mutate(local, "checkout.create", { itemId: group.item.id, quantity: 2, recipientKind: "person", recipientName: "Class 4B" });
+  await local.dispose();
+
+  await page.goto(`/labs/${lab.id}/week/${thisFriday}`);
+  const row = page.getByTestId("inspect-list").locator(`> li[data-item="${group.item.tag}"]`);
+  await row.getByRole("button", { name: /^Record/ }).click();
+  const first = row.getByRole("group", { name: "Group 1", exact: true });
+  const second = row.getByRole("group", { name: "Group 2", exact: true });
+  await expect(first.getByLabel("How many units")).toHaveValue("4");
+  await expect(first.getByRole("radio", { name: "Present", exact: true })).toBeChecked();
+  await expect(second.getByLabel("How many units")).toHaveValue("2");
+  await expect(second.getByRole("radio", { name: "On loan", exact: true })).toBeChecked();
+  await expect(row.getByTestId("group-total")).toHaveText("6 of 6 units accounted for");
+  await expect(row.getByTestId("group-loan-warning-present")).toHaveCount(0);
+  await expect(row.getByTestId("group-loan-warning-loaned")).toHaveCount(0);
+
+  // Recording the loaned units as present: 6 present, but only 4 are in.
+  await second.getByRole("radio", { name: "Present", exact: true }).check();
+  await expect(row.getByTestId("group-loan-warning-present")).toContainText("2 checked out. Record them as On loan, or record their return first.");
+  await expect(row.getByRole("button", { name: "Save result" })).toBeEnabled();
+
+  // More on loan than were checked out.
+  await second.getByRole("radio", { name: "On loan", exact: true }).check();
+  await first.getByRole("radio", { name: "On loan", exact: true }).check();
+  await expect(row.getByTestId("group-loan-warning-loaned")).toContainText("Only 2 checked out. Record the checkout, or correct this result.");
+  await expect(row.getByTestId("group-loan-warning-present")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Save result" })).toBeEnabled();
+});
+
+test("a single asset that is checked out and recorded as present shows the warning", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const single = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Loan Scope"), tracking: "individual" });
+  await mutate(local, "checkout.create", { itemId: single.item.id, quantity: 1, recipientKind: "person", recipientName: "Class 4B" });
+  await local.dispose();
+
+  await page.goto(`/labs/${lab.id}/week/${thisFriday}`);
+  const row = page.getByTestId("inspect-list").locator(`> li[data-item="${single.item.tag}"]`);
+  await row.getByRole("button", { name: /^Record/ }).click();
+  await expect(row.getByRole("radio", { name: "On loan", exact: true })).toBeChecked();
+  await expect(row.getByTestId("group-loan-warning-present")).toHaveCount(0);
+  await row.getByRole("radio", { name: "Present", exact: true }).check();
+  await expect(row.getByTestId("group-loan-warning-present")).toContainText("1 checked out. Record it as On loan, or record its return first.");
+  await expect(row.getByRole("button", { name: "Save result" })).toBeEnabled();
+});
+
+test("an item with an earlier result and a new checkout starts from that result with the units out On loan", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const group = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Lent Tablet"), tracking: "group", quantity: 6 });
+  await owner.query("update item_state_history set valid_from = now() - interval '60 days' where item_id = $1", [group.item.id]);
+  const earlier = await mutate<Opened>(local, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
+  await mutate(local, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: group.item.id, groups: [{ quantity: 6, presence: "present", condition: "working" }] });
+  await mutate(local, "checkout.create", { itemId: group.item.id, quantity: 2, recipientKind: "person", recipientName: "Class 4B" });
+  await local.dispose();
+
+  await page.goto(`/labs/${lab.id}/week/${thisFriday}`);
+  const row = page.getByTestId("inspect-list").locator(`> li[data-item="${group.item.tag}"]`);
+  // Last week's result no longer matches the checkouts, so it cannot be confirmed unchanged.
+  await expect(row.getByTestId("result")).toContainText("The number checked out has changed since this result. Record what you find now.");
+  await expect(row.getByRole("checkbox")).toHaveCount(0);
+  await row.getByRole("button", { name: /^Record/ }).click();
+  const first = row.getByRole("group", { name: "Group 1", exact: true });
+  const second = row.getByRole("group", { name: "Group 2", exact: true });
+  await expect(first.getByLabel("How many units")).toHaveValue("4");
+  await expect(first.getByRole("radio", { name: "Present", exact: true })).toBeChecked();
+  await expect(first.getByRole("radio", { name: "Working", exact: true })).toBeChecked();
+  await expect(second.getByLabel("How many units")).toHaveValue("2");
+  await expect(second.getByRole("radio", { name: "On loan", exact: true })).toBeChecked();
+  await expect(second.getByRole("radio", { name: "Not tested", exact: true })).toBeChecked();
+  await expect(row.getByTestId("group-total")).toHaveText("6 of 6 units accounted for");
+  await expect(row.getByTestId("group-loan-warning-present")).toHaveCount(0);
+  await expect(row.getByTestId("group-loan-warning-loaned")).toHaveCount(0);
+});
+
 test("accessibility: the weekly inspection screen has no WCAG 2.2 AA violations that axe can detect", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const group = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "tool", name: unique("Axe Screwdriver"), tracking: "group", quantity: 6 });
-  const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe PC"), tracking: "individual" });
-  const opened = await mutate<Opened>(admin, "inspection.open", { labId: lab.id, weekEnding: thisFriday });
-  await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: opened.inspection.id, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "not_working", note: "No power" }] });
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const group = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "tool", name: unique("Axe Screwdriver"), tracking: "group", quantity: 6 });
+  const pc = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe PC"), tracking: "individual" });
+  const opened = await mutate<Opened>(local, "inspection.open", { labId: lab.id, weekEnding: thisFriday });
+  await mutate(local, "inspection.observe", { expectedRevision: 0, inspectionId: opened.inspection.id, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "not_working", note: "No power" }] });
+  await local.dispose();
   await page.goto(`/labs/${lab.id}/week/${thisFriday}`);
   await page.getByTestId("inspect-list").locator(`> li[data-item="${group.item.tag}"]`).getByRole("button", { name: /^Record/ }).click();
   await expect(page.getByTestId("group-total")).toBeVisible();

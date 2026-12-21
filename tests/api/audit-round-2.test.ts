@@ -13,13 +13,12 @@ import { listIssues } from "@/lib/server/issues";
 import { buildPeriodReport } from "@/lib/server/period";
 import { buildWeekReport, reportHistory } from "@/lib/server/reports";
 import { listTransfers } from "@/lib/server/transfers";
-import { addLab, failure, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };
 type Opened = { inspection: { id: string } };
 let t: TestDb;
 let admin: Actor;
-let tech: Actor;
 const opt: Record<string, string> = {};
 const SEP = "2026-09-11";
 // The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
@@ -38,7 +37,6 @@ const move = async (item: One, toLabId: string) => {
 beforeAll(async () => {
   t = await openTestDb("lr3_round2");
   admin = t.admin;
-  tech = await addUser(t, "technician", "Round Tech");
   for (const row of (await t.owner.query("select seed_key, id from ref_options where seed_key is not null")).rows) opt[row.seed_key] = row.id;
 });
 afterAll(async () => t.close());
@@ -62,7 +60,7 @@ describe("B03: what a week had to cover is what the lab had then", () => {
     const later = await getWeek(t.db, admin, a, SEP);
     expect(later.rows.map((row) => [row.item.name, row.item.quantity, row.since])).toEqual([
       ["Old bench", 10, "now holds 6 (it held 10 then)"],
-      ["Mover", 1, "has since moved to another lab"],
+      ["Mover", 1, "has since moved to another site"],
     ]);
     expect(later.progress).toMatchObject({ items: 2, units: 11 });
     expect((await getWeek(t.db, admin, b, SEP)).rows).toEqual([]); // it was not B's in September
@@ -204,9 +202,6 @@ describe("B09: what is submitted is what was previewed", () => {
   test("a result, an answer or an issue that changes after the preview stops the submission until the new preview is read", async () => {
     const a = await lab("Preview Lab");
     const pc = await make(a, "Preview PC");
-    await mutate(t.db, admin, "assignment.set", { userId: tech.id, labIds: [a] });
-    const actor = (await import("@/lib/server/auth")).loadActor;
-    const technician = (await actor(t.db, tech.id))!;
     const week = await openWeek(a, NOW);
     await mutate(t.db, admin, "inspection.observe", { inspectionId: week, itemId: pc.item.id, groups: working(1) });
     await mutate(t.db, admin, "inspection.declare", { inspectionId: week, noIncidents: true });
@@ -215,13 +210,13 @@ describe("B09: what is submitted is what was previewed", () => {
     const submit = (from: { inspection: { version: number } | null; token?: string }) =>
       mutate(t.db, admin, "inspection.submit", { inspectionId: week, expectedVersion: from.inspection!.version, previewToken: from.token });
 
-    // someone else changes a result: the inspection's version moves, so the previewed version is refused
-    await mutate(t.db, technician, "inspection.observe", { inspectionId: week, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "not_working", note: "No power" }] });
+    // a result changes in another window: the inspection's version moves, so the previewed version is refused
+    await mutate(t.db, admin, "inspection.observe", { inspectionId: week, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "not_working", note: "No power" }] });
     expect((await failure(submit(preview))).code).toBe("VERSION_CONFLICT");
 
     // an issue is raised: nothing on the inspection changes, but the report's content does
     const second = await buildWeekReport(t.db, admin, a, NOW);
-    await mutate(t.db, technician, "issue.create", { itemId: pc.item.id, summary: "Power supply", issueTypeIds: [opt["issue_types.power_issue"]], affectedQuantity: 1, firstIdentified: null });
+    await mutate(t.db, admin, "issue.create", { itemId: pc.item.id, summary: "Power supply", issueTypeIds: [opt["issue_types.power_issue"]], affectedQuantity: 1, firstIdentified: null });
     const third = await buildWeekReport(t.db, admin, a, NOW);
     expect(third.inspection!.version).toBe(second.inspection!.version);
     expect(third.token).not.toBe(second.token);

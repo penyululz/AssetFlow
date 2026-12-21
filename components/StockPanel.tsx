@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, newRequestId, write } from "@/lib/client/api";
 import { useEscape } from "@/lib/client/useEscape";
 import type { ItemRow } from "@/lib/client/types";
-import { useShell } from "./AppShell";
+import { useShell, useManagement } from "./AppShell";
 import { Icon } from "./Icon";
 import { Stepper } from "./ItemFields";
 
@@ -17,8 +17,8 @@ const MODES: { mode: Mode; label: string; verb: string }[] = [
 ];
 
 /** Receive, use or recount a supply. The balance after saving is shown before anything is saved. */
-export function StockPanel({ item, initialMode, onClose, onSaved }: { item: ItemRow; initialMode: Mode; onClose: () => void; onSaved: (item: ItemRow) => void }) {
-  const shell = useShell();
+export function StockPanel<T extends Pick<ItemRow,"id"|"tag"|"name"|"quantity"|"stockUnit"|"version">>({ item, initialMode, onClose, onSaved }: { item: T; initialMode: Mode; onClose: () => void; onSaved: (item: T) => void }) {
+  const shell = useManagement();
   const uid = useId();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [quantity, setQuantity] = useState(initialMode === "adjust" ? item.quantity : 1);
@@ -52,7 +52,7 @@ export function StockPanel({ item, initialMode, onClose, onSaved }: { item: Item
     setError(null);
     try {
       const payload = mode === "adjust" ? { itemId: item.id, countedQuantity: quantity, note } : { itemId: item.id, quantity, note };
-      const result = await write<{ item: ItemRow }>(`stock.${mode}`, payload, requestId.current);
+      const result = await write<{ item: T }>(`stock.${mode}`, {...payload,expectedVersion:item.version}, requestId.current);
       requestId.current = newRequestId();
       onSaved(result.item);
       shell.toast({ message: `${item.name}: balance is now ${result.item.quantity} ${unit}.` });

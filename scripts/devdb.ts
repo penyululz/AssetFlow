@@ -1,3 +1,5 @@
+import { migrateEdition } from "../lib/db/edition";
+import { extensionPending } from "../lib/db/compatibility";
 /**
  * Throwaway PostgreSQL 17 cluster for development and tests.
  *
@@ -7,8 +9,9 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -16,7 +19,8 @@ import pg from "pg";
 import { seedReferenceData } from "../lib/db/seed/reference";
 
 const root = path.resolve(import.meta.dirname, "..");
-const devDir = path.join(root, ".devdb");
+// The test runner creates a unique temporary directory, separate from the developer's cluster.
+const devDir = process.env.AF_TEST_CLUSTER === "isolated" ? path.join(os.tmpdir(), ".devdb") : path.join(root, ".devdb");
 const dataDir = path.join(devDir, "data");
 const stateFile = path.join(devDir, "state.json");
 const pgBin = process.env.LR3_PG_BIN ?? path.join(root, ".tools", "pgsql", "bin");
@@ -28,7 +32,7 @@ type State = { port: number; superPassword: string; ownerPassword: string; appPa
 
 export type DatabaseUrls = { name: string; ownerUrl: string; appUrl: string; superUrl: string };
 
-const bin = (name: string) => path.join(pgBin, `${name}.exe`);
+const bin = (name: string) => path.join(pgBin, process.platform === "win32" ? `${name}.exe` : name);
 const secret = () => randomBytes(24).toString("base64url");
 
 function freePort(start: number): Promise<number> {
@@ -125,15 +129,43 @@ export async function stopCluster() {
   }
 }
 
-export async function runMigrations(ownerUrl: string) {
+/**
+ * Brings a database up to date. With `upTo` (a journal tag such as "0033_time_zone_setting") it stops after that
+ * migration, as a copy of an earlier version would be, and adds no reference data: for upgrade tests only.
+ */
+export async function runMigrations(ownerUrl: string, options: { upTo?: string } = {}) {
+  // The copy first: an unknown tag or a failed copy then leaves no pool open (the copy cleans up after itself).
+  const earlier = options.upTo ? migrationsUpTo(options.upTo) : null;
   const pool = new pg.Pool({ connectionString: ownerUrl, max: 1 });
   try {
-    await migrate(drizzle(pool), { migrationsFolder: path.join(root, "drizzle") });
+    await extensionPending(pool);
+    await migrate(drizzle(pool), { migrationsFolder: earlier ?? path.join(root, "drizzle") });
     // Required reference data: adds what is missing, never changes what is there.
-    await seedReferenceData(pool);
+    if (!earlier) {
+      await migrateEdition(pool, path.join(root, "drizzle"));
+      await seedReferenceData(pool);
+    }
   } finally {
     await pool.end();
+    if (earlier) rmSync(earlier, { recursive: true, force: true });
   }
+}
+
+/** A copy of drizzle/ in %TEMP% whose journal ends at `tag`. */
+function migrationsUpTo(tag: string): string {
+  type Journal = { entries: { tag: string }[] };
+  const journal = JSON.parse(readFileSync(path.join(root, "drizzle", "meta", "_journal.json"), "utf8")) as Journal;
+  const last = journal.entries.findIndex((entry) => entry.tag === tag);
+  if (last < 0) throw new Error(`No migration is tagged ${tag}`);
+  const folder = path.join(os.tmpdir(), `lr3-migrations-${randomBytes(4).toString("hex")}`);
+  try {
+    cpSync(path.join(root, "drizzle"), folder, { recursive: true });
+    writeFileSync(path.join(folder, "meta", "_journal.json"), JSON.stringify({ ...journal, entries: journal.entries.slice(0, last + 1) }, null, 2));
+  } catch (error) {
+    rmSync(folder, { recursive: true, force: true });
+    throw error;
+  }
+  return folder;
 }
 
 /** Names the migrated schema as it is now, so a template made from older migrations is never used. */
@@ -180,21 +212,32 @@ async function ensureTemplate(state: State): Promise<string> {
 
 /** Creates a new, empty, migrated database. Fails if the name already exists. */
 export async function createDatabase(name: string): Promise<DatabaseUrls> {
-  if (!/^[a-z][a-z0-9_]{0,50}$/.test(name)) throw new Error(`Unsafe database name: ${name}`);
   const state = await ensureCluster();
-  const template = await ensureTemplate(state);
+  const urls = await makeDatabase(state, name, await ensureTemplate(state));
+  // Already up to date from the template; this only confirms it and adds any reference data that is new.
+  await runMigrations(urls.ownerUrl);
+  return urls;
+}
+
+/**
+ * An empty database with the same owner, rights and application role as createDatabase, but no tables:
+ * no template and no migrations. Upgrade tests migrate it to an earlier version themselves.
+ */
+export async function createBareDatabase(name: string): Promise<DatabaseUrls> {
+  return makeDatabase(await ensureCluster(), name, null);
+}
+
+async function makeDatabase(state: State, name: string, template: string | null): Promise<DatabaseUrls> {
+  if (!/^[a-z][a-z0-9_]{0,50}$/.test(name)) throw new Error(`Unsafe database name: ${name}`);
   const client = await superClient(state);
   try {
-    await client.query(`create database ${name} owner ${OWNER_ROLE} template ${template}`);
+    await client.query(`create database ${name} owner ${OWNER_ROLE}${template ? ` template ${template}` : ""}`);
     await client.query(`revoke all on database ${name} from public`);
     await client.query(`grant connect on database ${name} to ${APP_ROLE}`);
   } finally {
     await client.end();
   }
-  const urls = databaseUrls(state, name);
-  // Already up to date from the template; this only confirms it and adds any reference data that is new.
-  await runMigrations(urls.ownerUrl);
-  return urls;
+  return databaseUrls(state, name);
 }
 
 /**

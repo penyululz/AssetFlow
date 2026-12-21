@@ -1,51 +1,55 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createPlace, createStaff, DESKTOP, expectNoSidewaysScroll, fillRequired, mutate, ownerPool, signIn, unique } from "./helpers";
+import { api, createLab, createPlace, DESKTOP, expectNoSidewaysScroll, fillRequired, mutate, ownerPool, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
 
 type Item = { item: { id: string; tag: string; version: number } };
 
-async function setup(playwright: { request: Parameters<typeof apiAs>[0] }, baseURL: string) {
-  const admin = await apiAs(playwright.request, baseURL, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL, admin, "technician", [lab.id]);
-  return { admin, lab, tech };
+async function setup(playwright: { request: Parameters<typeof api>[0] }, baseURL: string) {
+  const local = await api(playwright.request, baseURL);
+  const lab = await createLab(local);
+  return { local, lab };
 }
 const row = (page: Page, text: string) => page.getByTestId("inventory").locator("tbody tr", { hasText: text });
 
 test("Undo after adding removes the item and keeps its tag reserved", async ({ page, playwright, baseURL }) => {
-  const { lab, tech } = await setup(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
+  const { lab } = await setup(playwright, baseURL!);
+  await page.goto("/");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
+  // The form remembers the last kind used, and other tests share this workspace.
+  await page.getByRole("radio", { name: /Equipment/ }).check();
   const name = unique("Undo Me");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
 
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByTestId("undone-note")).toContainText("will not be reused");
-  await expect(page.getByTestId("recent-list")).toHaveCount(0);
+  // Recently added lists every site's items; only this one must be gone from it.
+  await expect(page.getByTestId("recent-list").getByText(name)).toHaveCount(0);
   const stored = await owner.query("select archived_at from items where tag = $1", [`${lab.code}-E-001`]);
   expect(stored.rows[0].archived_at).not.toBeNull();
 
   await page.getByRole("button", { name: "Add another item" }).click();
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-002`);
 });
 
 test("Save & add another keeps shared details, clears identifiers and counts; a repeated serial is flagged before saving", async ({ page, playwright, baseURL }) => {
-  const { lab, tech } = await setup(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
+  const { lab } = await setup(playwright, baseURL!);
+  await page.goto("/");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
+  // The form remembers the last kind used, and other tests share this workspace.
+  await page.getByRole("radio", { name: /Equipment/ }).check();
   const name = unique("Lab PC");
   const serial = unique("SN").replace(" ", "-");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page, "Room 1", DESKTOP);
+  await fillRequired(page, "Room 1", DESKTOP, lab.id);
   await page.getByText("Optional details").click();
   await expect(page.getByLabel("Processor")).toBeVisible(); // a "PC" gets its specification fields without asking
   await page.getByLabel("Model").fill("OptiPlex 7010");
@@ -70,10 +74,9 @@ test("Save & add another keeps shared details, clears identifiers and counts; a 
 });
 
 test("editing an item saves, and a stale edit is shown side by side instead of overwriting", async ({ page, playwright, baseURL }) => {
-  const { admin, lab, tech } = await setup(playwright, baseURL!);
+  const { local, lab } = await setup(playwright, baseURL!);
   const name = unique("Projector");
-  const created = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "individual", location: "Room A" });
-  await signIn(page, tech.login, tech.password);
+  const created = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "individual", location: "Room A" });
   await page.goto("/inventory");
 
   await row(page, name).getByRole("button", { name: /^Edit/ }).click();
@@ -90,7 +93,7 @@ test("editing an item saves, and a stale edit is shown side by side instead of o
   await row(page, name).getByRole("button", { name: /^Edit/ }).click();
   await expect(panel.getByLabel("Model")).toHaveValue("Epson EB-X51");
   await panel.getByLabel("Spot (optional)").fill("Room B");
-  await mutate(admin, "item.update", { id: created.item.id, expectedVersion: created.item.version + 1, name, location: "Store", model: "Epson EB-X51" });
+  await mutate(local, "item.update", { id: created.item.id, expectedVersion: created.item.version + 1, name, location: "Store", model: "Epson EB-X51" });
   await panel.getByRole("button", { name: "Save changes" }).click();
 
   const conflict = page.getByRole("dialog", { name: "Someone else changed this item" });
@@ -104,17 +107,16 @@ test("editing an item saves, and a stale edit is shown side by side instead of o
   await panel.getByRole("button", { name: "Save changes" }).click();
   await expect(row(page, name)).toContainText("Room B");
   expect((await owner.query("select location from items where id = $1", [created.item.id])).rows[0].location).toBe("Room B");
-  await admin.dispose();
+  await local.dispose();
 });
 
 test("archive is undone from the toast; archived items can be shown and restored; filters live in the URL", async ({ page, playwright, baseURL }) => {
-  const { admin, lab, tech } = await setup(playwright, baseURL!);
+  const { local, lab } = await setup(playwright, baseURL!);
   const keep = unique("Keeper");
   const gone = unique("Goner");
-  await mutate(admin, "item.create", { labId: lab.id, kind: "tool", name: keep, tracking: "individual" });
-  await mutate(admin, "item.create", { labId: lab.id, kind: "equipment", name: gone, tracking: "individual" });
-  await admin.dispose();
-  await signIn(page, tech.login, tech.password);
+  await mutate(local, "item.create", { labId: lab.id, kind: "tool", name: keep, tracking: "individual" });
+  await mutate(local, "item.create", { labId: lab.id, kind: "equipment", name: gone, tracking: "individual" });
+  await local.dispose();
   await page.goto("/inventory");
 
   await row(page, gone).getByRole("button", { name: /^Archive/ }).click();
@@ -140,11 +142,11 @@ test("archive is undone from the toast; archived items can be shown and restored
 });
 
 test("the item page shows details and history, and the command palette finds an item by tag", async ({ page, playwright, baseURL }) => {
-  const { admin, lab, tech } = await setup(playwright, baseURL!);
+  const { local, lab } = await setup(playwright, baseURL!);
   const name = unique("Switch");
-  const created = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "individual", ipAddress: "10.5.5.5", coreRole: "Network switch" });
-  await admin.dispose();
-  await signIn(page, tech.login, tech.password);
+  const created = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "individual", ipAddress: "10.5.5.5", coreRole: "Network switch" });
+  await local.dispose();
+  await page.goto("/");
 
   // The shortcut is handled by the page's script, so wait until it is running before pressing the keys.
   await page.waitForFunction(() => (window as unknown as { __lr3Ready?: boolean }).__lr3Ready === true);
@@ -160,15 +162,13 @@ test("the item page shows details and history, and the command palette finds an 
   await expect(page.getByText("10.5.5.5")).toBeVisible();
   await expect(page.getByText("Network switch")).toBeVisible();
   await page.getByRole("tab", { name: /History/ }).click();
-  await expect(page.getByRole("tabpanel", { name: "History" })).toContainText(`Added${ADMIN.name}`);
+  await expect(page.getByRole("tabpanel", { name: "History" })).toContainText("AddedLocal workspace");
   await expectNoSidewaysScroll(page);
 });
 
-test("an administrator creates, edits and archives a lab, and manages a staff account", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician");
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+test("a site is created, edited and archived, and archiving can be undone", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  await local.dispose();
   await page.goto("/labs");
 
   const labName = unique("Physics Lab");
@@ -190,33 +190,13 @@ test("an administrator creates, edits and archives a lab, and manages a staff ac
   await expect(card).toContainText("Archived");
   await page.getByTestId("toast").getByRole("button", { name: "Undo" }).click();
   await expect(card).not.toContainText("Archived");
-
-  await page.goto("/users");
-  const person = page.getByTestId("users").locator("> li", { hasText: tech.name });
-  await person.getByRole("button", { name: /^Edit/ }).click();
-  await person.getByLabel(/Can sign in/).uncheck();
-  await person.getByRole("button", { name: "Save account" }).click();
-  await expect(person.getByTestId("deactivated")).toBeVisible();
-  const blocked = await playwright.request.newContext({ baseURL });
-  expect((await blocked.post("/api/auth/sign-in", { data: { login: tech.login, password: tech.password } })).status()).toBe(401);
-  await blocked.dispose();
-
-  await person.getByRole("button", { name: /^Edit/ }).click();
-  await person.getByLabel(/Can sign in/).check();
-  await person.getByRole("button", { name: "Save account" }).click();
-  await expect(person.getByTestId("deactivated")).toHaveCount(0);
-  await person.getByRole("button", { name: /^Reset password/ }).click();
-  await person.getByLabel(/New temporary password/).fill("fresh temporary pass");
-  await person.getByRole("button", { name: "Reset password", exact: true }).click();
-  await expect(person).toContainText("temporary password not changed yet");
 });
 
-test("accessibility: Labs, Users, the item page and the Edit panel have no WCAG 2.2 AA violations that axe can detect", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const created = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe PC"), tracking: "individual", specs: { ram: "16 GB" } });
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+test("accessibility: Labs, the item page and the Edit panel have no WCAG 2.2 AA violations that axe can detect", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const created = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe PC"), tracking: "individual", specs: { ram: "16 GB" } });
+  await local.dispose();
   const scan = async (label: string) => {
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
@@ -224,10 +204,6 @@ test("accessibility: Labs, Users, the item page and the Edit panel have no WCAG 
   await page.goto("/labs");
   await expect(page.getByTestId("labs")).toBeVisible();
   await scan("labs");
-  await expectNoSidewaysScroll(page);
-  await page.goto("/users");
-  await expect(page.getByTestId("users")).toBeVisible();
-  await scan("users");
   await expectNoSidewaysScroll(page);
   await page.goto(`/inventory/${created.item.id}`);
   await expect(page.getByRole("heading", { level: 2, name: "Details" })).toBeVisible();
@@ -243,11 +219,10 @@ test("accessibility: Labs, Users, the item page and the Edit panel have no WCAG 
 });
 
 test("Edit item: an item with no place or type still saves, and choosing a place in Edit records it", async ({ page, playwright, baseURL }) => {
-  const { admin, lab, tech } = await setup(playwright, baseURL!);
-  const place = await createPlace(admin, lab.id, "Lab bench");
+  const { local, lab } = await setup(playwright, baseURL!);
+  const place = await createPlace(local, lab.id, "Lab bench");
   const name = unique("Imported Scope");
-  const created = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name });
-  await signIn(page, tech.login, tech.password);
+  const created = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name });
   await page.goto(`/inventory/${created.item.id}`);
 
   const panel = page.getByRole("dialog", { name: "Edit item" });

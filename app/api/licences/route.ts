@@ -1,5 +1,8 @@
 import { route } from "@/lib/server/http";
-import { listLicences } from "@/lib/server/licences";
+import {can} from "@/lib/domain/permissions";
+import {isUuid} from "@/lib/server/query-helpers";
+import {listReference} from "@/lib/server/reference";
+import { licenceAccess,safeLicence,listLicences } from "@/lib/server/licences";
 
 const PAGE = 100;
 const id = (value: string | null) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);
@@ -11,11 +14,15 @@ const ids = (value: string | null) => (value ? value.split(",").filter((entry) =
  * Keys are never included.
  */
 export async function GET(request: Request) {
-  return route(request, async ({ db, actor }) => {
+  return route(request, "session", async ({ db, actor, principal }) => {
     const query = new URL(request.url).searchParams;
+    const lab=query.get("lab");
+    await licenceAccess(db,principal,isUuid(lab)?lab:null);
+    const money=principal.kind==="local" || can(principal.grants,"finance.view",lab);
+    if(query.get("choices")==="1") return {options:(await listReference(db,actor,{})).filter(o=>o.field.startsWith("license."))};
     const expiring = Number(query.get("expiring"));
     const found = await listLicences(db, actor, {
-      labId: id(query.get("lab")),
+      hidePurchase:!money,labId: id(query.get("lab")),
       q: query.get("q") ?? undefined,
       statusIds: ids(query.get("status")),
       expiringWithinDays: query.get("expiring") && Number.isInteger(expiring) && expiring >= 0 && expiring <= 3650 ? expiring : undefined,
@@ -26,6 +33,6 @@ export async function GET(request: Request) {
     });
     const more = found.length > PAGE;
     const licences = more ? found.slice(0, PAGE) : found;
-    return { licences, nextCursor: more ? licences[PAGE - 1]!.cursor : null };
+    return { licences:licences.map(l=>safeLicence(l,money)), nextCursor: more ? licences[PAGE - 1]!.cursor : null };
   });
 }

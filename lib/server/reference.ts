@@ -5,7 +5,7 @@ import { rows, type Db, type Tx } from "./db";
 export type RefOption = {
   id: string;
   field: string;
-  /** Permanent key of a choice that came with the product; null for one an administrator added. */
+  /** Permanent key of a choice that came with the product; null for one that was added. */
   seedKey: string | null;
   label: string;
   description: string | null;
@@ -33,7 +33,7 @@ export async function getOption(tx: Tx, id: string): Promise<RefOption | null> {
   return rows<RefOption>(await tx.execute(sql`select ${columns} from ref_options o where o.id = ${id}`))[0] ?? null;
 }
 
-/** Choices for forms and filters. Everyone signed in may read them; archived ones only on request. */
+/** Choices for forms and filters. Archived ones are listed only on request. */
 export async function listReference(db: Db, _actor: Actor, query: { field?: string; includeArchived?: boolean }): Promise<RefOption[]> {
   const filters: SQL[] = [sql`true`];
   if (query.field) filters.push(sql`o.field = ${query.field}`);

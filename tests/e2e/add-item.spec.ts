@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, DESKTOP, expectNoSidewaysScroll, fillRequired, ownerPool, signIn, unique } from "./helpers";
+import { api, createLab, DESKTOP, expectNoSidewaysScroll, fillRequired, ownerPool, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -8,16 +8,15 @@ test.afterAll(async () => owner.end());
 const itemCount = async (name: string) =>
   Number((await owner.query("select count(*) n from items i join item_names n on n.id = i.name_id where n.name = $1", [name])).rows[0].n);
 
-test("§0 success test: a technician adds an item from Home and sees it in Inventory with its tag", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+test("§0 success test: an item is added from Home and then found in Inventory with its tag", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
 
-  await signIn(page, tech.login, tech.password);
+  await page.goto("/");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Projector");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   const save = page.getByRole("button", { name: "Save item", exact: true });
   await expect(save).toBeInViewport({ ratio: 1 });
   await save.click();
@@ -39,17 +38,15 @@ test("§0 success test: a technician adds an item from Home and sees it in Inven
 });
 
 test("a supply is saved with an opening quantity and unit, and a group with its count", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  await signIn(page, tech.login, tech.password);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
 
   await page.goto("/inventory");
-  await page.getByRole("button", { name: "Add your first item" }).click();
+  await page.getByRole("button", { name: "Add item", exact: true }).click();
   await page.getByRole("radio", { name: /Supply/ }).check();
   const supply = unique("Gloves");
   await page.getByLabel("Item name").fill(supply);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   await page.getByLabel("Opening quantity").fill("12");
   await page.getByLabel("Stock unit").selectOption("boxes");
   await page.getByRole("button", { name: "Save & add another" }).click();
@@ -69,15 +66,14 @@ test("a supply is saved with an opening quantity and unit, and a group with its 
 });
 
 test("a wrong IP address is explained beside the field and nothing typed is lost", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  await signIn(page, tech.login, tech.password);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  await page.goto("/");
 
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Desktop PC");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page, "Room 1", DESKTOP);
+  await fillRequired(page, "Room 1", DESKTOP, lab.id);
   await page.getByText("Optional details").click();
   await page.getByLabel("IP address").fill("10.0.0.999");
   await page.getByLabel("AnyDesk ID").fill("123 456 789");
@@ -99,10 +95,9 @@ test("a wrong IP address is explained beside the field and nothing typed is lost
 });
 
 test("closing the panel keeps the draft, and reopening restores it", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  await signIn(page, tech.login, tech.password);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  await page.goto("/");
 
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   await page.getByLabel("Item name").fill("Half typed");
@@ -113,9 +108,9 @@ test("closing the panel keeps the draft, and reopening restores it", async ({ pa
 });
 
 test("accessibility: Home, Inventory and the Add item panel have no WCAG 2.2 AA violations that axe can detect", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+  const local = await api(playwright.request, baseURL!);
+  await local.dispose();
+  await page.goto("/");
   const scan = async (label: string) => {
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
@@ -132,13 +127,14 @@ test("accessibility: Home, Inventory and the Add item panel have no WCAG 2.2 AA 
 });
 
 test("Save item with nothing filled saves nothing and lists what is missing", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  await signIn(page, tech.login, tech.password);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  await page.goto("/");
   const before = Number((await owner.query("select count(*) n from items where lab_id = $1", [lab.id])).rows[0].n);
 
   await page.getByRole("button", { name: "Add item", exact: true }).click();
+  // The workspace has several sites, so the site is chosen first: this test is about the other required fields.
+  await page.getByRole("dialog", { name: "Add item" }).getByRole("combobox", { name: "Site", exact: true }).selectOption(lab.id);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
   const summary = page.getByTestId("error-summary");
   await expect(summary).toContainText("Fill in Item name, Product type and Place to save this item.");
@@ -151,15 +147,14 @@ test("Save item with nothing filled saves nothing and lists what is missing", as
 });
 
 test("a site with no places: Add a place inside the form, then save; Save & add another keeps type and place; the item page shows the place", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  await signIn(page, tech.login, tech.password);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  await page.goto("/");
 
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const first = unique("Projector");
   await page.getByLabel("Item name").fill(first);
-  await fillRequired(page, "Bench room");
+  await fillRequired(page, "Bench room", undefined, lab.id);
   const type = await page.getByRole("combobox", { name: "Product type", exact: true }).inputValue();
   const place = await page.getByRole("combobox", { name: "Place", exact: true }).inputValue();
   await page.getByRole("button", { name: "Save & add another" }).click();
@@ -175,16 +170,15 @@ test("a site with no places: Add a place inside the form, then save; Save & add 
 });
 
 test("an item with no fixed place: Anywhere in the site saves, and Inventory and the item page say so", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  await admin.dispose();
-  await signIn(page, tech.login, tech.password);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  await local.dispose();
+  await page.goto("/");
 
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Extension Reel");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   // fillRequired added a place; this item instead has none fixed.
   await page.getByRole("combobox", { name: "Place", exact: true }).selectOption({ label: "Anywhere in the site (no fixed place)" });
   await expect(page.getByText("It has no fixed place; it is somewhere in the site.")).toBeVisible();

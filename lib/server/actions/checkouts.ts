@@ -1,17 +1,20 @@
+import { edition } from "@/lib/edition/server";
+import { parseWorkOrderCreate, runWorkOrderCreate } from "./issues";
+import { runService } from "./service";
 import { partsGuard } from "../guards";
 /** Handing equipment out, taking it back, the recipient's acceptance, and requests. */
-import { notify } from "../attention";
 import { requireDetached } from "./parts";
 import { sql } from "drizzle-orm";
+import { checkoutCapacity } from "@/lib/domain/condition";
 import { tidyName } from "@/lib/domain/names";
 import { isDate, todayIn } from "@/lib/domain/weeks";
-import { requireAdministrator, requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { checkedOutUnits, listCheckouts, listRequests, type Checkout, type CheckoutRequest } from "../checkouts";
+import { readCurrentCondition } from "../condition";
 import { rows, type Tx } from "../db";
 import { conflict, forbidden, notFound, validation, type Issue as FieldIssue } from "../errors";
-import { requireLabRead } from "../inventory";
 import { isUuid } from "../query-helpers";
+import { hasLoanHold, OPEN_END, readWindow, recordRequestStep, reservableUnits, reservedUnits } from "../reservations";
 
 const blank = (value: unknown) => value == null || value === "";
 const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);
@@ -39,13 +42,15 @@ async function lockItem(tx: Tx, itemId: string): Promise<Item> {
 export type CheckoutInput = {
   itemId: string;
   quantity: number;
-  recipientKind: "user" | "person" | "location";
+  recipientKind: "person" | "location" | "user";
   recipientUserId: string | null;
-  recipientName: string | null;
+  requestVersion: number | null;
+  recipientName: string;
   purpose: string | null;
   dueDate: string | null;
-  requireAcceptance: boolean;
   requestId: string | null;
+  conditionReason: string | null;
+  included: string | null;
 };
 
 export function parseCheckoutCreate(payload: unknown): CheckoutInput {
@@ -56,22 +61,29 @@ export function parseCheckoutCreate(payload: unknown): CheckoutInput {
   if (!isUuid(source.itemId)) issues.push({ path: "itemId", message: "Choose the item to hand out." });
   const quantity = blank(source.quantity) ? 1 : source.quantity;
   if (!Number.isInteger(quantity) || (quantity as number) < 1) issues.push({ path: "quantity", message: "Enter how many units, 1 or more." });
-  if (kind !== "user" && kind !== "person" && kind !== "location") issues.push({ path: "recipientKind", message: "Choose who or where it is going." });
-  if (kind === "user" && !isUuid(source.recipientUserId)) issues.push({ path: "recipientUserId", message: "Choose the person from the list." });
-  if ((kind === "person" || kind === "location") && !name) issues.push({ path: "recipientName", message: kind === "person" ? "Enter the person's name." : "Enter the place." });
+  if (kind==="user" && isUuid(source.requestId)) {
+    if(!isUuid(source.recipientUserId) || !Number.isInteger(source.requestVersion))
+      issues.push({path:"requestId",message:"Review the current reservation and recipient."});
+  } else if (kind !== "person" && kind !== "location") issues.push({ path: "recipientKind", message: "Choose who or where it is going." });
+  else if (!name) issues.push({ path: "recipientName", message: kind === "person" ? "Enter the person's name." : "Enter the place." });
   if (!blank(source.dueDate) && !isDate(source.dueDate)) issues.push({ path: "dueDate", message: "Enter the date it is due back." });
   if (!blank(source.requestId) && !isUuid(source.requestId)) issues.push({ path: "requestId", message: "That request no longer exists." });
-  if (source.requireAcceptance === true && kind !== "user") issues.push({ path: "requireAcceptance", message: "Only a person with an account can confirm receipt." });
+  const included=typeof source.included==="string"?source.included.trim():"";
+  if(included.length>500 || (source.included!=null&&typeof source.included!=="string"))
+    issues.push({path:"included",message:"Describe the included accessories in 500 characters or fewer."});
+  const reason = typeof source.conditionReason === "string" ? source.conditionReason.trim() : "";
+  if (reason.length > 500) issues.push({ path: "conditionReason", message: "Keep the reason to 500 characters or fewer." });
   if (issues.length) throw validation(issues);
   return {
+    conditionReason: reason || null, included:included||null,
     itemId: source.itemId as string,
     quantity: quantity as number,
     recipientKind: kind as CheckoutInput["recipientKind"],
-    recipientUserId: kind === "user" ? (source.recipientUserId as string) : null,
-    recipientName: kind === "user" ? null : name,
+    recipientName: name ?? "",
+    recipientUserId: kind==="user"?source.recipientUserId as string:null,
+    requestVersion: kind==="user"?source.requestVersion as number:null,
     purpose: text(source.purpose),
     dueDate: isDate(source.dueDate) ? source.dueDate : null,
-    requireAcceptance: source.requireAcceptance === true,
     requestId: isUuid(source.requestId) ? source.requestId : null,
   };
 }
@@ -80,11 +92,10 @@ export function parseCheckoutCreate(payload: unknown): CheckoutInput {
  * Hands units of an item to a recipient. The item row is locked first, and what is free is worked out
  * from that locked state, so two people handing out the last unit at the same moment cannot both succeed.
  */
-export async function runCheckoutCreate(tx: Tx, actor: Actor, input: CheckoutInput) {
+export async function runCheckoutCreate(tx: Tx, actor: Actor, input: CheckoutInput, hosted=false) {
   // Handing out equipment takes its parts with it, so nothing may be fitted or taken out while this is decided.
   await partsGuard(tx);
   const item = await lockItem(tx, input.itemId);
-  await requireLabWrite(tx, actor, item.lab_id);
   if (item.kind === "supply") throw validation([{ path: "itemId", message: "Supplies are used up, not lent. Record a stock movement instead." }]);
   if (!item.usable) throw conflict("NOT_ACTIVE", `${item.tag} is archived or no longer in service and cannot be handed out.`);
   if (item.in_transit) throw conflict("IN_TRANSIT", `${item.tag} is on a transfer that has not been received yet.`);
@@ -92,7 +103,19 @@ export async function runCheckoutCreate(tx: Tx, actor: Actor, input: CheckoutInp
   await requireDetached(tx, item.id, "handed out");
   if (input.dueDate && input.dueDate < todayIn()) throw validation([{ path: "dueDate", message: "The due date cannot be in the past." }]);
 
+  // A reservation can be consumed only by its active requester, within the agreed dates.
+  let recipient=input.recipientName;
+  if (input.recipientKind==="user" || (hosted && input.requestId)) {
+    recipient = await edition.reservedRecipient(tx, actor, item, input);
+  }
   const out = await checkedOutUnits(tx, item.id);
+  // Units reserved for other requests on any day of this loan are not free to hand out; its own reservation is.
+  const held = await reservedUnits(tx, item.id, { from: todayIn(), until: input.dueDate ?? OPEN_END }, input.requestId);
+  if (held > 0 && input.quantity > item.quantity - out - held) {
+    const left = Math.max(0, item.quantity - out - held);
+    throw conflict("NOT_AVAILABLE", `${held} ${held === 1 ? "unit" : "units"} of ${item.tag} ${held === 1 ? "is" : "are"} reserved for other requests during this loan.`,
+      [{ path: "quantity", message: left === 0 ? "None free for these dates." : `Only ${left} free for these dates.` }]);
+  }
   const free = item.quantity - out;
   if (input.quantity > free) {
     throw conflict(
@@ -102,39 +125,53 @@ export async function runCheckoutCreate(tx: Tx, actor: Actor, input: CheckoutInp
     );
   }
 
-  let recipientName = input.recipientName;
-  if (input.recipientUserId) {
-    const user = rows<{ name: string; active: boolean }>(await tx.execute(sql`select name, active from users where id = ${input.recipientUserId}`))[0];
-    if (!user?.active) throw validation([{ path: "recipientUserId", message: "Choose a person who can sign in." }]);
-    recipientName = user.name;
+  // What is known about the units' condition decides how many can go and whether a reason is needed.
+  const current = await readCurrentCondition(tx, item.id);
+  const work = rows<{ n: number; down: boolean }>(
+    await tx.execute(sql`
+      select count(*)::int as n, bool_or(w.downtime_since is not null) as down from work_orders w join ref_options st on st.id = w.status_id
+      where w.item_id = ${item.id} and (w.downtime_since is not null or st.seed_key in ('work_status.in_progress', 'work_status.under_testing', 'work_status.waiting_for_parts'))`),
+  )[0]!;
+  if (work.down || await hasLoanHold(tx,item.id)) throw conflict("NOT_USABLE", "This item is out of service. Record its return to service before lending it.");
+  const activeWork = work.n;
+  const capacity = checkoutCapacity({ quantity: item.quantity, checkedOut: out, individual: item.tracking === "individual", activeWork, current, requested: input.quantity });
+  if (capacity.verdict === "refused") {
+    const already = out > 0 ? ` ${out} of ${item.quantity} ${out === 1 ? "is" : "are"} already checked out.` : "";
+    throw conflict("NOT_USABLE", `${item.tag}: ${capacity.why}${already}`, [{ path: "quantity", message: capacity.usableFree === 0 ? "None can be taken." : `Only ${capacity.usableFree} can be taken.` }]);
   }
+  if (held && input.quantity+held>capacity.usableFree)
+    throw conflict("NOT_AVAILABLE","Other reservations need the remaining usable units.");
+  if (capacity.verdict === "reason_needed" && !input.conditionReason) {
+    throw validation([{ path: "conditionReason", message: "Say why it is being handed out in this condition." }]);
+  }
+
   if (input.requestId) {
     const request = rows<{ item_id: string; quantity: number; fulfilled_quantity: number; status: string }>(
       await tx.execute(sql`select item_id, quantity, fulfilled_quantity, status from checkout_requests where id = ${input.requestId} for update`),
     )[0];
     if (!request || request.item_id !== item.id) throw validation([{ path: "requestId", message: "That request is not for this item." }]);
-    if (request.status !== "pending" && request.status !== "partly_fulfilled") throw conflict("REQUEST_CLOSED", "That request has already been fulfilled or cancelled.");
+    if (!OPEN.includes(request.status)) throw conflict("REQUEST_CLOSED", "That request has already been fulfilled or cancelled.");
     const wanted = request.quantity - request.fulfilled_quantity;
     if (input.quantity > wanted) throw validation([{ path: "quantity", message: `The request has ${wanted} still to hand out.` }]);
     const fulfilled = request.fulfilled_quantity + input.quantity;
-    await tx.execute(sql`update checkout_requests set fulfilled_quantity = ${fulfilled}, status = ${fulfilled === request.quantity ? "fulfilled" : "partly_fulfilled"} where id = ${input.requestId}`);
+    const next = fulfilled === request.quantity ? "fulfilled" : "partly_fulfilled";
+    await tx.execute(sql`update checkout_requests set fulfilled_quantity = ${fulfilled}, status = ${next} where id = ${input.requestId}`);
+    await recordRequestStep(tx, actor, input.requestId, request.status, next, `${input.quantity} handed out`);
   }
-  // Someone taking an item themselves has, by doing so, received it: there is nothing further to confirm.
-  const acceptance = input.requireAcceptance && input.recipientUserId !== actor.id && !actor.localWorkspace ? "pending" : "not_required";
+  const acceptance = input.recipientKind==="user"?"pending":"not_required";
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into checkouts (item_id, quantity, recipient_kind, recipient_user_id, recipient_name, purpose, due_date, checked_out_by, request_id, acceptance)
-      values (${item.id}, ${input.quantity}, ${input.recipientKind}, ${input.recipientUserId}, ${recipientName}, ${input.purpose}, ${input.dueDate}, ${actor.id}, ${input.requestId}, ${acceptance})
+      insert into checkouts (item_id, quantity, recipient_kind, recipient_user_id, recipient_name, purpose, due_date, checked_out_by, request_id, acceptance, condition_reason, included)
+      values (${item.id}, ${input.quantity}, ${input.recipientKind}, ${input.recipientUserId}, ${recipient}, ${input.purpose}, ${input.dueDate}, ${actor.id}, ${input.requestId}, ${acceptance}, ${input.conditionReason}, ${input.included})
       returning id`),
   )[0]!;
-  await notify(tx, actor, input.recipientUserId, "checkout", acceptance === "pending" ? `${item.tag} was handed to you. Please confirm that you have it.` : `${item.tag} was handed to you.`, "/checkouts", `checkout:${created.id}`);
-  await audit(tx, actor, "checkout.create", "checkout", created.id, item.lab_id, { itemId: item.id, quantity: input.quantity, recipient: recipientName, kind: input.recipientKind });
+  await audit(tx, actor, "checkout.create", "checkout", created.id, item.lab_id, { itemId: item.id, quantity: input.quantity, recipient, kind: input.recipientKind, recipientUserId:input.recipientUserId });
   return oneCheckout(tx, actor, created.id);
 }
 
 // ---- returning --------------------------------------------------------------
 
-type Locked = { id: string; item_id: string; lab_id: string; quantity: number; returned_quantity: number; status: string; acceptance: string; recipient_user_id: string | null; version: number };
+type Locked = { id: string; item_id: string; lab_id: string; quantity: number; returned_quantity: number; status: string; acceptance: string; version: number };
 async function lockCheckout(tx: Tx, id: string, expectedVersion: number): Promise<Locked> {
   // The item is locked before the checkout, the same order a new checkout takes them in.
   const item = rows<{ item_id: string }>(await tx.execute(sql`select item_id from checkouts where id = ${id}`))[0];
@@ -142,14 +179,14 @@ async function lockCheckout(tx: Tx, id: string, expectedVersion: number): Promis
   await tx.execute(sql`select id from items where id = ${item.item_id} for update`);
   const found = rows<Locked>(
     await tx.execute(sql`
-      select c.id, c.item_id, i.lab_id, c.quantity, c.returned_quantity, c.status, c.acceptance, c.recipient_user_id, c.version
+      select c.id, c.item_id, i.lab_id, c.quantity, c.returned_quantity, c.status, c.acceptance, c.version
       from checkouts c join items i on i.id = c.item_id where c.id = ${id} for update of c`),
   )[0]!;
   if (found.version !== expectedVersion) throw stale("checkout");
   return found;
 }
 
-/** The one place a checkout's outstanding units are closed off: an ordinary return, a recovery by an administrator, or a loss. */
+/** The one place a checkout's outstanding units are closed off: an ordinary return, a recovery, or a loss. */
 async function takeBack(tx: Tx, actor: Actor, checkout: Locked, quantity: number, note: string | null, reason: "return" | "recovery" | "lost") {
   const outstanding = checkout.quantity - checkout.returned_quantity;
   if (checkout.status !== "active") throw conflict("ALREADY_RETURNED", "Everything on this checkout has already been returned.");
@@ -165,24 +202,38 @@ async function takeBack(tx: Tx, actor: Actor, checkout: Locked, quantity: number
   return all;
 }
 
-export type ReturnInput = { id: string; expectedVersion: number; quantity: number | null; note: string | null };
+export type ReturnInput = { id: string; expectedVersion: number; quantity: number | null; note: string | null; damaged:boolean };
 export function parseCheckoutReturn(payload: unknown): ReturnInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: FieldIssue[] = [];
   if (!isUuid(source.id)) issues.push({ path: "id", message: "That checkout no longer exists." });
   if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: OUT_OF_DATE });
+  if(source.damaged===true && !text(source.note)) issues.push({path:"note",message:"Describe the damage."});
   if (!blank(source.quantity) && (!Number.isInteger(source.quantity) || (source.quantity as number) < 1)) issues.push({ path: "quantity", message: "Enter how many came back, 1 or more." });
   if (issues.length) throw validation(issues);
-  return { id: source.id as string, expectedVersion: source.expectedVersion as number, quantity: blank(source.quantity) ? null : (source.quantity as number), note: text(source.note) };
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, quantity: blank(source.quantity) ? null : (source.quantity as number), note: text(source.note), damaged:source.damaged===true };
 }
 
 /** Records that units came back. Allowed whatever has happened to the item since: a retired or archived item can still be returned. */
 export async function runCheckoutReturn(tx: Tx, actor: Actor, input: ReturnInput) {
   const checkout = await lockCheckout(tx, input.id, input.expectedVersion);
-  await requireLabWrite(tx, actor, checkout.lab_id);
   const quantity = input.quantity ?? checkout.quantity - checkout.returned_quantity;
   const all = await takeBack(tx, actor, checkout, quantity, input.note, "return");
-  await audit(tx, actor, "checkout.return", "checkout", checkout.id, checkout.lab_id, { quantity, all });
+  let repairId:string|null=null;
+  if(input.damaged){
+    const priority=rows<{id:string}>(await tx.execute(sql`select id from ref_options where field='priority'
+      and archived_at is null order by (seed_key='priority.high') desc,sort_order,id limit 1`))[0];
+    if(!priority) throw conflict("NOT_AVAILABLE","Set up a repair priority first.");
+    const {workOrder}=await runWorkOrderCreate(tx,actor,parseWorkOrderCreate({itemId:checkout.item_id,
+      priorityId:priority.id,title:"Damage on return · "+quantity+" unit(s)",description:input.note,requiresTest:true}));
+    repairId=workOrder.id;
+    // A group with units still out cannot enter whole-asset downtime yet. The damage hold
+    // in reservableUnits and checkout.create protects it while staff account for the rest.
+    if(!await checkedOutUnits(tx,checkout.item_id) && !(await tx.execute(sql`select 1 from work_orders
+      where item_id=${checkout.item_id} and downtime_since is not null`)).rowCount)
+      await runService(tx,actor,{id:workOrder.id,expectedVersion:workOrder.version,kind:"start",note:input.note!},true);
+  }
+  await audit(tx, actor, "checkout.return", "checkout", checkout.id, checkout.lab_id, { quantity, all, repairId });
   return oneCheckout(tx, actor, checkout.id);
 }
 
@@ -202,26 +253,23 @@ export function parseCheckoutRespond(payload: unknown): RespondInput {
 }
 
 /**
- * The person the item was handed to confirms they have it, or declines. A response belongs to one
+ * Records an acknowledgement or dispute after the hosted recipient check. A response belongs to one
  * checkout and is accepted only while that checkout is active and waiting: an old link or a repeated
  * click cannot touch a later checkout or apply twice. Declining disputes the handover; it does not
  * return anything.
  */
 export async function runCheckoutRespond(tx: Tx, actor: Actor, input: RespondInput) {
   const checkout = await lockCheckout(tx, input.id, input.expectedVersion);
-  if (checkout.recipient_user_id !== actor.id) throw forbidden("Only the person it was handed to can confirm or decline.");
-  if (checkout.status !== "active" || checkout.acceptance !== "pending") throw conflict("NOT_PENDING", "This handover is no longer waiting for your answer.");
+  if (checkout.status !== "active" || checkout.acceptance !== "pending") throw conflict("NOT_PENDING", "This handover is no longer waiting to be confirmed.");
   // Declining is a statement by the recipient ("I do not have it" or "this is wrong"). It is not evidence that the
-  // units are back in the lab, so nothing is returned: they stay out, and not lendable, until the lab's staff
-  // record a real return or account for a loss.
+  // units are back in the lab, so nothing is returned: they stay out, and not lendable, until a real
+  // return is recorded or a loss is accounted for.
   await tx.execute(sql`update checkouts set acceptance = ${input.decision}, acceptance_at = clock_timestamp(), acceptance_note = ${input.note} where id = ${checkout.id}`);
-  const giver = rows<{ checked_out_by: string; tag: string }>(await tx.execute(sql`select c.checked_out_by, i.tag from checkouts c join items i on i.id = c.item_id where c.id = ${checkout.id}`))[0]!;
-  await notify(tx, actor, giver.checked_out_by, "checkout", input.decision === "accepted" ? `${actor.name} confirmed receiving ${giver.tag}.` : `${actor.name} says they do not have ${giver.tag}, or that it is wrong. It is still recorded as out: find it and record its return, or account for it as lost. They wrote: ${input.note}`, "/checkouts", `checkout-response:${checkout.id}`);
-  await audit(tx, actor, "checkout.respond", "checkout", checkout.id, checkout.lab_id, { decision: input.decision });
+  await audit(tx, actor, "checkout.respond", "checkout", checkout.id, checkout.lab_id, { decision: input.decision, note:input.note });
   return oneCheckout(tx, actor, checkout.id);
 }
 
-// ---- checkout.recover: an administrator closes a checkout nobody can return -
+// ---- checkout.recover: closing a checkout nobody can return -
 
 export type RecoverInput = { id: string; expectedVersion: number; disposition: "found" | "lost"; note: string };
 export function parseCheckoutRecover(payload: unknown): RecoverInput {
@@ -237,7 +285,7 @@ export function parseCheckoutRecover(payload: unknown): RecoverInput {
 }
 
 /**
- * An administrator closes a checkout that cannot be returned by its recipient. It must say which of two
+ * Closes a checkout that cannot be returned by its recipient. It must say which of two
  * things is true, and each has its consequence in the same transaction:
  *  - found: the units are physically back in the lab. They become available again.
  *  - lost: the units are gone. They are taken off the record at once (a single asset is marked lost; a
@@ -245,7 +293,6 @@ export function parseCheckoutRecover(payload: unknown): RecoverInput {
  * A note alone never puts units back into the lendable pool.
  */
 export async function runCheckoutRecover(tx: Tx, actor: Actor, input: RecoverInput) {
-  requireAdministrator(actor, "close a checkout that cannot be returned normally");
   const checkout = await lockCheckout(tx, input.id, input.expectedVersion); // also locks the item
   const quantity = checkout.quantity - checkout.returned_quantity;
   await takeBack(tx, actor, checkout, quantity, input.note, input.disposition === "found" ? "recovery" : "lost");
@@ -266,7 +313,10 @@ export async function runCheckoutRecover(tx: Tx, actor: Actor, input: RecoverInp
 }
 // ---- requests ---------------------------------------------------------------
 
-export type RequestInput = { itemId: string; quantity: number; purpose: string | null; neededBy: string | null };
+/** States in which a request is still open: it can be reserved, handed out, withdrawn or declined. */
+const OPEN = ["pending", "reserved", "partly_fulfilled"];
+
+export type RequestInput = { itemId: string; quantity: number; purpose: string | null; neededBy: string | null; wanted: { from: string; until: string } | null };
 export function parseRequestCreate(payload: unknown): RequestInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: FieldIssue[] = [];
@@ -275,20 +325,23 @@ export function parseRequestCreate(payload: unknown): RequestInput {
   if (!Number.isInteger(quantity) || (quantity as number) < 1) issues.push({ path: "quantity", message: "Enter how many you need, 1 or more." });
   if (!blank(source.neededBy) && !isDate(source.neededBy)) issues.push({ path: "neededBy", message: "Enter the date you need it by." });
   if (issues.length) throw validation(issues);
-  return { itemId: source.itemId as string, quantity: quantity as number, purpose: text(source.purpose), neededBy: isDate(source.neededBy) ? source.neededBy : null };
+  // The dates wanted are optional, as before; when given, both ends are needed.
+  const wanted = blank(source.wantedFrom) && blank(source.wantedUntil) ? null : readWindow(source.wantedFrom, source.wantedUntil);
+  return { itemId: source.itemId as string, quantity: quantity as number, purpose: text(source.purpose), neededBy: isDate(source.neededBy) ? source.neededBy : wanted?.from ?? null, wanted };
 }
 
 /** Asks for an item. Nothing is set aside: units are only taken out of the free pool when they are actually handed over. */
 export async function runRequestCreate(tx: Tx, actor: Actor, input: RequestInput) {
   // The item is locked, so its lab, its state and its count cannot change between this check and the insert.
   const item = await lockItem(tx, input.itemId);
-  await requireLabRead(tx, actor, item.lab_id);
   if (item.kind === "supply" || !item.usable) throw validation([{ path: "itemId", message: "This item cannot be requested." }]);
   if (input.quantity > item.quantity) throw validation([{ path: "quantity", message: `There are only ${item.quantity} of these.` }]);
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into checkout_requests (item_id, quantity, requester_id, purpose, needed_by) values (${item.id}, ${input.quantity}, ${actor.id}, ${input.purpose}, ${input.neededBy}) returning id`),
+      insert into checkout_requests (item_id, quantity, requester_id, purpose, needed_by, wanted_from, wanted_until)
+      values (${item.id}, ${input.quantity}, ${actor.id}, ${input.purpose}, ${input.neededBy}, ${input.wanted?.from ?? null}, ${input.wanted?.until ?? null}) returning id`),
   )[0]!;
+  await recordRequestStep(tx, actor, created.id, null, "pending", input.purpose, input.wanted);
   await audit(tx, actor, "request.create", "request", created.id, item.lab_id, { itemId: item.id, quantity: input.quantity });
   return oneRequest(tx, actor, created.id);
 }
@@ -303,7 +356,7 @@ export function parseRequestCancel(payload: unknown): RequestCancelInput {
   return { id: source.id as string, expectedVersion: source.expectedVersion as number, note: text(source.note) };
 }
 
-/** The requester withdraws a request, or the lab's staff decline what is left of it. What was already handed out stays handed out. */
+/** One's own request is withdrawn; anyone else's is declined with a reason. What was already handed out stays handed out. */
 export async function runRequestCancel(tx: Tx, actor: Actor, input: RequestCancelInput) {
   // Item first, then the request: the same order as handing out for a request. Rights are checked against the
   // lab the locked item is in now, not one read before a move.
@@ -316,13 +369,57 @@ export async function runRequestCancel(tx: Tx, actor: Actor, input: RequestCance
   if (!found) throw notFound("That request no longer exists.");
   const request = { ...found, lab_id: item.lab_id };
   if (request.requester_id !== actor.id) {
-    await requireLabWrite(tx, actor, request.lab_id);
     if (!input.note) throw validation([{ path: "note", message: "Say why the request is being declined." }]);
   }
   if (request.version !== input.expectedVersion) throw stale("request");
-  if (request.status !== "pending" && request.status !== "partly_fulfilled") throw conflict("REQUEST_CLOSED", "That request has already been fulfilled or cancelled.");
+  if (!OPEN.includes(request.status)) throw conflict("REQUEST_CLOSED", "That request has already been fulfilled or cancelled.");
+  // Closing it releases whatever it still held; units already handed out stay handed out.
   await tx.execute(sql`update checkout_requests set status = 'cancelled', closed_by = ${actor.id}, close_note = ${input.note} where id = ${request.id}`);
-  await notify(tx, actor, request.requester_id, "request", `Your request for equipment was declined: ${input.note ?? ""}`, "/checkouts", `request-cancel:${request.id}`);
+  await recordRequestStep(tx, actor, request.id, request.status, "cancelled", input.note);
   await audit(tx, actor, "request.cancel", "request", request.id, request.lab_id, { note: input.note });
   return oneRequest(tx, actor, request.id);
+}
+
+/** Staff decline someone's request with a reason. It releases what the request held, as a withdrawal does. */
+export function parseRequestDecline(payload: unknown): RequestCancelInput {
+  const input = parseRequestCancel(payload);
+  if (!input.note) throw validation([{ path: "note", message: "Say why the request is being declined." }]);
+  return input;
+}
+export const runRequestDecline = runRequestCancel;
+
+export type ReserveInput = { id: string; expectedVersion: number; window: { from: string; until: string } };
+export function parseRequestReserve(payload: unknown): ReserveInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: FieldIssue[] = [];
+  if (!isUuid(source.id)) issues.push({ path: "id", message: "That request no longer exists." });
+  if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: OUT_OF_DATE });
+  if (issues.length) throw validation(issues);
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, window: readWindow(source.from, source.until) };
+}
+
+/**
+ * Sets units aside for an approved window. The item is locked first, so two people promising the last unit for
+ * overlapping days are decided one after the other, and the second is told what is left.
+ */
+export async function runRequestReserve(tx: Tx, actor: Actor, input: ReserveInput) {
+  const pointer = rows<{ item_id: string }>(await tx.execute(sql`select item_id from checkout_requests where id = ${input.id}`))[0];
+  if (!pointer) throw notFound("That request no longer exists.");
+  const item = await lockItem(tx, pointer.item_id);
+  const request = rows<{ status: string; version: number; quantity: number; fulfilled_quantity: number }>(
+    await tx.execute(sql`select status, version, quantity, fulfilled_quantity from checkout_requests where id = ${input.id} for update`),
+  )[0]!;
+  if (request.version !== input.expectedVersion) throw stale("request");
+  if (request.status !== "pending" && request.status !== "reserved") throw conflict("REQUEST_CLOSED", "That request has already been handed out, withdrawn or declined.");
+  if (!item.usable) throw conflict("NOT_ACTIVE", `${item.tag} is archived or no longer in service and cannot be reserved.`);
+  const wanted = request.quantity - request.fulfilled_quantity;
+  const left = await reservableUnits(tx, item, input.window, input.id);
+  if (wanted > left) {
+    throw conflict("NOT_AVAILABLE", left === 0 ? `No units of ${item.tag} are free on those dates.` : `Only ${left} of ${item.tag} ${left === 1 ? "is" : "are"} free on those dates; the request needs ${wanted}.`,
+      [{ path: "from", message: left === 0 ? "None free on these dates." : `Only ${left} free on these dates.` }]);
+  }
+  await tx.execute(sql`update checkout_requests set status = 'reserved', reserved_from = ${input.window.from}, reserved_until = ${input.window.until} where id = ${input.id}`);
+  await recordRequestStep(tx, actor, input.id, request.status, "reserved", null, input.window);
+  await audit(tx, actor, "request.reserve", "request", input.id, item.lab_id, { from: input.window.from, until: input.window.until, quantity: wanted });
+  return oneRequest(tx, actor, input.id);
 }

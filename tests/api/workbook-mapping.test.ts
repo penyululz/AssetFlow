@@ -15,7 +15,7 @@ import "@/lib/server/job-kinds";
 import { getJob, kick, type Job } from "@/lib/server/jobs";
 import { assetIdOf, readWorkbook } from "@/lib/server/workbook";
 import type { ImportResult, WorkbookPreview } from "@/lib/server/workbook-import";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 let lab: string;
@@ -120,7 +120,9 @@ beforeAll(async () => {
   lab = (await addLab(t, "Networking Lab")).lab.id;
   await t.owner.query("update labs set code = 'C7-3-C' where id = $1", [lab]);
   other = (await addLab(t, "Other Lab")).lab.id;
-  faris = await addUser(t, "technician", "Faris", [lab]);
+  // the workbook names its owner, and a staff account kept from before the upgrade has that very name:
+  // the import still gives the work to nobody and tells nobody
+  faris = await formerStaff(t, "Faris");
   // An asset ID that already belongs to something else, in another lab.
   await mutate(t.db, t.admin, "item.create", { labId: other, kind: "equipment", name: "Someone else's switch", tracking: "individual", tag: "TAKEN-01" });
   fileId = await send("C7-3-C.xlsx", await workbook(ASSETS, [{ ending: "2026-09-25", rows: FIRST }, { ending: "2026-10-02", rows: SECOND }]));
@@ -151,14 +153,14 @@ test("before anything is saved, the preview says what each fault and action will
   expect(preview.items.find((item) => item.item === "Laptop Acer")).toMatchObject({ tag: "TTCMTNG0013", quantity: 1, inRegister: false });
   expect(preview.items.find((item) => item.item === "Multimeter")).toMatchObject({ tag: "", quantity: 5 });
   const first = preview.work.filter((entry) => entry.sheet === "WEEK 2026-09-25");
-  expect(first.map((entry) => [entry.item, entry.quantity, entry.issueType, entry.actionChoice, entry.ownerKnown, entry.resolved])).toEqual([
-    ["Old laptop", 1, "Battery Issue", "Missing Parts", true, false],
-    ["Multimeter", 2, "Battery Issue", "Missing Parts", false, false],
-    ["VGA-only monitor", 6, "Power Issue", "Needs Inspection", false, false],
-    ["VGA-only monitor", 2, "Power Issue", "Needs Inspection", false, false],
-    ["VGA-only monitor", 1, null, "Needs Testing", false, false], // asks for a test: not a problem with the item
-    ["VGA-only monitor", 1, "Unknown Issue", null, false, false], // words that match nothing are not guessed at
-    ["Mystery device", 1, "Physical Damage", "Needs Repair", false, true], // the workbook says it is dealt with
+  expect(first.map((entry) => [entry.item, entry.quantity, entry.issueType, entry.actionChoice, entry.owner, entry.resolved])).toEqual([
+    ["Old laptop", 1, "Battery Issue", "Missing Parts", "Faris", false],
+    ["Multimeter", 2, "Battery Issue", "Missing Parts", "Procurement", false],
+    ["VGA-only monitor", 6, "Power Issue", "Needs Inspection", null, false],
+    ["VGA-only monitor", 2, "Power Issue", "Needs Inspection", null, false],
+    ["VGA-only monitor", 1, null, "Needs Testing", null, false], // asks for a test: not a problem with the item
+    ["VGA-only monitor", 1, "Unknown Issue", null, null, false], // words that match nothing are not guessed at
+    ["Mystery device", 1, "Physical Damage", "Needs Repair", null, true], // the workbook says it is dealt with
   ]);
   expect(first[5]).toMatchObject({ fault: "Strange smell", unknownFault: true });
   expect(preview.problems.map((problem) => problem.message)).toContainEqual(expect.stringContaining("Old laptop: the register lists these one by one"));
@@ -199,7 +201,7 @@ test("each weekly row is recorded against the record its asset ID names", async 
   expect(result.skipped.map((entry) => `${entry.item}: ${entry.reason}`)).toContainEqual("Old laptop: Row 7: the register lists these one by one, each with its asset ID, and this row does not give one of them.");
 });
 
-test("faults become issues and actions become work orders, with their type, owner, priority and date", async () => {
+test("faults become issues and actions become work orders, with their type, priority and date; the owner is kept in words only", async () => {
   const [, second] = await itemsNamed("Old laptop");
   const laptopIssues = await issuesOf(second!.id);
   expect(laptopIssues).toHaveLength(1); // both weeks mention it: one problem, with its first date
@@ -208,7 +210,11 @@ test("faults become issues and actions become work orders, with their type, owne
   expect(laptopIssues[0]!.summary).toContain('From "C7-3-C.xlsx", tab WEEK 2026-09-25, row 6.');
   const laptopWork = await workOf(second!.id);
   expect(laptopWork).toHaveLength(1);
-  expect(laptopWork[0]).toMatchObject({ title: "Missing Parts", actions: "Missing Parts", priority: "High", status: "Pending", owner: "Faris", due: "2026-10-30", issue_id: laptopIssues[0]!.id });
+  expect(laptopWork[0]).toMatchObject({ title: "Missing Parts", actions: "Missing Parts", priority: "High", status: "Pending", owner: null, due: "2026-10-30", issue_id: laptopIssues[0]!.id });
+  expect(laptopWork[0]!.description).toContain("Owner in the workbook: Faris.");
+  // nothing new is written to the "assign to" column, and nobody, Faris included, is told about it
+  expect((await one<{ n: number }>("select count(*)::int as n from work_orders where owner_id is not null"))[0]!.n).toBe(0);
+  expect((await one<{ n: number }>("select count(*)::int as n from notifications"))[0]!.n).toBe(0);
   expect(laptopWork[0]!.description).toContain("Status in the workbook: Waiting purchase.");
 
   // the older workbooks' own phrases, and an owner who is not a person in the system
@@ -265,6 +271,7 @@ test("an asset ID, given or automatic, can be changed afterwards, and the old on
   const later = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": lab }, weeks: {} });
   expect(later).toMatchObject({ created: 0, existing: 1 });
   expect(faris.id).toBeTruthy();
+  expect((await one<{ n: number }>("select count(*)::int as n from notifications where user_id = $1", [faris.id]))[0]!.n).toBe(0);
 });
 
 test("the workbook the system makes for a lab lists what the lab has, and comes back as results on those same records", async () => {
@@ -288,8 +295,8 @@ test("the workbook the system makes for a lab lists what the lab has, and comes 
     return lists.getColumn(index).values.slice(2).filter(Boolean);
   };
   expect(column("Issue type")).toEqual((await one<{ label: string }>("select label from ref_options where field = 'issue_types' and archived_at is null order by sort_order, label")).map((row) => row.label));
-  expect(column("Owner")).toContain("Faris");
-  expect(column("Lab")).toEqual(["C7-3-C"]);
+  expect(column("Owner")).toEqual([]); // free text: an owner is not chosen from a list of people
+  expect(column("Site")).toEqual(["C7-3-C"]);
   // filled in and imported: nothing new is made, and each result lands on the record with that asset ID
   const week = book.getWorksheet("WEEK 2026-10-09")!;
   for (let row = 5; row < 5 + held.length; row++) {
@@ -389,15 +396,15 @@ test("96-N02: rows merged into one work order take the most urgent priority, the
   const [item] = await one<{ id: string }>("select id from items where lab_id = $1", [here]);
   expect(await issuesOf(item!.id)).toMatchObject([{ types: "Power Issue", affected: 3 }]);
   const [order] = await workOf(item!.id);
-  expect(order).toMatchObject({ title: "Needs Repair", priority: "Critical", owner: "Faris", due: "2026-10-15" });
+  expect(order).toMatchObject({ title: "Needs Repair", priority: "Critical", owner: null, due: "2026-10-15" });
   expect(order!.description).toContain("Row 5 (2): first bench Owner in the workbook: Nobody Known.");
-  expect(order!.description).toContain("Row 6 (1): by the door");
+  expect(order!.description).toContain("Row 6 (1): by the door Owner in the workbook: Faris.");
 });
 
-test("96-N01 and N03: renamed 'nothing' choices still mean nothing, an archived choice is said, and a shared name chooses nobody", async () => {
+test("96-N01 and N03: renamed 'nothing' choices still mean nothing, an archived choice is said, and a named owner is kept in words", async () => {
   const here = await freshLab("N01 Lab");
-  await addUser(t, "technician", "Sam Tan", [here]);
-  await t.owner.query("insert into users (name, login, password_hash, role) select name, 'sam.tan.two', password_hash, role from users where name = 'Sam Tan'");
+  await formerStaff(t, "Sam Tan");
+  await t.owner.query("insert into users (name) select name from users where name = 'Sam Tan'");
   await t.owner.query("update ref_options set label = 'All clear' where seed_key = 'issue_types.no_issue'");
   await t.owner.query("update ref_options set label = 'Leave as is' where seed_key = 'required_actions.no_action_needed'");
   await t.owner.query("update ref_options set archived_at = now() where seed_key = 'issue_types.unknown_issue'");
@@ -409,7 +416,7 @@ test("96-N01 and N03: renamed 'nothing' choices still mean nothing, an archived 
       ["Router", null, 1, "Working"],
     ] }]));
     const preview = await runJob<WorkbookPreview>("workbook.read", { fileId: file });
-    expect(preview.work.map((entry) => [entry.row, entry.issueType, entry.action, entry.ownerKnown, entry.ownerAmbiguous])).toEqual([[7, "Power Issue", "Needs Repair", false, true]]);
+    expect(preview.work.map((entry) => [entry.row, entry.issueType, entry.action, entry.owner])).toEqual([[7, "Power Issue", "Needs Repair", "Sam Tan"]]);
     expect(preview.problems.map((problem) => problem.message)).toEqual(['Router: what this row reports cannot be raised, because "Makes a noise" matches no issue type, and Unknown Issue is archived. Restore that choice under Reference lists, or raise it by hand.']);
     const done = await runJob<ImportResult>("workbook.import", { fileId: file, rooms: { "C7-3-C": here }, weeks: { "WEEK 2026-09-25": "2026-09-25" } });
     expect(done).toMatchObject({ issuesRaised: 1, workRaised: 1 });
@@ -417,7 +424,7 @@ test("96-N01 and N03: renamed 'nothing' choices still mean nothing, an archived 
     const [item] = await one<{ id: string }>("select id from items where lab_id = $1", [here]);
     const [order] = await workOf(item!.id);
     expect(order).toMatchObject({ owner: null });
-    expect(order!.description).toContain("Owner in the workbook: Sam Tan (more than one person has that name).");
+    expect(order!.description).toContain("Owner in the workbook: Sam Tan.");
   } finally {
     await t.owner.query("update ref_options set label = 'No Issue' where seed_key = 'issue_types.no_issue'");
     await t.owner.query("update ref_options set label = 'No Action Needed' where seed_key = 'required_actions.no_action_needed'");

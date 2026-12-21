@@ -6,6 +6,9 @@ import type { ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { startArchive } from "./BulkArchive";
 import { Icon } from "./Icon";
+import { PersonOptions } from "./ItemPersonPanel";
+import { PrintLabelsPanel } from "./PrintLabelsPanel";
+import { usePeople } from "./PeopleScreen";
 import { useForm } from "./useForm";
 
 
@@ -16,7 +19,7 @@ import { useForm } from "./useForm";
  */
 export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; labs: { id: string; code: string; name: string }[]; onClear: () => void; onDone: () => void; merge?: (item: ItemRow) => void }) {
   const shell = useShell();
-  const [mode, setModeState] = useState<"idle" | "archive" | "send" | "assess">("idle");
+  const [mode, setModeState] = useState<"idle" | "archive" | "send" | "assess" | "person" | "labels">("idle");
   // What an action applies to is fixed when its confirmation opens: the rows as they were shown then, with their
   // versions and counts. Ticking or unticking rows afterwards does not change what is being confirmed.
   const [batch, setBatch] = useState<ItemRow[]>([]);
@@ -48,7 +51,13 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
           <Icon name="move" size={16} /> Send selected to another site
         </button>
         <button type="button" className="button small" onClick={() => setMode("assess")} disabled={busy}>
-          <Icon name="check" size={16} /> Assess selected
+          <Icon name="clipboard" size={16} /> Assess selected
+        </button>
+        <button type="button" className="button small" onClick={() => setMode("person")} disabled={busy}>
+          <Icon name="people" size={16} /> Set person in charge
+        </button>
+        <button type="button" className="button small" onClick={() => setMode("labels")} disabled={busy}>
+          <Icon name="printer" size={16} /> Print labels
         </button>
         <button type="button" className="button small quiet" onClick={onClear} disabled={busy}>
           Clear selection
@@ -69,8 +78,14 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
           </div>
         </div>
       )}
+      {mode === "labels" && (
+        <PrintLabelsPanel id="bulk-labels" title="Print labels" source={{ ids: chosen.filter((item) => !item.archived).map((item) => item.id) }} count={chosen.filter((item) => !item.archived).length} leftOut={chosen.filter((item) => item.archived).map((item) => ({ tag: item.tag, name: item.name }))} onClose={() => setMode("idle")} />
+      )}
       {mode === "assess" && (
         <AssessForm items={batch} onCancel={() => setMode("idle")} onSaved={(assessed) => { shell.toast({ message: `Recorded an assessment for ${assessed} ${assessed === 1 ? "item" : "items"}.` }); setMode("idle"); onDone(); }} />
+      )}
+      {mode === "person" && (
+        <PersonForm items={batch} onCancel={() => setMode("idle")} onSaved={(message) => { shell.toast({ message }); setMode("idle"); onDone(); }} />
       )}
       {mode === "send" &&
         (fromLabs.length !== 1 ? (
@@ -259,6 +274,98 @@ function AssessForm({ items, onCancel, onSaved }: { items: ItemRow[]; onCancel: 
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy || options === null}>
           {form.busy ? "Saving…" : `Record for ${items.length} ${items.length === 1 ? "item" : "items"}`}
+        </button>
+        <button type="button" className="button quiet" disabled={form.busy} onClick={() => { form.abandon(); onCancel(); }}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * The same person in charge for every ticked item that can have one. Supplies, archived items and items in transit
+ * are left out and named; the rest change together, or none does.
+ */
+function PersonForm({ items, onCancel, onSaved }: { items: ItemRow[]; onCancel: () => void; onSaved: (message: string) => void }) {
+  const { people } = usePeople();
+  // null: nobody chosen yet. "" is a choice: no one in charge.
+  const form = useForm<{ personId: string | null; note: string }>("bulk:person", { personId: null, note: "" });
+  const value = form.value;
+  const eligible = items.filter((item) => item.tracking !== "stock" && !item.archived && !item.inTransit);
+  const leftOut = items.filter((item) => !eligible.includes(item));
+  const noun = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
+  if (eligible.length === 0) {
+    return (
+      <p className="notice" role="alert">
+        <Icon name="info" /> None of the selected items can have a person in charge: supplies, archived items and items in transit cannot. Untick them, or choose other items.
+        <button type="button" className="button quiet" onClick={onCancel}>
+          Close
+        </button>
+      </p>
+    );
+  }
+  return (
+    <form
+      className="card stack"
+      noValidate
+      data-testid="bulk-person"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (value.personId === null) return;
+        void form.save<{ changed: number }>(
+          "item.person.bulk",
+          { items: eligible.map((item) => ({ id: item.id, expectedVersion: item.version })), personId: value.personId || null, note: value.note || null },
+          (result) => onSaved(`Set the person in charge for ${noun(result.changed)}.${result.changed < eligible.length ? ` ${noun(eligible.length - result.changed)} already had that person.` : ""}`),
+          () => undefined,
+        );
+      }}
+    >
+      <h3>Set the person in charge of {noun(eligible.length)}</h3>
+      <ul className="chips" aria-label="Items to change">
+        {eligible.map((item) => (
+          <li key={item.id}>
+            <span className="tag small">{item.tag}</span> {item.name}
+          </li>
+        ))}
+      </ul>
+      {leftOut.length > 0 && (
+        <>
+          <p className="muted">
+            {noun(leftOut.length)} left out, because supplies, archived items and items in transit cannot have a person in charge:
+          </p>
+          <ul className="chips" aria-label="Items left out">
+            {leftOut.map((item) => (
+              <li key={item.id}>
+                <span className="tag small">{item.tag}</span> {item.name}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="form-grid">
+        <div className="field">
+          <label className="label" htmlFor="bulk-person-id">
+            Person in charge
+          </label>
+          <select id="bulk-person-id" value={value.personId ?? "choose"} onChange={(event) => form.set({ ...value, personId: event.target.value })} disabled={!people}>
+            <option value="choose" disabled>
+              Choose who is in charge
+            </option>
+            <PersonOptions people={people ?? []} current={null} />
+          </select>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="bulk-person-note">
+            Notes (optional)
+          </label>
+          <input id="bulk-person-note" type="text" value={value.note} onChange={(event) => form.set({ ...value, note: event.target.value })} autoComplete="off" maxLength={500} />
+        </div>
+      </div>
+      {form.problem}
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy || value.personId === null}>
+          {form.busy ? "Saving…" : `Record for ${noun(eligible.length)}`}
         </button>
         <button type="button" className="button quiet" disabled={form.busy} onClick={() => { form.abandon(); onCancel(); }}>
           Cancel

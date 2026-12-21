@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { getParts } from "@/lib/server/actions/parts";
 import type { Actor } from "@/lib/server/auth";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };
 let t: TestDb;
@@ -18,7 +18,7 @@ beforeAll(async () => {
   t = await openTestDb("lr3_parts");
   labA = (await addLab(t, "Electronics")).lab.id;
   labB = (await addLab(t, "Mechanics")).lab.id;
-  tech = await addUser(t, "technician", "Parts Tech", [labA]);
+  tech = t.admin;
 });
 afterAll(async () => t.close());
 
@@ -78,8 +78,6 @@ describe("items fitted in other items", () => {
     const scope = await make(labA, "Oscilloscope");
     const probe = await make(labA, "Probe set");
     await attach(probe.item.id, scope.item.id);
-    const outsider = await addUser(t, "technician", "Parts Outsider", [labB]);
-    expect((await failure(mutate(t.db, outsider, "item.detach", { id: probe.item.id, expectedVersion: await version(probe.item.id) }))).status).toBe(403);
     await mutate(t.db, tech, "item.detach", { id: probe.item.id, expectedVersion: await version(probe.item.id), note: "Borrowed for the other bench" });
     expect((await getParts(t.db, tech, scope.item.id)).parts).toEqual([]);
     expect((await failure(mutate(t.db, tech, "item.detach", { id: probe.item.id, expectedVersion: await version(probe.item.id) }))).code).toBe("NOT_ATTACHED");

@@ -9,6 +9,8 @@
  *  - if the host stops half way, the job is picked up again and carries on from the step it had reached.
  * Each kind of job says how it is authorised when asked for, and how one run of it works.
  */
+import { edition } from "@/lib/edition/server";
+import type { Permission } from "@/lib/domain/permissions";
 import { sql } from "drizzle-orm";
 import { loadActor, type Actor } from "./auth";
 import { getDb, rows, type Db, type Tx } from "./db";
@@ -63,10 +65,13 @@ export type JobRun<P, S> = {
 };
 export type JobKind<P = unknown, S = unknown> = {
   title(payload: P): string;
+  /**
+   * What the author must hold, at the job's site, to start the job and for each of its steps in a hosted workspace
+   * (3.4 Stage 2). A kind without one cannot be started there.
+   */
+  permission?: Permission;
   /** Checks the request and the person's right to make it, and returns the payload to keep. Runs in the asking transaction. */
   accept(tx: Tx, actor: Actor, payload: unknown): Promise<{ payload: P; labId?: string | null }>;
-  /** Throws unless this person may have this kind of work done for them. Checked again when the job starts and before every step. */
-  allowed?(actor: Actor): void;
   /** Does the work, or carries on with it. Returns what to show when finished. */
   run(job: JobRun<P, S>): Promise<{ result?: unknown; fileId?: string | null; message?: string }>;
 };
@@ -76,12 +81,14 @@ export function registerJob<P, S>(kind: string, definition: JobKind<P, S>) {
   kinds.set(kind, definition as unknown as JobKind<never, never>);
 }
 const kindOf = (kind: string) => kinds.get(kind) as unknown as JobKind | undefined;
+/** The registered kind. */
+export const jobKind = kindOf;
 
 const STALE = sql`interval '90 seconds'`;
 
-type Row = Omit<Job, "title" | "file" | "mine"> & { payload: unknown; fileId: string | null; fileName: string | null; ownerId: string };
+type Row = {lab_id:string|null;interrupted:boolean} & Omit<Job, "title" | "file" | "mine"> & { payload: unknown; fileId: string | null; fileName: string | null; ownerId: string };
 const select = sql`
-  select j.id, j.kind, j.status, j.done, j.total, j.message, j.result, j.error, j.payload, j.cancel_requested as "cancelRequested",
+  select j.id, j.kind, j.lab_id, (j.status='running' and (j.heartbeat_at is null or j.heartbeat_at < now()-${STALE})) as interrupted, j.status, j.done, j.total, j.message, j.result, j.error, j.payload, j.cancel_requested as "cancelRequested",
     j.file_id as "fileId", f.name as "fileName", u.name as "createdBy", j.created_by as "ownerId",
     ${iso(sql`j.created_at`)} as "createdAt", ${iso(sql`j.started_at`)} as "startedAt", ${iso(sql`j.finished_at`)} as "finishedAt"
   from jobs j join users u on u.id = j.created_by left join files f on f.id = j.file_id`;
@@ -90,12 +97,13 @@ const view = (row: Row, actor: Actor): Job => {
   return { ...rest, title: kindOf(row.kind)?.title(payload) ?? row.kind, file: fileId ? { id: fileId, name: fileName ?? "file" } : null, mine: ownerId === actor.id };
 };
 
-/** A person sees the jobs they asked for; an administrator sees everyone's. */
+/** Standalone retains former jobs. Hosted jobs belong to their author, subject to current permissions. */
 export async function listJobs(tx: Tx, actor: Actor, options: { ids?: string[] } = {}): Promise<Job[]> {
-  const mine = actor.role === "administrator" ? sql`true` : sql`j.created_by = ${actor.id}`;
   const only = options.ids ? sql`and j.id in (${sql.join(options.ids.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``;
   if (options.ids && options.ids.length === 0) return [];
-  return rows<Row>(await tx.execute(sql`${select} where ${mine} ${only} order by j.created_at desc limit 100`)).map((row) => view(row, actor));
+  const limits=await edition.jobs.visible(tx,actor);
+  return rows<Row>(await tx.execute(sql`${select} where true ${only} ${limits?.where ?? sql``} order by j.created_at desc limit 100`))
+    .filter(row=>!limits || limits.allows(row)).map(row=>view(row,actor));
 }
 export async function getJob(tx: Tx, actor: Actor, id: string): Promise<Job> {
   const found = (await listJobs(tx, actor, { ids: [id] }))[0];
@@ -128,9 +136,9 @@ export function parseJobRef(payload: unknown): JobRef {
 }
 /** Stops a job. One that has not started is cancelled at once; one that is running stops before its next step. What it has already saved stays saved. */
 export async function runJobCancel(tx: Tx, actor: Actor, input: JobRef) {
+  await getJob(tx,actor,input.id);
   const found = rows<{ status: JobStatus; created_by: string }>(await tx.execute(sql`select status, created_by from jobs where id = ${input.id} for update`))[0];
   if (!found) throw notFound("That piece of background work no longer exists.");
-  if (found.created_by !== actor.id && actor.role !== "administrator") throw forbidden("Only the person who started it, or an administrator, can stop it.");
   if (found.status === "queued") await tx.execute(sql`update jobs set status = 'cancelled', cancel_requested = true, finished_at = now(), message = 'Cancelled before it started.' where id = ${input.id}`);
   else if (found.status === "running") await tx.execute(sql`update jobs set cancel_requested = true where id = ${input.id}`);
   else throw conflict("JOB_FINISHED", "It has already finished, so there is nothing to stop.");
@@ -170,7 +178,7 @@ export function startWorker() {
   look();
 }
 
-type Claimed = { id: string; kind: string; payload: unknown; state: unknown; done: number; created_by: string; claim_token: string };
+type Claimed = { id: string; kind: string; payload: unknown; state: unknown; done: number; created_by: string; claim_token: string; lab_id: string | null };
 async function drain(db: Db) {
   for (;;) {
     // A queued job, or a running one whose worker has gone quiet (the host was stopped half way). Each claim
@@ -182,19 +190,21 @@ async function drain(db: Db) {
           select id from jobs
           where status = 'queued' or (status = 'running' and (heartbeat_at is null or heartbeat_at < now() - ${STALE}))
           order by created_at limit 1 for update skip locked)
-        returning id, kind, payload, state, done, created_by, claim_token`),
+        returning id, kind, payload, state, done, created_by, claim_token, lab_id`),
     )[0];
     if (!job) return;
     await runOne(db, job);
   }
 }
 
-/** The person a job runs as, as they are NOW: still able to sign in, not waiting to change a password, and still allowed this kind of work. */
-async function currentActor(tx: Tx, job: Claimed, kind: JobKind): Promise<Actor> {
+/**
+ * The person a job runs as, as they are NOW: still an active author. In a hosted workspace also an active account that
+ * still holds the kind's permission at the job's site; anything else stops the job at its next step.
+ */
+async function currentActor(tx: Tx, job: Claimed): Promise<Actor> {
   const actor = await loadActor(tx, job.created_by);
-  if (!actor) throw forbidden("The person who asked for this can no longer sign in, so it was stopped.");
-  if (actor.mustChangePassword) throw forbidden("The person who asked for this must choose a new password before it can continue.");
-  kind.allowed?.(actor);
+  if (!actor) throw forbidden("The person who asked for this is no longer active, so it was stopped.");
+  await edition.jobs.recheck(tx, job);
   return actor;
 }
 
@@ -212,7 +222,7 @@ async function runOne(db: Db, job: Claimed) {
   try {
     const kind = kindOf(job.kind);
     if (!kind) throw new AppError(409, "JOB_UNRUNNABLE", "This version of AssetFlow cannot do this kind of work.");
-    const actor = await currentActor(db, job, kind);
+    const actor = await currentActor(db, job);
     const outcome = await kind.run({
       db,
       id: job.id,
@@ -221,6 +231,7 @@ async function runOne(db: Db, job: Claimed) {
       state: job.state ?? null,
       done: job.done,
       async progress(update) {
+        await currentActor(db,job);
         const now = rows<{ cancel: boolean }>(
           await db.execute(sql`
             update jobs set done = ${update.done}, total = coalesce(${update.total ?? null}, total), message = coalesce(${update.message ?? null}, message),
@@ -235,9 +246,9 @@ async function runOne(db: Db, job: Claimed) {
         const held = rows<{ status: string; token: string | null; cancel: boolean }>(await tx.execute(sql`select status, claim_token::text as token, cancel_requested as cancel from jobs where id = ${job.id} for update`))[0];
         if (!held || held.status !== "running" || held.token !== job.claim_token) throw new Superseded();
         if (held.cancel) throw new Cancelled();
-        // The account is held too: a change of role or a deactivation waits for this step, and the next step sees it.
+        // The author is held too: a deactivation waits for this step, and the next step sees it.
         await tx.execute(sql`select id from users where id = ${job.created_by} for share`);
-        return currentActor(tx, job, kind);
+        return currentActor(tx, job);
       },
     });
     await finish("done", { message: outcome.message ?? "Finished.", result: outcome.result, fileId: outcome.fileId });

@@ -90,14 +90,22 @@ test("J07 and J08: a backup always goes into a new folder, lists every file with
   const owner = new pg.Client({ connectionString: databaseUrl(OWNER_ROLE, secrets.ownerPassword, config) });
   await owner.connect();
   await owner.query("insert into labs (number, code, name) values (1, 'BK1', 'Backup Lab')");
-  const user = (await owner.query("insert into users (name, login, password_hash, role) values ('Backup Admin', 'backup@host.test', 'x', 'administrator') returning id")).rows[0].id;
+  const user = (await owner.query("insert into users (name) values ('Backup Admin') returning id")).rows[0].id;
   const photo = "photo bytes";
   await owner.query("insert into files (sha256, name, mime, size, purpose, created_by) values ($1, 'evidence.png', 'image/png', $2, 'assessment', $3)", [sha(photo), photo.length, user]);
   await owner.end();
   mkdirSync(path.join(paths().files, sha(photo).slice(0, 2)), { recursive: true });
   writeFileSync(path.join(paths().files, sha(photo).slice(0, 2), sha(photo)), photo);
 
+  // A concurrent upload not committed in the snapshot and a private staging file must stay outside it.
+  writeFileSync(path.join(paths().files,"later-upload"),"not committed yet");
   const first = await backup(config, secrets);
+  rmSync(path.join(paths().files,"later-upload"));
+  const sourceFile=path.join(paths().files,sha(photo).slice(0,2),sha(photo));
+  writeFileSync(sourceFile,"other bytes");
+  try { await expect(backup(config,secrets)).rejects.toThrow(/damaged|complete/); }
+  finally { writeFileSync(sourceFile,photo); }
+  await verifyBackup(first.folder);
   const second = await backup(config, secrets); // at once: the same second
   expect(second.folder).not.toBe(first.folder);
   expect(first.manifest.files.entries).toEqual([{ path: `${sha(photo).slice(0, 2)}/${sha(photo)}`, bytes: photo.length, sha256: sha(photo) }]);

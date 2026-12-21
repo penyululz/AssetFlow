@@ -3,7 +3,6 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
-import { requireLabRead } from "./inventory";
 import { iso } from "./query-helpers";
 
 export type AssessmentGroup = {
@@ -114,7 +113,6 @@ const LATEST_FIRST = sql`order by a.assessed_at desc, a.created_at desc, a.id de
 export async function listAssessments(tx: Tx, actor: Actor, itemId: string, options: { history?: boolean } = {}): Promise<Assessment[]> {
   const item = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from items where id = ${itemId}`))[0];
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabRead(tx, actor, item.lab_id);
   return load(tx, sql`a.item_id = ${itemId} ${options.history ? sql`` : sql`and a.superseded_at is null`}`, sql`order by a.assessed_at desc, a.created_at desc, a.revision desc, a.id desc`);
 }
 

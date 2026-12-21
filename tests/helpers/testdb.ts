@@ -4,18 +4,19 @@ import pg from "pg";
 import { makeDb, type Db } from "@/lib/server/db";
 import { executeMutation } from "@/lib/server/mutations";
 import { buildWeekReport } from "@/lib/server/reports";
-import { runSetup } from "@/lib/server/setup";
-import { loadActor, type Actor } from "@/lib/server/auth";
+import type { Actor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
+import { localWorkspaceActor } from "@/lib/server/local-workspace";
+import { localPrincipal, type Principal } from "@/lib/server/principal";
 import { createDatabase, dropDatabase, uniqueDatabaseName } from "../../scripts/devdb";
 
-export const TEST_PASSWORD = "correct horse battery 42";
-
 export type TestDb = {
+  urls: { appUrl: string; ownerUrl: string };
   /** Drizzle handle connected as the restricted application role. */
   db: Db;
   /** Raw connection as the schema owner, for fault injection and assertions only. */
   owner: pg.Pool;
+  /** The local workspace, the one person who uses AssetFlow (named `admin` from when there were roles). */
   admin: Actor;
   close: () => Promise<void>;
 };
@@ -25,15 +26,11 @@ export async function openTestDb(prefix = "lr3_test"): Promise<TestDb> {
   const urls = await createDatabase(name);
   const { db, pool } = makeDb(urls.appUrl);
   const owner = new pg.Pool({ connectionString: urls.ownerUrl, max: 2 });
-  const { userId } = await runSetup(db, {
-    organisationName: "Test Campus",
-    name: "Aisyah Admin",
-    login: "admin@labreport.local",
-    password: TEST_PASSWORD,
-  });
-  const admin = await loadActor(db, userId);
-  if (!admin) throw new Error("setup did not create the administrator");
+  // The app opens the way the desktop does: as the local workspace, which also creates the organisation.
+  const admin = await localWorkspaceActor(db);
+  await owner.query("update organisation set name = 'Test Campus'");
   return {
+    urls,
     db,
     owner,
     admin,
@@ -45,14 +42,16 @@ export async function openTestDb(prefix = "lr3_test"): Promise<TestDb> {
   };
 }
 
+/** One save, as the screens send it. An Actor saves as the standalone operator; a Principal as itself. */
 export async function mutate<T = Record<string, unknown>>(
   db: Db,
-  actor: Actor,
+  who: Actor | Principal,
   action: string,
   payload: unknown,
   requestId: string = randomUUID(),
 ): Promise<T> {
-  return (await executeMutation(db, actor, { action, requestId, payload: await asScreen(db, actor, action, payload) })) as T;
+  const principal = "kind" in who ? who : localPrincipal(who);
+  return (await executeMutation(db, principal, { action, requestId, payload: await asScreen(db, principal.actor, action, payload) })) as T;
 }
 
 /**
@@ -131,20 +130,16 @@ export async function addLab(t: TestDb, name: string) {
   return mutate<{ lab: { id: string; code: string; name: string } }>(t.db, t.admin, "lab.create", { name });
 }
 
-export async function addUser(t: TestDb, role: "technician" | "approver" | "administrator" | "requester", name: string, labIds: string[] = []) {
-  const login = `${name.toLowerCase().replace(/\s+/g, ".")}@labreport.local`;
-  const created = await mutate<{ user: { id: string } }>(t.db, t.admin, "user.create", {
-    name,
-    login,
-    role,
-    temporaryPassword: TEST_PASSWORD,
-  });
-  if (labIds.length) {
-    await mutate(t.db, t.admin, "assignment.set", { userId: created.user.id, labIds });
-  }
-  const actor = await loadActor(t.db, created.user.id);
-  if (!actor) throw new Error("user not created");
-  return actor;
+/**
+ * A former staff account, as an upgraded database still has them: a row in `users` that only names the author
+ * of what it once recorded. The app never acts as it; tests write through it to stand for records made
+ * "by someone else" before the upgrade.
+ * (Written through the owner, because the app has no way to add people.)
+ */
+export async function formerStaff(t: TestDb, name: string): Promise<Actor> {
+  const id = randomUUID();
+  await t.owner.query("insert into users (id, name) values ($1, $2)", [id, name]);
+  return { id, name };
 }
 
 /** The refusal a call ends in. Fails the test when the call succeeds, or fails with anything but a refusal. */

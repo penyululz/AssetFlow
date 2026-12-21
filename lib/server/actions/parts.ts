@@ -8,12 +8,10 @@
  */
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
-import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
 import { lockChain, partsGuard, requireChainAtHome } from "../guards";
-import { requireLabRead } from "../inventory";
 import { isUuid } from "../query-helpers";
 
 export type Part = { id: string; tag: string; name: string; kind: string; tracking: string; quantity: number; version: number; lifecycle: string; archived: boolean };
@@ -23,7 +21,6 @@ export type PartsView = { parent: { id: string; tag: string; name: string } | nu
 export async function getParts(tx: Tx, actor: Actor, itemId: string): Promise<PartsView> {
   const item = rows<{ lab_id: string; parent_id: string | null }>(await tx.execute(sql`select lab_id, parent_id from items where id = ${itemId}`))[0];
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabRead(tx, actor, item.lab_id);
   const parent = item.parent_id
     ? (rows<{ id: string; tag: string; name: string }>(await tx.execute(sql`select i.id, i.tag, n.name from items i join item_names n on n.id = i.name_id where i.id = ${item.parent_id}`))[0] ?? null)
     : null;
@@ -83,7 +80,6 @@ export async function runAttach(tx: Tx, actor: Actor, input: AttachInput) {
   const item = locked.get(input.id);
   const parent = locked.get(input.parentId);
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabWrite(tx, actor, item.lab_id);
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
   if (!parent || parent.lab_id !== item.lab_id || !parent.usable || parent.kind === "supply" || parent.tracking !== "individual") {
     throw validation([{ path: "parentId", message: "Choose one individual piece of equipment that is in use in the same site." }]);
@@ -127,7 +123,6 @@ export async function runDetach(tx: Tx, actor: Actor, input: DetachInput) {
   await partsGuard(tx);
   const item = (await lockItems(tx, [input.id])).get(input.id);
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabWrite(tx, actor, item.lab_id);
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
   if (!item.parent_id) throw conflict("NOT_ATTACHED", `${item.tag} is not fitted in anything.`);
   // While its equipment is on loan or on a transfer the part is away with it: it cannot be recorded as taken out here.

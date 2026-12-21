@@ -1,6 +1,6 @@
 /** Excel and PDF versions of a period report, built from the same data the screen shows. */
-import ExcelJS from "exceljs";
-import { addSheet, displayDate, pdfDocument, safeCell } from "./export";
+
+import { addSheet, addSummary, displayDate, pdfDocument } from "./export";
 import type { PeriodReport } from "./period";
 
 export const WEEK_STATUS: Record<string, string> = { not_started: "Not started", draft: "Started, not submitted", submitted: "Waiting for review", returned: "Returned for changes", approved: "Approved" };
@@ -12,7 +12,7 @@ export const periodName = (report: PeriodReport) => `${report.lab.code} ${displa
 export function periodFacts(report: PeriodReport): [string, string | number][] {
   const { coverage, availability, equipment, issues, workOrders } = report;
   return [
-    ["Lab", `${report.lab.code} – ${report.lab.name}`],
+    ["Site", `${report.lab.code} – ${report.lab.name}`],
     ["Period", `${displayDate(report.from)} to ${displayDate(report.to)} (${report.timeZone})`],
     ["Generated", displayDate(report.generatedAt, true)],
     ["Weeks in the period", coverage.expectedWeeks],
@@ -29,31 +29,28 @@ export function periodFacts(report: PeriodReport): [string, string | number][] {
     ["Issues: reported in the period", issues.raised],
     ["Issues: reopened in the period", issues.reopened],
     ["Issues: resolved in the period", issues.resolved],
-    ["Issues: came with equipment moved in", issues.transferredIn],
-    ["Issues: left with equipment moved out", issues.transferredOut],
+    ["Issues: came with assets moved in", issues.transferredIn],
+    ["Issues: left with assets moved out", issues.transferredOut],
     ["Issues: open at the end", issues.closing],
     ["Work orders: open at the start", workOrders.opening],
     ["Work orders: created in the period", workOrders.created],
     ["Work orders: reopened in the period", workOrders.reopened],
     ["Work orders: completed in the period", workOrders.completed],
     ["Work orders: cancelled in the period", workOrders.cancelled],
-    ["Work orders: came with equipment moved in", workOrders.transferredIn],
-    ["Work orders: left with equipment moved out", workOrders.transferredOut],
+    ["Work orders: came with assets moved in", workOrders.transferredIn],
+    ["Work orders: left with assets moved out", workOrders.transferredOut],
     ["Work orders: open at the end", workOrders.closing],
     ["Work orders: overdue at the end", workOrders.overdueAtEnd],
-    ["How to read this", "Weekly figures come only from submitted weekly reports; a week without one is a gap, not a zero. Unit checks are repeated checks of the same units and are not a count of equipment. Issues and work orders are counted for the lab their equipment was in at the time. Ages and overdue are judged on the last day of the period. Owners, priorities and due dates are as recorded today."],
+    ["How to read this", "Weekly figures come only from submitted weekly reports; a week without one is a gap, not a zero. Unit checks are repeated checks of the same units and are not a count of assets. Issues and work orders are counted for the site their asset was at at the time. Ages and overdue are judged on the last day of the period. Owners, priorities and due dates are as recorded today."],
   ];
 }
 
 export async function periodToExcel(report: PeriodReport): Promise<Buffer> {
+  const { default: ExcelJS } = await import("exceljs");
   const book = new ExcelJS.Workbook();
   book.creator = "AssetFlow";
   book.created = new Date(report.generatedAt);
-  const summary = book.addWorksheet("Summary", { pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
-  summary.columns = [{ width: 44 }, { width: 80 }];
-  for (const [label, value] of periodFacts(report)) summary.addRow([label, safeCell(value)]);
-  summary.getColumn(1).font = { bold: true };
-  summary.eachRow((row) => (row.alignment = { vertical: "top", wrapText: true }));
+  addSummary(book, "Period report", periodFacts(report));
 
   addSheet(
     book,
@@ -67,9 +64,9 @@ export async function periodToExcel(report: PeriodReport): Promise<Buffer> {
   );
   addSheet(
     book,
-    "Equipment",
+    "Assets",
     [
-      { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "name", width: 32 }, { header: "Units", key: "units", width: 10, numeric: true }, { header: "Weeks checked", key: "weeksChecked", width: 12, numeric: true },
+      { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "name", width: 32 }, { header: "Units", key: "units", width: 10, numeric: true }, { header: "Weeks checked", key: "weeksChecked", width: 12, numeric: true },
       { header: "Latest check (week ending)", key: "latest", width: 16 }, { header: "Working", key: "working", width: 10, numeric: true }, { header: "Not working or needs attention", key: "notWorking", width: 14, numeric: true },
       { header: "Missing", key: "missing", width: 10, numeric: true }, { header: "Latest note", key: "note", width: 44 },
     ],
@@ -79,7 +76,7 @@ export async function periodToExcel(report: PeriodReport): Promise<Buffer> {
     book,
     "Issues",
     [
-      { header: "Issue", key: "ref", width: 12 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
+      { header: "Issue", key: "ref", width: 12 }, { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 }, { header: "Problem", key: "summary", width: 44 },
       { header: "First noticed", key: "first", width: 14 }, { header: "Reported in the period", key: "raised", width: 12 }, { header: "Times reopened", key: "reopened", width: 10, numeric: true },
       { header: "Times resolved", key: "resolved", width: 10, numeric: true }, { header: "Open at the end", key: "open", width: 10 }, { header: "Age at the end (days)", key: "ageDays", width: 12, numeric: true },
     ],
@@ -89,7 +86,7 @@ export async function periodToExcel(report: PeriodReport): Promise<Buffer> {
     book,
     "Work orders",
     [
-      { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Tag", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
+      { header: "Work order", key: "ref", width: 12 }, { header: "Title", key: "title", width: 40 }, { header: "Asset ID", key: "tag", width: 16 }, { header: "Item", key: "itemName", width: 30 },
       { header: "Priority", key: "priority", width: 12 }, { header: "Owner", key: "owner", width: 22 }, { header: "Created", key: "created", width: 14 }, { header: "Status at the end", key: "statusAtEnd", width: 22 },
       { header: "Finished", key: "finished", width: 14 }, { header: "Due", key: "due", width: 14 }, { header: "Overdue at the end", key: "overdue", width: 12 },
     ],
@@ -102,9 +99,16 @@ export async function periodToExcel(report: PeriodReport): Promise<Buffer> {
 
 export function periodToPdf(report: PeriodReport): Promise<Buffer> {
   const name = periodName(report);
-  return pdfDocument(`${name} period report`, `${name}. Generated ${displayDate(report.generatedAt, true)}.`, ({ doc, left, width, heading, line, table }) => {
-    doc.font("Helvetica-Bold").fontSize(18).text("Period report", left, doc.y, { width });
-    doc.font("Helvetica").fontSize(9).moveDown(0.4);
+  return pdfDocument(`${name} period report`, `${name}. Generated ${displayDate(report.generatedAt, true)}.`, ({ doc, left, width, banner, figures, heading, line, table }) => {
+    const { availability, coverage, issues, workOrders } = report;
+    banner("Period report", `${report.lab.code} - ${report.lab.name}   |   ${displayDate(report.from)} to ${displayDate(report.to)}`);
+    figures([
+      { label: "Average availability", value: percent(availability.meanPercent), note: `over ${availability.weeksCounted} submitted ${availability.weeksCounted === 1 ? "week" : "weeks"}` },
+      { label: "Weeks reported", value: `${coverage.storedWeeks} of ${coverage.expectedWeeks}` },
+      { label: "Issues open at the end", value: String(issues.closing), note: `${issues.raised} reported, ${issues.resolved} resolved` },
+      { label: "Work orders open", value: String(workOrders.closing), note: `${workOrders.overdueAtEnd} overdue` },
+    ]);
+    heading("Summary");
     for (const [label, value] of periodFacts(report)) line(label, String(value));
 
     heading("Weeks");
@@ -135,12 +139,39 @@ export function periodToPdf(report: PeriodReport): Promise<Buffer> {
 
     heading(`Equipment and tools (${report.equipment.rows.length} records)`);
     table(
-      [{ header: "Tag", width: 14 }, { header: "Item", width: 28 }, { header: "Units", width: 8, right: true }, { header: "Weeks checked", width: 12, right: true }, { header: "Latest finding", width: 38 }],
+      [{ header: "Asset ID", width: 14 }, { header: "Item", width: 28 }, { header: "Units", width: 8, right: true }, { header: "Weeks checked", width: 12, right: true }, { header: "Latest finding", width: 38 }],
       report.equipment.rows.map((row) => [
         row.tag, row.name, String(row.units), String(row.weeksChecked),
         row.latestWeek ? `${displayDate(row.latestWeek)}: ${row.working} working${row.notWorking ? `, ${row.notWorking} not working or needing attention` : ""}${row.missing ? `, ${row.missing} missing` : ""}${row.note ? `. ${row.note}` : ""}` : "Not checked in the period",
       ]),
-      "No submitted weekly report in this period lists any equipment.",
+      "No submitted weekly report in this period lists any asset.",
     );
   });
+}
+import type {Preview,Section} from "./report-scope";
+
+export async function previewFile(report:Preview,format:"xlsx"|"pdf"){
+  const {lab,from,to,zone,availability}=report;
+  const summary:Section={name:"Summary",columns:["Measure","Value"],rows:[
+    ["Site",lab.name],["From",displayDate(from)],["Through",displayDate(to)],["Time zone",zone],
+    ["Average weekly availability %",availability.meanPercent??"Unavailable"],["Weeks counted",availability.weeksCounted]
+  ]};
+  // Dates and statuses as every other export writes them.
+  const tidy=(s:Section):Section=>({...s,rows:s.rows.map(row=>row.map((value,i)=>typeof value!=="string"?value:
+    /^\d{4}-\d{2}-\d{2}$/.test(value)?displayDate(value):s.columns[i]==="Status"?value.charAt(0).toUpperCase()+value.slice(1):value))});
+  const listed=report.sections.map(tidy),sections=[summary,...listed];
+  if(format==="pdf") return pdfDocument("Asset report",lab.code+" / "+displayDate(from)+" to "+displayDate(to),({banner,heading,table})=>{
+    banner("Asset report",lab.name+"   |   "+displayDate(from)+" to "+displayDate(to));
+    for(const s of sections){
+      heading(s.name);
+      table(s.columns.map(header=>({header,width:/Title|Summary|Description|Value|Name/.test(header)?2:1})),
+        s.rows.map(r=>r.map(String)),"No records for this period.");
+    }
+  });
+  const { default: ExcelJS } = await import("exceljs");
+  const book = new ExcelJS.Workbook();
+  addSummary(book,"Asset report",summary.rows.map(([label,value])=>[String(label),value!]));
+  for(const s of listed) addSheet(book,s.name,s.columns.map((header,i)=>({header,key:String(i),width:26})),
+    s.rows.map(r=>Object.fromEntries(r.map((value,i)=>[String(i),value]))));
+  return Buffer.from(await book.xlsx.writeBuffer());
 }

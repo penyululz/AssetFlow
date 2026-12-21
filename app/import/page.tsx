@@ -1,10 +1,13 @@
 ﻿import { AppShell } from "@/components/AppShell";
 import { ImportScreen } from "@/components/ImportScreen";
+import { sharedPage } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 
 export const dynamic = "force-dynamic";
 
 export default async function ImportPage({ searchParams }: { searchParams: Promise<{ job?: string }> }) {
+  const shared = await sharedPage("import");
+  if (shared) return shared;
   const summary = await pageSummary();
   const { job } = await searchParams;
   return (

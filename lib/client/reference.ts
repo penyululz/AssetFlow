@@ -8,7 +8,7 @@ export type Classification = { groups: RefOption[]; categories: RefOption[]; typ
 
 let cache: Promise<Classification> | null = null;
 
-/** Drops the remembered product hierarchy, after an administrator changes it. */
+/** Drops the remembered product hierarchy, after the list changes. */
 export function forgetClassification() {
   cache = null;
 }

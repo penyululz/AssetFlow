@@ -2,18 +2,18 @@
  * Whether the engine's parts are doing their job, as opposed to merely having been started.
  *
  *   the database     accepts the application's own role and password and answers a query;
- *   the application  answers its "does this still need setting up?" question, which it can only do by asking
- *                    the database. A page of errors, or some other program on the port, is not it.
+ *   the application  answers GET /api/ready with { ready: true }, which it can only do after opening the local
+ *                    workspace in the database. A page of errors, or some other program on the port, is not it.
  */
 import pg from "pg";
 import type { Settings } from "./config";
 import { APP_ROLE, databaseUrl } from "./database";
 
-const QUESTION = "/api/setup";
+const QUESTION = "/api/ready";
 const answered = (status: number, body: string) => {
   if (status !== 200) return false;
   try {
-    return typeof (JSON.parse(body) as { needsSetup?: unknown }).needsSetup === "boolean";
+    return (JSON.parse(body) as { ready?: unknown }).ready === true;
   } catch {
     return false;
   }

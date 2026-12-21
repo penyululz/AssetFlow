@@ -1,10 +1,11 @@
 {
   "name": "labreport-v3",
-  "version": "3.2.0",
+  "version": "3.4.0-beta.1",
   "private": true,
-  "description": "AssetFlow: assets, stock, tickets, weekly inspection and reporting",
+  "description": "AssetFlow: assets, stock, weekly inspection and reporting",
+  "packageManager": "npm@12.2.3",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.15.0"
   },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
@@ -14,41 +15,54 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "build:engine": "esbuild engine/cli.ts --bundle --platform=node --format=esm --packages=external --outfile=engine-dist/cli.mjs --metafile=engine-dist/meta.json --log-level=warning",
-    "test": "vitest run",
+    "test": "node scripts/test.mjs all",
     "test:e2e": "playwright test",
     "check:forms": "tsx scripts/check-forms.ts",
+    "security:check": "tsx scripts/security-check.ts",
     "db:start": "tsx scripts/devdb.ts start",
     "db:stop": "tsx scripts/devdb.ts stop",
     "db:dev": "tsx scripts/devdb.ts dev",
-    "verify": "tsc --noEmit && tsx scripts/check-forms.ts && vitest run && next build && playwright test"
+    "verify": "tsc --noEmit && tsx scripts/check-forms.ts && vitest run && next build && playwright test",
+    "test:unit": "node scripts/test.mjs unit",
+    "test:api": "node scripts/test.mjs api",
+    "test:changed": "node scripts/test.mjs changed"
   },
   "dependencies": {
-    "@node-rs/argon2": "^2.2.2",
-    "drizzle-orm": "^0.45.3",
+    "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
-    "next": "^16.4.0",
+    "next": "^16.5.2",
     "pdfkit": "^0.20.2",
     "pg": "^8.23.1",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "zod": "^4.6.5"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    },
+    "archiver-utils": {
+      "glob": "^14.0.6"
+    }
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.13.0",
-    "@playwright/test": "^1.64.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
-    "@types/node": "^24.19.1",
-    "@types/pdfkit": "^0.17.6",
+    "@types/node": "^24.19.5",
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.23.1",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "jsdom": "^30.1.2",
-    "tsx": "^4.23.15",
+    "semver": "^7.8.6",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.2"
   },
   "type": "module"
 }

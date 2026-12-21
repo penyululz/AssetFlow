@@ -2,7 +2,7 @@
 
 import { ApiError } from "@/lib/client/api";
 import { useKept, useSaver } from "@/lib/client/save";
-import { useShell } from "./AppShell";
+import { useManagement } from "./AppShell";
 
 /** Failures after which the list should be reloaded, so the person sees what is really there. What they typed stays in the form. */
 const RELOAD_ON = ["VERSION_CONFLICT", "EARLIER_SAVE", "NOT_AVAILABLE", "NOT_PENDING", "ALREADY_RETURNED", "REQUEST_CLOSED", "NO_SEATS", "SEATS_IN_USE", "ALREADY_RELEASED", "ALREADY_HAS_SEAT"];
@@ -13,7 +13,10 @@ const RELOAD_ON = ["VERSION_CONFLICT", "EARLIER_SAVE", "NOT_AVAILABLE", "NOT_PEN
  * the host has answered; and after a successful save the entries are cleared only if nothing was typed since.
  */
 export function useForm<T>(key: string, fresh: T) {
-  const shell = useShell();
+  return useWorkspaceForm(key, fresh, useManagement());
+}
+
+export function useWorkspaceForm<T>(key: string, fresh: T, shell: { user:{id:string}; toast:(message:{message:string}) => void }) {
   const kept = useKept(shell.user.id, key, fresh);
   const saver = useSaver(shell.user.id, key);
   return {

@@ -5,12 +5,8 @@ import { expect, type APIRequestContext, type Locator, type Page } from "@playwr
 import pg from "pg";
 
 const root = path.resolve(import.meta.dirname, "../..");
-const STATE_FILE = path.join(root, "test-results", "e2e-state.json");
-export const SERVER_LOG = path.join(root, "test-results", "e2e-server.log");
-
-export const ADMIN = { name: "Aisyah Admin", login: "admin@labreport.local", password: "correct horse battery 42" };
-export const STAFF_PASSWORD = "staff password number 7";
-const TEMP_PASSWORD = "temporary password 1";
+const STATE_FILE = path.join(root, "test-results", `e2e-state-${process.env.E2E_PORT ?? "4410"}.json`);
+export const SERVER_LOG = path.join(root, "test-results", `e2e-server-${process.env.E2E_PORT ?? "4410"}.log`);
 
 export const unique = (prefix: string) => `${prefix} ${randomBytes(3).toString("hex")}`;
 
@@ -22,11 +18,9 @@ export function ownerPool(): pg.Pool {
 
 type Requests = { newContext: (options: { baseURL: string }) => Promise<APIRequestContext> };
 
-export async function apiAs(requests: Requests, baseURL: string, login: string, password: string): Promise<APIRequestContext> {
-  const api = await requests.newContext({ baseURL });
-  const response = await api.post("/api/auth/sign-in", { data: { login, password } });
-  expect(response.status(), await response.text()).toBe(200);
-  return api;
+/** A request context for the one local workspace: there is no sign-in, so a context is all it takes. */
+export async function api(requests: Requests, baseURL: string): Promise<APIRequestContext> {
+  return requests.newContext({ baseURL });
 }
 
 export async function mutate<T>(api: APIRequestContext, action: string, payload: unknown): Promise<T> {
@@ -48,25 +42,32 @@ export async function mutate<T>(api: APIRequestContext, action: string, payload:
 
 export type Lab = { id: string; code: string; name: string };
 
-export async function createLab(admin: APIRequestContext, name = unique("Lab")): Promise<Lab> {
-  return (await mutate<{ lab: Lab }>(admin, "lab.create", { name })).lab;
+export async function createLab(local: APIRequestContext, name = unique("Lab")): Promise<Lab> {
+  return (await mutate<{ lab: Lab }>(local, "lab.create", { name })).lab;
 }
 
-export async function createPlace(admin: APIRequestContext, labId: string, name = unique("Room")): Promise<{ id: string; path: string }> {
-  return (await mutate<{ place: { id: string; path: string } }>(admin, "place.create", { labId, name })).place;
+export async function createPlace(local: APIRequestContext, labId: string, name = unique("Room")): Promise<{ id: string; path: string }> {
+  return (await mutate<{ place: { id: string; path: string } }>(local, "place.create", { labId, name })).place;
 }
 
 /**
  * Fills the fields Add item and Add multiple require besides the name: a product type, and the site's first
- * place, or a new place made with Add a place when the site has none. The default type, RAM module, has no
+ * place, or a new place made with Add a place when the site has none. Pass labId when the workspace has several sites. The default type, RAM module, has no
  * tag prefix, so the item keeps the kind letter in its tag (L1-E-001) as tests written before types were required expect.
  */
 /** An IT product type, for tests that need the IP address and AnyDesk fields. Its tags read L1-PC-001. */
 export const DESKTOP = { group: "IT assets", category: "Computing", type: "Desktop computer" };
 
-export async function fillRequired(page: Page | Locator, placeName = "Room 1", type = { group: "Parts and supplies", category: "Computer components", type: "RAM module" }) {
+export async function fillRequired(
+  page: Page | Locator,
+  placeName = "Room 1",
+  type = { group: "Parts and supplies", category: "Computer components", type: "RAM module" },
+  labId?: string,
+) {
   // On a whole page, fill the open form: the Inventory page has filters with the same labels.
   const scope = "goto" in page ? page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^(Save item|Next)/ }) }) : page;
+  // The local workspace sees every site, so with more than one the form asks which. With one site it is shown, not asked.
+  if (labId) await scope.getByRole("combobox", { name: "Site", exact: true }).selectOption(labId);
   await scope.getByLabel("Product group", { exact: true }).selectOption({ label: type.group });
   await scope.getByLabel("Category", { exact: true }).selectOption({ label: type.category });
   await scope.getByRole("combobox", { name: "Product type", exact: true }).selectOption({ label: type.type });
@@ -87,33 +88,6 @@ export async function choosePlace(scope: Page | Locator, placeName = "Room 1") {
     await scope.getByRole("button", { name: "Save place" }).click();
     await expect(place).not.toHaveValue("");
   }
-}
-
-/** Creates a staff account that has already replaced its temporary password. */
-export async function createStaff(
-  requests: Requests,
-  baseURL: string,
-  admin: APIRequestContext,
-  role: "technician" | "approver" | "requester",
-  labIds: string[] = [],
-) {
-  const name = unique(role === "technician" ? "Tariq Tech" : role === "requester" ? "Rina Requester" : "Aaron Approver");
-  const login = `${name.toLowerCase().replace(/\s+/g, ".")}@labreport.local`;
-  const created = await mutate<{ user: { id: string } }>(admin, "user.create", { name, login, role, temporaryPassword: TEMP_PASSWORD });
-  if (labIds.length) await mutate(admin, "assignment.set", { userId: created.user.id, labIds });
-  const own = await apiAs(requests, baseURL, login, TEMP_PASSWORD);
-  const changed = await own.post("/api/auth/password", { data: { current: TEMP_PASSWORD, next: STAFF_PASSWORD } });
-  expect(changed.status(), await changed.text()).toBe(200);
-  await own.dispose();
-  return { id: created.user.id, name, login, password: STAFF_PASSWORD };
-}
-
-export async function signIn(page: Page, login: string, password: string) {
-  await page.goto("/sign-in");
-  await page.getByLabel("Login").fill(login);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: /Welcome/ })).toBeVisible();
 }
 
 export async function expectNoSidewaysScroll(page: Page) {

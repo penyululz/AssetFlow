@@ -7,8 +7,8 @@ import { formatDateTime } from "@/lib/client/format";
 import { saveFailureText } from "@/lib/client/save";
 import { Icon } from "./Icon";
 
-type Notification = { id: string; kind: string; title: string; href: string; createdAt: string; read: boolean };
-type Loaded = { notifications: Notification[]; unread: number; nextCursor: string | null };
+export type Notification = { id: string; kind: string; title: string; href: string; createdAt: string; read: boolean };
+export type Loaded = { notifications: Notification[]; unread: number; nextCursor: string | null };
 export type AttentionLine = { key: string; label: string; count: number; href: string; tone: "bad" | "warn" | "info" };
 
 /** What needs attention in the person's labs: one line per kind of problem, each opening the list that shows it. */
@@ -43,7 +43,7 @@ export function AttentionList() {
   );
 }
 
-/** Messages for the signed-in person about things that concern them. */
+/** Messages for the local workspace about things that concern them. */
 export function NotificationsScreen({ onRead }: { onRead?: (unread: number) => void }) {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +84,7 @@ export function NotificationsScreen({ onRead }: { onRead?: (unread: number) => v
       <header className="page-head">
         <div>
           <h1>Notifications</h1>
-          <p className="muted">Things that concern you: handovers, decisions on your requests, work given to you, reviews of your reports.</p>
+          <p className="muted">Work that needs attention, and updates about it.</p>
         </div>
         {data && data.unread > 0 && (
           <button type="button" className="button" onClick={() => void markRead()}>
@@ -100,7 +100,7 @@ export function NotificationsScreen({ onRead }: { onRead?: (unread: number) => v
       <AttentionList />
       {data === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading notifications" />
-      ) : data.notifications.length === 0 ? (
+      ) : error && data.notifications.length === 0 ? null : data.notifications.length === 0 ? (
         <div className="empty">
           <Icon name="check" size={32} />
           <p>No notifications yet.</p>

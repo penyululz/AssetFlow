@@ -6,7 +6,7 @@
 import { placeChoice, storedPlace, WHOLE_SITE } from "@/lib/domain/whole-site";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
-import { requireLabWrite, visibleLabs, seesAllSites } from "./access";
+import { activeLabs, inScope, type LabScope } from "./labs";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict, notFound, pgCode, validation, type Issue } from "./errors";
@@ -35,9 +35,8 @@ export type Place = {
 const blank = (value: unknown) => value == null || value === "";
 
 /** Every place of the labs a person may see, with its full path, ordered so a place comes before what is inside it. */
-export async function listPlaces(tx: Tx, actor: Actor, query: { labId?: string; archived?: boolean } = {}): Promise<Place[]> {
-  const labs = query.labId ? [query.labId] : (await visibleLabs(tx, actor)).map((lab) => lab.id);
-  if (query.labId && !seesAllSites(actor) && !(await visibleLabs(tx, actor)).some((lab) => lab.id === query.labId)) return [];
+export async function listPlaces(tx: Tx, actor: Actor, query: { labId?: string; archived?: boolean } = {}, allowed: LabScope = "all"): Promise<Place[]> {
+  const labs = query.labId ? (inScope(allowed, query.labId) ? [query.labId] : []) : (await activeLabs(tx, allowed)).map((lab) => lab.id);
   if (labs.length === 0) return [];
   return rows<Place>(
     await tx.execute(sql`
@@ -101,7 +100,6 @@ export function parsePlaceCreate(payload: unknown): PlaceCreateInput {
 }
 export async function runPlaceCreate(tx: Tx, actor: Actor, input: PlaceCreateInput) {
   await placesGuard(tx);
-  await requireLabWrite(tx, actor, input.labId);
   await check(tx, input.labId, input);
   try {
     // A savepoint, so a duplicate name is reported without losing the rest of the request.
@@ -119,7 +117,6 @@ type Locked = { id: string; lab_id: string; version: number; archived: boolean }
 async function lockPlace(tx: Tx, actor: Actor, id: string, expectedVersion: number): Promise<Locked> {
   const found = rows<Locked>(await tx.execute(sql`select id, lab_id, version, archived_at is not null as archived from places where id = ${id} for update`))[0];
   if (!found) throw notFound("That place no longer exists.");
-  await requireLabWrite(tx, actor, found.lab_id);
   if (found.version !== expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this place. Review the latest version before saving again.");
   return found;
 }
@@ -206,11 +203,24 @@ export async function runItemPlace(tx: Tx, actor: Actor, input: ItemPlaceInput) 
     await tx.execute(sql`select id, lab_id, version, place_id, whole_site from items where id = ${input.id} for update`),
   )[0];
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabWrite(tx, actor, item.lab_id);
   if (item.version !== input.expectedVersion) throw conflict("VERSION_CONFLICT", "Someone else changed this item. Review the latest version before saving again.");
   const { placeId, wholeSite } = storedPlace(input.placeId);
   if (placeId) await checkPlace(tx, placeId, item.lab_id);
   await tx.execute(sql`update items set place_id = ${placeId}, whole_site = ${wholeSite} where id = ${item.id}`);
   await auditPlace(tx, actor, { id: item.id, labId: item.lab_id }, placeChoice(item.place_id, item.whole_site), input.placeId);
   return { itemId: item.id, placeId: input.placeId };
+}
+
+/** Reopen only into the same active site and parent. Keep the previous identity and audit. */
+export async function runPlaceRestore(tx:Tx,actor:Actor,input:PlaceRefInput) {
+  await placesGuard(tx);
+  const place = await lockPlace(tx, actor, input.id, input.expectedVersion);
+  if (!place.archived) throw conflict("VERSION_CONFLICT","That place is already active.");
+  const fields=rows<Fields>(await tx.execute(sql`select name,type_id as "typeId",parent_id as "parentId" from places where id=${input.id}`))[0]!;
+  await check(tx,place.lab_id,fields,place.id);
+  try {
+    await tx.execute(sql`update places set archived_at=null where id=${input.id}`);
+  } catch(error) { throw duplicate(error); }
+  await audit(tx,actor,"place.restore",place.id,place.lab_id,{});
+  return one(tx,actor,place.lab_id,place.id);
 }

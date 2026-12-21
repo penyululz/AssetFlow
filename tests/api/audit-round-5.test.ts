@@ -110,7 +110,7 @@ test("H06: a room written once in a merged cell is the room of every row it cove
   expect(week.rows.map((row) => [row.room, row.item, row.quantity])).toEqual([["ROOM-B", "Monitor", 8], ["ROOM-B", "Keyboard", 8], ["ROOM-B", "Mouse", 7]]);
   expect(week).toMatchObject({ statedDate: "2026-09-18", weekEnding: "2026-09-18", preparedBy: "sam", skipped: 1 });
   // a blank room cell that is not part of a merge is not filled in from the row above
-  expect(book.problems.map((problem) => problem.message)).toEqual(["No room at all has no room, so it cannot be placed in a lab."]);
+  expect(book.problems.map((problem) => problem.message)).toEqual(["No room at all has no site, so it cannot be placed."]);
 });
 
 test("H03: an import begun before import.ensureItem existed resumes without resending a different request under a used identity", async () => {

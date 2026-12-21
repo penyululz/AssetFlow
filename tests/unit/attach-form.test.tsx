@@ -11,7 +11,10 @@ const uploads: { file: File; finish: (stored: Stored) => void; fail: (error: unk
 const writes: { action: string; payload: unknown }[] = [];
 const toast = vi.fn();
 
-vi.mock("@/components/AppShell", () => ({ useShell: () => ({ user: { id: "user-1" }, toast }) }));
+vi.mock("@/components/AppShell", () => {
+  const shell = () => ({ user: { id: "user-1" }, toast });
+  return { useShell: shell, useManagement: shell, useFormChanges: () => undefined };
+});
 vi.mock("@/lib/client/api", async (original) => ({
   ...(await original<typeof import("@/lib/client/api")>()),
   upload: (file: File) => new Promise<Stored>((finish, fail) => uploads.push({ file, finish, fail })),

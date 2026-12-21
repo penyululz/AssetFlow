@@ -1,29 +1,44 @@
-import { sql } from "drizzle-orm";
 import { listCheckouts, listRequests } from "@/lib/server/checkouts";
-import { rows } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
+import { requireAnywhere } from "@/lib/server/principal";
 
 const PAGE = 100;
 const id = (value: string | null) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);
 
 /**
  * GET /api/checkouts?item=&lab=&active=1&after=
- * Checkouts the person may see (100 at a time, those still out first), the requests in the same scope,
- * the handovers waiting for this person to confirm, and the staff who can be chosen as a recipient.
+ * Checkouts (100 at a time, those still out first), the requests in the same scope,
+ * and the handovers still waiting to be confirmed.
+ *
+ * In a shared workspace: checkouts and everyone's requests at the sites where the person hands out, their own
+ * requests where they may only ask, and the handovers waiting for them. Someone who may do neither is refused.
  */
 export async function GET(request: Request) {
-  return route(request, async ({ db, actor }) => {
+  return route(request, "session", async ({ db, actor, principal, labs }) => {
+    const handout = labs("loans.handout");
+    const ask = labs("loans.request");
+    const none = (scope: "all" | string[]) => scope !== "all" && scope.length === 0;
+    if (none(handout) && none(ask)) requireAnywhere(principal, "loans.handout");
     const query = new URL(request.url).searchParams;
     const scope = { labId: id(query.get("lab")), itemId: id(query.get("item")) };
-    const found = await listCheckouts(db, actor, { ...scope, status: query.get("active") === "1" ? "active" : undefined, after: query.get("after") ?? undefined, limit: PAGE + 1 });
+    const found = none(handout)
+      ? []
+      : await listCheckouts(db, actor, { ...scope, labs: handout, status: query.get("active") === "1" ? "active" : undefined, after: query.get("after") ?? undefined, limit: PAGE + 1 });
     const more = found.length > PAGE;
     const checkouts = more ? found.slice(0, PAGE) : found;
+    const theirs = none(handout) ? [] : await listRequests(db, actor, { ...scope, labs: handout });
+    const own = none(ask) || handout === "all" ? [] : await listRequests(db, actor, { ...scope, labs: ask, requesterId: actor.id });
+    const personal=principal.kind==="account" && !none(ask)
+      ? (await listCheckouts(db,actor,{...scope,labs:ask,recipientUserId:actor.id}))
+        .map(({id,ref,itemName,tag,included,quantity,outstanding,dueDate,checkedOutAt,checkedOutBy,acceptance,acceptanceAt,acceptanceNote,status,version})=>
+          ({id,ref,itemName,tag,included,quantity,outstanding,dueDate,checkedOutAt,checkedOutBy,acceptance,acceptanceAt,acceptanceNote,status,version})):[];
     return {
       checkouts,
       nextCursor: more ? checkouts[PAGE - 1]!.cursor : null,
-      requests: await listRequests(db, actor, scope),
-      awaitingMe: scope.itemId ? [] : await listCheckouts(db, actor, { awaitingMe: true }),
-      people: rows<{ id: string; name: string }>(await db.execute(sql`select id, name from users where active order by name`)),
+      requests: [...theirs, ...own.filter((request) => !theirs.some((other) => other.id === request.id))].map((request) => ({ ...request, mine: request.requesterId === actor.id })),
+      ...(principal.kind==="account"?{personal}:{}),
+      awaitingMe: scope.itemId ? [] : principal.kind==="account" ? personal.filter(c=>c.acceptance==="pending" && c.status==="active")
+        : await listCheckouts(db, actor, { awaitingMe: true }),
     };
   });
 }

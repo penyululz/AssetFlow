@@ -1,18 +1,11 @@
-import { redirect } from "next/navigation";
+import { localOnly } from "@/lib/edition/ui";
 import { getDb } from "./db";
 import { homeSummary, type HomeSummary } from "./home";
-import { currentActor } from "./http";
-import { needsSetup } from "./setup";
+import { currentPrincipal } from "./http";
 
-/**
- * For signed-in pages: sends the visitor to setup, sign-in or the password change when one is due.
- * A requester's account opens the ticket screens and its own notifications; any other page sends it to its tickets.
- */
-export async function pageSummary(options: { requester?: boolean } = {}): Promise<HomeSummary> {
+/** What a local page starts from. A shared workspace never gets this summary. */
+export async function pageSummary(): Promise<HomeSummary> {
+  localOnly();
   const db = getDb();
-  const actor = await currentActor(db);
-  if (!actor) redirect((await needsSetup(db)) ? "/setup" : "/sign-in");
-  if (actor.mustChangePassword) redirect("/change-password");
-  if (actor.role === "requester" && !options.requester) redirect("/tickets");
-  return homeSummary(db, actor);
+  return homeSummary(db, (await currentPrincipal(db)).actor);
 }

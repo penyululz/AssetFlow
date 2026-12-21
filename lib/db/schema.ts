@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -29,54 +30,16 @@ export const organisation = pgTable("organisation", {
   createdAt: createdAt(),
 });
 
-export const users = pgTable(
-  "users",
-  {
-    id: id(),
-    name: text("name").notNull(),
-    login: text("login").notNull(),
-    passwordHash: text("password_hash").notNull(),
-    role: text("role").notNull(),
-    mustChangePassword: boolean("must_change_password").notNull().default(false),
-    active: boolean("active").notNull().default(true),
-    version: version(),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-  (t) => [
-    uniqueIndex("users_login_lower_uq").on(sql`lower(${t.login})`),
-    // A requester submits and follows their own tickets and has no inventory access.
-    check("users_role_ck", sql`${t.role} in ('administrator','technician','approver','requester')`),
-  ],
-);
-
-export const sessions = pgTable(
-  "sessions",
-  {
-    id: id(),
-    tokenHash: text("token_hash").notNull(),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id),
-    createdAt: createdAt(),
-    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-  },
-  (t) => [uniqueIndex("sessions_token_hash_uq").on(t.tokenHash), index("sessions_user_idx").on(t.userId)],
-);
-
-export const loginAttempts = pgTable(
-  "login_attempts",
-  {
-    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
-    loginLower: text("login_lower").notNull(),
-    ip: text("ip").notNull(),
-    success: boolean("success").notNull(),
-    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("login_attempts_lookup_idx").on(t.loginLower, t.at)],
-);
+// Who records were made by: the local workspace, and the former staff accounts of earlier versions, kept so the
+// records they made still show their names. Nobody signs in as any of them (migration 0034).
+export const users = pgTable("users", {
+  id: id(),
+  name: text("name").notNull(),
+  active: boolean("active").notNull().default(true),
+  version: version(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 export const labs = pgTable(
   "labs",
@@ -97,20 +60,6 @@ export const labs = pgTable(
     uniqueIndex("labs_code_lower_uq").on(sql`lower(${t.code})`),
     uniqueIndex("labs_name_lower_uq").on(sql`lower(${t.name})`),
   ],
-);
-
-export const labAssignments = pgTable(
-  "lab_assignments",
-  {
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id),
-    labId: uuid("lab_id")
-      .notNull()
-      .references(() => labs.id),
-    createdAt: createdAt(),
-  },
-  (t) => [primaryKey({ columns: [t.userId, t.labId] }), index("lab_assignments_lab_idx").on(t.labId)],
 );
 
 export const itemNames = pgTable(
@@ -137,6 +86,12 @@ export const items = pgTable(
     parentId: uuid("parent_id"),
     // Where in the lab it is kept (a room, a store room, a cabinet). Null when not recorded.
     placeId: uuid("place_id"),
+    // The make, as printed on the item (Epson, Dell). Free text; the model stays in `model`.
+    brand: text("brand"),
+    // The institution's own asset number. Unique among live items under one spelling rule (see items_asset_number_uq).
+    assetNumber: text("asset_number"),
+    // The one person in charge of it. Null means no one is recorded.
+    personId: uuid("person_id").references(() => people.id),
     // True when someone chose "Anywhere in the site": it has no fixed place, which is not the same as a place nobody recorded.
     wholeSite: boolean("whole_site").notNull().default(false),
     // Values of the custom fields defined for its product type, keyed by custom field ID.
@@ -144,6 +99,9 @@ export const items = pgTable(
     // Stated when a record is made for something the lab already had (an import of earlier weekly reports):
     // the date from which the lab says it has had it. Its history before the record was made is marked as assumed.
     inLabSince: date("in_lab_since"),
+    // The last finished audit that found it, and that audit's date. Null until it is verified once.
+    lastVerifiedAt: date("last_verified_at"),
+    lastVerifiedAuditId: uuid("last_verified_audit_id").references((): AnyPgColumn => audits.id),
     id: id(),
     labId: uuid("lab_id")
       .notNull()
@@ -160,6 +118,18 @@ export const items = pgTable(
     model: text("model"),
     serial: text("serial"),
     purchaseDate: date("purchase_date"),
+    receiptId: uuid("receipt_id").references((): AnyPgColumn => purchaseReceipts.id),
+    // Manual purchase facts for items that did not come through Procurement.
+    purchaseSupplier: text("purchase_supplier"),
+    purchaseReference: text("purchase_reference"),
+    invoiceNumber: text("invoice_number"),
+    unitCostMinor: bigint("unit_cost_minor", { mode: "number" }),
+    currency: text("currency"),
+    warrantyProvider: text("warranty_provider"),
+    warrantyStart: date("warranty_start"),
+    warrantyEnd: date("warranty_end"),
+    warrantyReference: text("warranty_reference"),
+    warrantyNotes: text("warranty_notes"),
     notes: text("notes"),
     teachingUse: text("teaching_use"),
     coreRole: text("core_role"),
@@ -187,8 +157,15 @@ export const items = pgTable(
   (t) => [
     // Tags are unique across the organisation, archived items included, and never recycled.
     uniqueIndex("items_tag_lower_uq").on(sql`lower(${t.tag})`),
+    // The same number typed with other capitals or spaces is the same number; an archived item lets go of it.
+    uniqueIndex("items_asset_number_uq")
+      .on(sql`lower(regexp_replace(${t.assetNumber}, '\\s', '', 'g'))`)
+      .where(sql`${t.archivedAt} is null and ${t.assetNumber} is not null`),
     index("items_lab_created_idx").on(t.labId, t.createdAt, t.id),
     index("items_name_idx").on(t.nameId),
+    index("items_warranty_end_idx").on(t.warrantyEnd),
+    check("items_warranty_ck", sql`${t.warrantyEnd} >= ${t.warrantyStart}`),
+    check("items_cost_ck", sql`(${t.unitCostMinor} is null) = (${t.currency} is null) and ${t.unitCostMinor} >= 0`),
     check("items_kind_ck", sql`${t.kind} in ('equipment','tool','supply')`),
     check("items_lifecycle_ck", sql`${t.lifecycle} in ('active','retired','disposed','lost')`),
     check("items_tracking_ck", sql`${t.tracking} in ('individual','group','stock')`),
@@ -241,8 +218,12 @@ export const auditEvents = pgTable(
     entityId: text("entity_id").notNull(),
     labId: uuid("lab_id"),
     detail: jsonb("detail"),
+    // 3.4: the session the change was made through (hosted), and how the request arrived.
+    // Filled from settings each save makes for its own transaction (lib/server/mutations.ts); null when none is set.
+    sessionId: uuid("session_id").default(sql`nullif(current_setting('assetflow.session_id', true), '')::uuid`),
+    ingress: text("ingress").default(sql`nullif(current_setting('assetflow.ingress', true), '')`),
   },
-  (t) => [index("audit_entity_idx").on(t.entity, t.entityId)],
+  (t) => [index("audit_entity_idx").on(t.entity, t.entityId), check("audit_events_ingress_ck", sql`${t.ingress} in ('local','loopback','lan','public','host')`)],
 );
 
 // Append-only feed behind the cheap change poll (GET /api/changes?since=).
@@ -382,6 +363,8 @@ export const inspections = pgTable(
     status: text("status").notNull().default("draft"),
     notes: text("notes"),
     // "Nothing to report" for maintenance and incidents is a statement someone makes, not the absence of entries.
+    inspectionNotes: text("inspection_notes"),
+    notesVersion: integer("notes_version").notNull().default(0),
     noIncidentsDeclared: boolean("no_incidents_declared").notNull().default(false),
     // The checklist version this week answers. Pinned on first use so later template edits never change it.
     checklistTemplateId: uuid("checklist_template_id"),
@@ -428,6 +411,9 @@ export const observations = pgTable(
     // True when nobody looked: the week was submitted without this item being touched, so its last result was
     // carried over automatically. Such an entry keeps the date and person of the check it was copied from.
     autoCarried: boolean("auto_carried").notNull().default(false),
+    // The item's pool_revision (unit-count revision) when this result was recorded; a later recount makes it stale.
+    // Empty on results recorded before 0035. Auto-carried rows copy it from the row they were copied from.
+    poolRevision: integer("pool_revision"),
     supersededAt: timestamp("superseded_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
@@ -463,7 +449,7 @@ export const transferResolutions = pgTable(
   },
   (t) => [
     index("transfer_resolutions_order_idx").on(t.orderId),
-    check("transfer_resolutions_kind_ck", sql`${t.kind} in ('returned_to_sender','never_dispatched','written_off','reported_lost')`),
+    check("transfer_resolutions_kind_ck", sql`${t.kind} in ('returned_to_sender','never_dispatched','written_off','reported_lost','found_at_destination')`),
     check("transfer_resolutions_quantity_ck", sql`${t.quantity} >= 1`),
   ],
 );
@@ -584,6 +570,28 @@ export const issueEvents = pgTable(
 
 // A piece of work on an item. Its priority and status are its own: an item can have several
 // work orders at different stages, and finishing one says nothing about the others or the item.
+export const maintenanceSchedules = pgTable("maintenance_schedules", {
+  id: id(),
+  itemId: uuid("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  description: text("description"),
+  priorityId: uuid("priority_id").notNull().references(() => refOptions.id),
+  requiresTest: boolean("requires_test").notNull(),
+  nextDue: date("next_due").notNull(),
+  anchorDay: integer("anchor_day").notNull(),
+  repeatUnit: text("repeat_unit").notNull(),
+  repeatEvery: integer("repeat_every").notNull(),
+  remindDays: integer("remind_days").notNull(),
+  active: boolean("active").notNull().default(true),
+  version: version(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, t => [
+  index("maintenance_item_idx").on(t.itemId),
+  index("maintenance_due_idx").on(t.nextDue).where(sql`active`),
+  check("maintenance_interval", sql`repeat_unit in ('once','day','week','month','year') and repeat_every between 1 and 365 and anchor_day between 1 and 31 and remind_days between 0 and 365`),
+]);
+
 export const workOrders = pgTable(
   "work_orders",
   {
@@ -592,6 +600,10 @@ export const workOrders = pgTable(
     itemId: uuid("item_id")
       .notNull()
       .references(() => items.id),
+    scheduleId: uuid("schedule_id").references(() => maintenanceSchedules.id),
+    downtimeSince: timestamp("downtime_since", { withTimezone: true }),
+    testPassed: boolean("test_passed"),
+    repairCycle: integer("repair_cycle").notNull().default(1),
     issueId: uuid("issue_id").references(() => issues.id),
     // The assessment whose findings this work was raised from, if any.
     assessmentId: uuid("assessment_id"),
@@ -619,8 +631,52 @@ export const workOrders = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
     updatedAt: updatedAt(),
   },
-  (t) => [index("work_orders_item_idx").on(t.itemId, t.statusId, t.priorityId), index("work_orders_issue_idx").on(t.issueId)],
+  (t) => [index("work_orders_item_idx").on(t.itemId, t.statusId, t.priorityId), index("work_orders_issue_idx").on(t.issueId),
+    uniqueIndex("work_order_occurrence_uq").on(t.scheduleId, t.dueDate),
+    uniqueIndex("work_order_downtime_uq").on(t.itemId).where(sql`downtime_since is not null`),
+    check("work_order_due", sql`schedule_id is null or due_date is not null`),
+  ],
 );
+
+export const serviceEvents = pgTable("service_events", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  workOrderId: uuid("work_order_id").notNull().references(() => workOrders.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  note: text("note").notNull(),
+  labourMinor: bigint("labour_minor", { mode: "number" }).notNull().default(0),
+  partsMinor: bigint("parts_minor", { mode: "number" }).notNull().default(0),
+  currency: text("currency"),
+  actorId: uuid("actor_id").notNull().references(() => users.id),
+  at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+}, t => [
+  index("service_order_idx").on(t.workOrderId, t.id),
+  check("service_kind", sql`kind in ('start','pass','fail','return','cost')`),
+  check("service_cost", sql`(kind = 'cost' and currency is not null and currency ~ '^[A-Z]{3}$' and labour_minor >= 0 and parts_minor >= 0 and (labour_minor > 0 or parts_minor > 0))
+    or (kind <> 'cost' and currency is null and labour_minor = 0 and parts_minor = 0)`),
+]);
+
+export const repairEvidence = pgTable("repair_evidence", {
+  id: bigint("id", { mode:"number" }).primaryKey().generatedAlwaysAsIdentity(),
+  workOrderId: uuid("work_order_id").notNull().references(() => workOrders.id, { onDelete:"cascade" }),
+  cycle: integer("cycle").notNull(),
+  labId: uuid("lab_id").notNull().references(() => labs.id),
+  actorId: uuid("actor_id").notNull().references(() => users.id),
+  at: timestamp("at", { withTimezone:true }).notNull().default(sql`clock_timestamp()`),
+  kind: text("kind").notNull(),
+  note: text("note").notNull(),
+  part: text("part"),
+  minutes: integer("minutes"),
+  checks: text("checks").array(),
+  condition: text("condition"),
+  serviceEventId: bigint("service_event_id", { mode:"number" }).references(() => serviceEvents.id, { onDelete:"cascade" }),
+}, t => [
+  index("repair_cycle_idx").on(t.workOrderId, t.cycle, t.id),
+  uniqueIndex("repair_test_idx").on(t.serviceEventId),
+  check("evidence_valid", sql`cycle > 0 and length(trim(note)) between 1 and 990 and
+    ((kind = 'repair' and minutes is not null and minutes between 1 and 10080 and service_event_id is null and checks is null and condition is null)
+    or (kind in ('pass','fail') and service_event_id is not null and part is null and minutes is null and checks is not null
+      and condition is not null and ((kind='pass' and condition='working') or (kind='fail' and condition='faulty'))))`),
+]);
 
 export const workOrderActions = pgTable(
   "work_order_actions",
@@ -794,7 +850,8 @@ export const assessmentFindings = pgTable(
   },
   (t) => [primaryKey({ columns: [t.assessmentId, t.optionId] }), check("assessment_findings_evidence_ck", sql`${t.evidence} is null or ${t.evidence} in ('suspected','confirmed')`)],
 );
-// A request for an item. It reserves nothing: only a checkout takes units out of the available pool.
+// A request for an item. Pending, it holds nothing. Once staff reserve it, its outstanding units are held for the approved
+// dates (reserved_from to reserved_until, inclusive) until it is handed out, withdrawn or declined. Only a checkout gives custody.
 export const checkoutRequests = pgTable(
   "checkout_requests",
   {
@@ -810,6 +867,11 @@ export const checkoutRequests = pgTable(
       .references(() => users.id),
     purpose: text("purpose"),
     neededBy: date("needed_by"),
+    // The dates the requester asked for, and the dates staff approved.
+    wantedFrom: date("wanted_from"),
+    wantedUntil: date("wanted_until"),
+    reservedFrom: date("reserved_from"),
+    reservedUntil: date("reserved_until"),
     status: text("status").notNull().default("pending"),
     closedBy: uuid("closed_by").references(() => users.id),
     closeNote: text("close_note"),
@@ -819,10 +881,26 @@ export const checkoutRequests = pgTable(
   },
   (t) => [
     index("checkout_requests_item_idx").on(t.itemId, t.status),
-    check("checkout_requests_status_ck", sql`${t.status} in ('pending','partly_fulfilled','fulfilled','cancelled')`),
+    check("checkout_requests_status_ck", sql`${t.status} in ('pending','reserved','partly_fulfilled','fulfilled','cancelled')`),
+    check("checkout_requests_wanted_ck", sql`(${t.wantedFrom} is null) = (${t.wantedUntil} is null) and (${t.wantedUntil} is null or ${t.wantedUntil} >= ${t.wantedFrom})`),
+    check("checkout_requests_reserved_ck", sql`(${t.reservedFrom} is null) = (${t.reservedUntil} is null) and (${t.reservedUntil} is null or ${t.reservedUntil} >= ${t.reservedFrom}) and (${t.status} <> 'reserved' or ${t.reservedFrom} is not null)`),
+    index("checkout_requests_reserved_idx").on(t.itemId, t.reservedFrom, t.reservedUntil),
     check("checkout_requests_quantity_ck", sql`${t.quantity} >= 1 and ${t.fulfilledQuantity} >= 0 and ${t.fulfilledQuantity} <= ${t.quantity}`),
   ],
 );
+
+// Every change of a request's state, in order. Append-only.
+export const checkoutRequestEvents = pgTable("checkout_request_events", {
+  id: bigint("id", { mode:"number" }).primaryKey().generatedAlwaysAsIdentity(),
+  requestId: uuid("request_id").notNull().references(() => checkoutRequests.id, { onDelete:"cascade" }),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status").notNull(),
+  actorId: uuid("actor_id").notNull().references(() => users.id),
+  note: text("note"),
+  reservedFrom: date("reserved_from"),
+  reservedUntil: date("reserved_until"),
+  at: timestamp("at", { withTimezone:true }).notNull().default(sql`clock_timestamp()`),
+}, t => [index("checkout_request_events_idx").on(t.requestId, t.id)]);
 
 // Units of an item in someone's hands. One row per handover; a group can have several at once, as long as
 // together they never exceed what the record holds.
@@ -853,6 +931,9 @@ export const checkouts = pgTable(
     acceptance: text("acceptance").notNull().default("not_required"),
     acceptanceAt: timestamp("acceptance_at", { withTimezone: true }),
     acceptanceNote: text("acceptance_note"),
+    // Why the item was handed out although its current condition is not working (1 to 500 characters).
+    conditionReason: text("condition_reason"),
+    included: text("included"),
     version: version(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -864,6 +945,8 @@ export const checkouts = pgTable(
     check("checkouts_kind_ck", sql`${t.recipientKind} in ('user','person','location')`),
     check("checkouts_user_ck", sql`(${t.recipientKind} = 'user') = (${t.recipientUserId} is not null)`),
     check("checkouts_acceptance_ck", sql`${t.acceptance} in ('not_required','pending','accepted','declined','cancelled')`),
+    check("checkouts_included_ck", sql`${t.included} is null or char_length(${t.included}) between 1 and 500`),
+    check("checkouts_condition_reason_ck", sql`${t.conditionReason} is null or char_length(${t.conditionReason}) between 1 and 500`),
     check("checkouts_quantity_ck", sql`${t.quantity} >= 1 and ${t.returnedQuantity} >= 0 and ${t.returnedQuantity} <= ${t.quantity}`),
   ],
 );
@@ -999,7 +1082,22 @@ export const licenceSeats = pgTable(
   ],
 );
 // A request to buy something for a lab: a part for a repair, more of a supply, new equipment.
-// Asking, deciding, ordering and receiving are separate steps by (usually) different people, and each is kept.
+export const suppliers = pgTable("suppliers", {
+  id: id(),
+  name: text("name").notNull(),
+  normalized: text("normalized").notNull(),
+  contact: text("contact"),
+  phone: text("phone"),
+  email: text("email"),
+  address: text("address"),
+  notes: text("notes"),
+  active: boolean("active").notNull().default(true),
+  version: version(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("suppliers_normalized_uq").on(t.normalized)]);
+
+// Keep a snapshot of the supplier name even when an order uses the directory.
 export const purchaseRequests = pgTable(
   "purchase_requests",
   {
@@ -1026,6 +1124,7 @@ export const purchaseRequests = pgTable(
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     decisionNote: text("decision_note"),
     ownerId: uuid("owner_id").references(() => users.id),
+    supplierId: uuid("supplier_id").references(() => suppliers.id),
     supplier: text("supplier"),
     orderReference: text("order_reference"),
     orderedAt: timestamp("ordered_at", { withTimezone: true }),
@@ -1033,6 +1132,9 @@ export const purchaseRequests = pgTable(
     // Price of one unit, in the smallest unit of the currency, as agreed when it was ordered.
     unitCostMinor: bigint("unit_cost_minor", { mode: "number" }),
     currency: text("currency"),
+    // The requester's estimate for the whole request. It never becomes the price paid.
+    estimateMinor: bigint("estimate_minor", { mode: "number" }),
+    estimateCurrency: text("estimate_currency"),
     receivedQuantity: integer("received_quantity").notNull().default(0),
     closeNote: text("close_note"),
     version: version(),
@@ -1044,6 +1146,7 @@ export const purchaseRequests = pgTable(
     check("purchase_requests_status_ck", sql`${t.status} in ('requested','approved','rejected','ordered','partly_received','received','cancelled')`),
     check("purchase_requests_quantity_ck", sql`${t.quantity} >= 1 and ${t.receivedQuantity} >= 0 and (${t.approvedQuantity} is null or (${t.approvedQuantity} >= 1 and ${t.approvedQuantity} <= ${t.quantity} and ${t.receivedQuantity} <= ${t.approvedQuantity}))`),
     check("purchase_requests_cost_ck", sql`(${t.unitCostMinor} is null) = (${t.currency} is null) and (${t.unitCostMinor} is null or ${t.unitCostMinor} >= 0)`),
+    check("purchase_requests_estimate_ck", sql`(${t.estimateMinor} is null) = (${t.estimateCurrency} is null) and (${t.estimateMinor} is null or ${t.estimateMinor} >= 0)`),
   ],
 );
 
@@ -1061,6 +1164,9 @@ export const purchaseReceipts = pgTable(
       .notNull()
       .references(() => users.id),
     note: text("note"),
+    invoiceNumber: text("invoice_number"),
+    // Immutable identifiers at delivery, retained if an archived item is permanently deleted.
+    registered: jsonb("registered").$type<{ id: string; tag: string }[]>().notNull().default([]),
     // True when the delivery was added to a supply's stock by this receipt.
     addedToStock: boolean("added_to_stock").notNull().default(false),
   },
@@ -1130,6 +1236,26 @@ export const places = pgTable(
   (t) => [index("places_lab_idx").on(t.labId)],
 );
 
+// A person who can be in charge of items: staff, a teacher, a department contact. Not a sign-in account.
+export const people = pgTable(
+  "people",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    position: text("position"),
+    department: text("department"),
+    phone: text("phone"),
+    email: text("email"),
+    note: text("note"),
+    // Someone who has left is made inactive, never deleted; their items keep naming them.
+    active: boolean("active").notNull().default(true),
+    version: version(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check("people_name_ck", sql`char_length(${t.name}) between 1 and 120`)],
+);
+
 // An extra field recorded for every item of a product type, a product category or a product group.
 export const customFields = pgTable(
   "custom_fields",
@@ -1150,7 +1276,7 @@ export const customFields = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("custom_fields_scope_idx").on(t.scopeId), check("custom_fields_kind_ck", sql`${t.kind} in ('text','number','date','yes_no','choice')`)],
+  (t) => [index("custom_fields_scope_idx").on(t.scopeId), check("custom_fields_kind_ck", sql`${t.kind} in ('text','number','whole','date','yes_no','choice')`)],
 );
 
 // A file kept by the host (a photo of damage, an imported workbook, a finished export). The bytes are on disk under their SHA-256.
@@ -1227,137 +1353,123 @@ export const jobs = pgTable(
   (t) => [index("jobs_status_idx").on(t.status, t.createdAt), index("jobs_owner_idx").on(t.createdBy, t.createdAt), check("jobs_status_ck", sql`${t.status} in ('queued','running','done','failed','cancelled')`)],
 );
 
-// ---- tickets ----------------------------------------------------------------
-// A request for help: about an asset, or about anything else. A ticket is the conversation and the triage;
-// it never stands in for an issue or a work order, and closing one changes nothing on an asset.
-export const tickets = pgTable(
-  "tickets",
+// A photo or a document kept with an item. The bytes are in the file store; taking one off hides it and keeps the record.
+export const itemAttachments = pgTable(
+  "item_attachments",
   {
     id: id(),
-    // Shown as TKT-000123. Given by this database when the ticket is saved.
-    number: integer("number").notNull().generatedAlwaysAsIdentity(),
-    subject: text("subject").notNull(),
-    description: text("description").notNull(),
-    requesterId: uuid("requester_id")
+    itemId: uuid("item_id")
       .notNull()
-      .references(() => users.id),
-    // The person it was raised for, when someone at the desk entered it on their behalf.
-    contactName: text("contact_name"),
-    categoryId: uuid("category_id")
-      .notNull()
-      .references(() => refOptions.id),
-    priorityId: uuid("priority_id")
-      .notNull()
-      .references(() => refOptions.id),
-    status: text("status").notNull().default("new"),
-    assigneeId: uuid("assignee_id").references(() => users.id),
-    // Both optional: a request must work when nothing has been registered. An asset's ticket takes the asset's site.
-    labId: uuid("lab_id").references(() => labs.id),
-    itemId: uuid("item_id").references(() => items.id),
-    dueDate: date("due_date"),
-    waitingReason: text("waiting_reason"),
-    resolution: text("resolution"),
-    closedReason: text("closed_reason"),
-    version: version(),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
-    closedAt: timestamp("closed_at", { withTimezone: true }),
-    // The moment of the last reply, note or change: what the queues are ordered by.
-    lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    uniqueIndex("tickets_number_uq").on(t.number),
-    index("tickets_requester_idx").on(t.requesterId, t.lastActivityAt),
-    index("tickets_queue_idx").on(t.status, t.lastActivityAt),
-    index("tickets_assignee_idx").on(t.assigneeId, t.status),
-    index("tickets_lab_idx").on(t.labId, t.status),
-    index("tickets_item_idx").on(t.itemId),
-    index("tickets_due_idx").on(t.dueDate),
-    check("tickets_status_ck", sql`${t.status} in ('new','triaged','in_progress','waiting','resolved','closed')`),
-  ],
-);
-
-// What was said on a ticket. A reply is for the requester; an internal note is for support staff only.
-// Nothing here is ever edited or removed.
-export const ticketComments = pgTable(
-  "ticket_comments",
-  {
-    id: id(),
-    ticketId: uuid("ticket_id")
-      .notNull()
-      .references(() => tickets.id),
-    authorId: uuid("author_id")
-      .notNull()
-      .references(() => users.id),
-    body: text("body").notNull(),
-    internal: boolean("internal").notNull().default(false),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
-  },
-  (t) => [index("ticket_comments_ticket_idx").on(t.ticketId, t.createdAt, t.id)],
-);
-
-// A file on a ticket. It is as visible as what it came with: a file on an internal note is internal.
-export const ticketAttachments = pgTable(
-  "ticket_attachments",
-  {
-    id: id(),
-    ticketId: uuid("ticket_id")
-      .notNull()
-      .references(() => tickets.id),
-    commentId: uuid("comment_id").references(() => ticketComments.id),
+      .references(() => items.id),
     fileId: uuid("file_id")
       .notNull()
       .references(() => files.id),
-    internal: boolean("internal").notNull().default(false),
+    // 'main_photo', 'serial_photo', 'photo' or 'document'.
+    kind: text("kind").notNull(),
+    // For a document: 'invoice', 'receipt', 'manual', 'warranty', 'service' or 'other'. Null for a photo.
+    documentType: text("document_type"),
+    caption: text("caption"),
     addedBy: uuid("added_by")
       .notNull()
       .references(() => users.id),
     addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("ticket_attachments_ticket_idx").on(t.ticketId, t.addedAt), index("ticket_attachments_file_idx").on(t.fileId)],
-);
-
-// The asset problems and the work a ticket is connected to. Several work orders may belong to one ticket.
-export const ticketLinks = pgTable(
-  "ticket_links",
-  {
-    id: id(),
-    ticketId: uuid("ticket_id")
-      .notNull()
-      .references(() => tickets.id),
-    issueId: uuid("issue_id").references(() => issues.id),
-    workOrderId: uuid("work_order_id").references(() => workOrders.id),
-    addedBy: uuid("added_by")
-      .notNull()
-      .references(() => users.id),
-    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedBy: uuid("removed_by").references(() => users.id),
+    removeReason: text("remove_reason"),
   },
   (t) => [
-    index("ticket_links_ticket_idx").on(t.ticketId),
-    index("ticket_links_issue_idx").on(t.issueId),
-    index("ticket_links_work_idx").on(t.workOrderId),
-    check("ticket_links_one_ck", sql`(${t.issueId} is null) <> (${t.workOrderId} is null)`),
+    index("item_attachments_item_idx").on(t.itemId),
+    index("item_attachments_file_idx").on(t.fileId),
+    // One current main photo and one current serial photo per item; the application demotes the old one first.
+    uniqueIndex("item_attachments_one_current_uq")
+      .on(t.itemId, t.kind)
+      .where(sql`${t.removedAt} is null and ${t.kind} in ('main_photo','serial_photo')`),
+    check("item_attachments_kind_ck", sql`${t.kind} in ('main_photo','serial_photo','photo','document')`),
+    check("item_attachments_document_ck", sql`(${t.kind} = 'document') = (${t.documentType} is not null)`),
+    check("item_attachments_document_type_ck", sql`${t.documentType} is null or ${t.documentType} in ('invoice','receipt','manual','warranty','service','other')`),
   ],
 );
 
-// Everything that happened to a ticket, in order. Kept apart from an asset's own history.
-export const ticketEvents = pgTable(
-  "ticket_events",
+// A room-by-room physical check of one site. One audit is open per site at a time.
+export const audits = pgTable(
+  "audits",
   {
-    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
-    ticketId: uuid("ticket_id")
+    id: id(),
+    labId: uuid("lab_id")
       .notNull()
-      .references(() => tickets.id),
-    kind: text("kind").notNull(),
-    detail: jsonb("detail"),
+      .references(() => labs.id),
+    number: integer("number").notNull().generatedAlwaysAsIdentity(),
+    status: text("status").notNull().default("open"),
     note: text("note"),
-    // An event only support staff may see (an internal note was added, for example).
-    internal: boolean("internal").notNull().default(false),
-    actorId: uuid("actor_id")
+    cancelReason: text("cancel_reason"),
+    startedBy: uuid("started_by")
       .notNull()
       .references(() => users.id),
-    at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedBy: uuid("finished_by").references(() => users.id),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    version: version(),
   },
-  (t) => [index("ticket_events_ticket_idx").on(t.ticketId, t.id)],
+  (t) => [
+    uniqueIndex("audits_one_open_uq").on(t.labId).where(sql`${t.status} = 'open'`),
+    check("audits_status_ck", sql`${t.status} in ('open','finished','cancelled')`),
+    check("audits_note_ck", sql`${t.note} is null or char_length(${t.note}) <= 500`),
+    check("audits_cancel_reason_ck", sql`${t.cancelReason} is null or char_length(${t.cancelReason}) <= 300`),
+  ],
+);
+
+// A room of an audit: a row when it is marked done, and for every room still without one when the audit is finished or cancelled
+// (fixing its rooms). A room reopened, or never done by the time the audit closed, has a row with null done_at.
+export const auditPlaces = pgTable(
+  "audit_places",
+  {
+    auditId: uuid("audit_id")
+      .notNull()
+      .references(() => audits.id),
+    placeId: uuid("place_id")
+      .notNull()
+      .references(() => places.id),
+    // Both null when a room marked done was reopened: the row stays (the app cannot delete), the room is not done.
+    doneAt: timestamp("done_at", { withTimezone: true }).defaultNow(),
+    doneBy: uuid("done_by").references(() => users.id),
+    // How many expected items were missing from this room; set when the audit finishes.
+    missing: integer("missing"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.auditId, t.placeId] }),
+    check("audit_places_done_ck", sql`(${t.doneAt} is null) = (${t.doneBy} is null)`),
+  ],
+);
+
+// One scan or one missing item in an audit. item_id is cleared (scanned_text stays) if the item is later deleted.
+export const auditLines = pgTable(
+  "audit_lines",
+  {
+    id: id(),
+    auditId: uuid("audit_id")
+      .notNull()
+      .references(() => audits.id),
+    placeId: uuid("place_id")
+      .notNull()
+      .references(() => places.id),
+    itemId: uuid("item_id").references(() => items.id),
+    scannedText: text("scanned_text").notNull(),
+    // 'found', 'moved', 'wrong_place', 'other_site', 'unexpected' or 'missing' (written only when the audit finishes).
+    result: text("result").notNull(),
+    // For a group: how many were found (or, for a missing line, the shortfall), against how many were expected.
+    quantity: integer("quantity"),
+    expectedQuantity: integer("expected_quantity"),
+    recordedBy: uuid("recorded_by")
+      .notNull()
+      .references(() => users.id),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("audit_lines_item_uq").on(t.auditId, t.itemId).where(sql`${t.itemId} is not null`),
+    uniqueIndex("audit_lines_unexpected_uq")
+      .on(t.auditId, sql`lower(${t.scannedText})`)
+      .where(sql`${t.itemId} is null and ${t.result} = 'unexpected'`),
+    index("audit_lines_audit_idx").on(t.auditId, t.placeId),
+    check("audit_lines_result_ck", sql`${t.result} in ('found','moved','wrong_place','other_site','unexpected','missing')`),
+  ],
 );

@@ -114,13 +114,14 @@ export function PeriodScreen({ lab, from, to }: { lab?: string; from?: string; t
 
   const load = useCallback(async () => {
     setReport(null);
+    if (!lab) return setError("Choose a site and a period.");
     try {
       setReport((await read<{ report: PeriodReport }>(`/api/reports/period?${query}`)).report);
       setError(null);
     } catch (failure) {
       setError(failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "AssetFlow did not answer.");
     }
-  }, [query]);
+  }, [query, lab]);
   useEffect(() => void load(), [load]);
 
   return (
@@ -160,7 +161,7 @@ export function PeriodScreen({ lab, from, to }: { lab?: string; from?: string; t
         )}
       </header>
 
-      <details className="card stack no-print">
+      <details className="card stack no-print" open={!lab||undefined}>
         <summary>Change the site or the period</summary>
         <PeriodForm key={query} lab={lab} from={from} to={to} />
       </details>
@@ -168,9 +169,9 @@ export function PeriodScreen({ lab, from, to }: { lab?: string; from?: string; t
       {error && (
         <p className="notice" role="alert">
           <Icon name="info" /> {error}
-          <button type="button" className="button quiet" onClick={() => void load()}>
+          {lab && <button type="button" className="button quiet" onClick={() => void load()}>
             Try again
-          </button>
+          </button>}
         </p>
       )}
       {!report && !error && <div className="skeleton" role="status" aria-busy="true" aria-label="Loading the period report" />}
@@ -263,7 +264,7 @@ function PeriodView({ report }: { report: PeriodReport }) {
         <p className="hint">Moved in and moved out are open issues on equipment that came into this site, or left it, during the period. Everything is counted for the site the equipment was in when it happened.</p>
         {!issues.balanced && (
           <p className="notice" role="alert">
-            <Icon name="warning" /> These figures do not add up. Tell an administrator: the issue history needs checking.
+            <Icon name="warning" /> These figures do not add up. The issue history needs checking.
           </p>
         )}
         {issues.rows.length === 0 ? (
@@ -315,7 +316,7 @@ function PeriodView({ report }: { report: PeriodReport }) {
         </p>
         {!workOrders.balanced && (
           <p className="notice" role="alert">
-            <Icon name="warning" /> These figures do not add up. Tell an administrator: the work order history needs checking.
+            <Icon name="warning" /> These figures do not add up. The work order history needs checking.
           </p>
         )}
         {workOrders.rows.length === 0 ? (

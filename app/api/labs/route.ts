@@ -2,5 +2,5 @@ import { route } from "@/lib/server/http";
 import { listLabs } from "@/lib/server/labs";
 
 export async function GET(request: Request) {
-  return route(request, async ({ db, actor }) => ({ labs: await listLabs(db, actor) }));
+  return route(request, { permission: "inventory.view" }, async ({ db, labs }) => ({ labs: await listLabs(db, labs("inventory.view")) }));
 }

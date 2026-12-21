@@ -1,12 +1,15 @@
 import { route } from "@/lib/server/http";
 import { getRevision } from "@/lib/server/reports";
+import { inspectionLab, requireWeekReader } from "@/lib/server/inspection-access";
 
-/** GET /api/reports/{inspectionId}?revision= : one stored revision, exactly as submitted. */
+/** GET /api/reports/{inspectionId}?revision= : one stored revision, exactly as submitted. Hosted: that site's inspectors and reviewers. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return route(request, async ({ db, actor }) => {
-    const id = (await params).id;
+  return route(request, "session", async ({ db, actor, principal }) => {
+    const raw = (await params).id;
+    const id = /^[0-9a-f-]{36}$/i.test(raw) ? raw : "00000000-0000-0000-0000-000000000000";
+    if (principal.kind === "account") requireWeekReader(principal, await inspectionLab(db, id));
     const revision = Number(new URL(request.url).searchParams.get("revision") ?? 0);
-    const { meta, report } = await getRevision(db, actor, /^[0-9a-f-]{36}$/i.test(id) ? id : "00000000-0000-0000-0000-000000000000", Number.isInteger(revision) && revision > 0 ? revision : undefined);
+    const { meta, report } = await getRevision(db, actor, id, Number.isInteger(revision) && revision > 0 ? revision : undefined);
     // The fuller record kept for the Excel file is not shown on screen, so it is not sent to it.
     const { details: _details, ...shown } = report;
     return { meta, report: shown };

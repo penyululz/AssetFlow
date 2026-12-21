@@ -239,6 +239,111 @@
       "when": 1797234482776,
       "tag": "0033_time_zone_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797296413469,
+      "tag": "0034_remove_accounts_and_tickets",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797310628558,
+      "tag": "0035_current_condition",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797380518041,
+      "tag": "0036_asset_profile",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797391176543,
+      "tag": "0037_labels_audits",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797400305607,
+      "tag": "0038_purchasing",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797400639246,
+      "tag": "0039_maintenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797427878092,
+      "tag": "0040_audit_context",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797429882953,
+      "tag": "0041_audit_session_defaults",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797441746662,
+      "tag": "0042_repair_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797479335822,
+      "tag": "0043_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797735224637,
+      "tag": "0047_loan_contents",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797737580228,
+      "tag": "0048_transfer_found",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797757595165,
+      "tag": "0049_whole_numbers",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797814599048,
+      "tag": "0051_inspection_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797819934876,
+      "tag": "0052_purchase_estimate",
+      "breakpoints": true
     }
   ]
 }

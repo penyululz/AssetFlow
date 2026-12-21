@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import { saveFailureText } from "@/lib/client/save";
@@ -20,7 +21,7 @@ export function maintenanceReason(item: Pick<ItemRow, "assessment" | "activeWork
 
 /**
  * Everything about keeping equipment working, in one place: the items that need attention now,
- * and the way to the weekly inspection, issues and work orders, and tickets.
+ * and the way to the weekly inspection, and issues and work orders.
  */
 export function MaintenanceScreen() {
   const { summary } = useShell();
@@ -57,11 +58,6 @@ export function MaintenanceScreen() {
         <Link href="/actions" className="button">
           <Icon name="warning" size={16} /> Issues and work orders
         </Link>
-        {!summary.settings.hiddenParts.includes("tickets") && (
-          <Link href="/tickets" className="button">
-            <Icon name="ticket" size={16} /> Tickets
-          </Link>
-        )}
       </nav>
 
       <section className="stack" aria-labelledby="maintenance-items">
@@ -69,7 +65,7 @@ export function MaintenanceScreen() {
           <h2 id="maintenance-items">Items needing maintenance</h2>
           {page && page.total > 0 && (
             <Link href="/inventory?needs=1" className="button quiet small">
-              Open in Inventory
+              Open in Assets
             </Link>
           )}
         </div>

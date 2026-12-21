@@ -1,5 +1,58 @@
 "use client";
 
+import { clearAllDrafts } from "./drafts";
+
+export type Session = { username: string; name: string; csrf: string; expiresAt: number; permissions: Record<string,string[]> };
+let session: Session | null = null;
+let generation = 0;
+const pending = new Set<AbortController>();
+const identity = (s: Session) => JSON.stringify([s.username, s.permissions]);
+export function clearSession() {
+  session = null;
+  generation++;
+  for (const controller of pending) controller.abort();
+  pending.clear();
+  unsettled.clear();
+  clearAllDrafts();
+}
+export function beginSession(next: Session) {
+  if (!next.csrf || !next.username || !next.expiresAt || (session && identity(session) !== identity(next))) {
+    clearSession();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("workspace-ended"));
+    throw new Error("Access changed");
+  }
+  session = next;
+  return next;
+}
+export async function validateSession() {
+  return beginSession(await read<Session>("/api/auth/session", { background: true }));
+}
+function renewed(response: Response) {
+  const token = response.headers?.get("x-csrf-token");
+  if (session && token) session.csrf = token;
+}
+function protectedHeaders(method: string, background = false): Record<string, string> {
+  if (!session) return {};
+  return method === "POST" ? { "x-csrf-token": session.csrf } : background ? { "x-assetflow-background": "1" } : {};
+}
+
+/** Local, authenticated file responses. Never pass a session token to a caller-supplied origin. */
+export async function labelSheet(query:string,body?:{ids:string[];start:number}){
+  const controller=new AbortController();
+  const epoch=generation;
+  const method=body?"POST":"GET";
+  if(session) pending.add(controller);
+  try {
+    const response=await fetch("/api/labels?"+query,{method,signal:controller.signal,credentials:"same-origin",redirect:"error",
+      headers:{...protectedHeaders(method),...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
+    if(epoch!==generation) throw new NetworkError(false);
+    renewed(response);
+    const bytes=await response.arrayBuffer();
+    if(epoch!==generation) throw new NetworkError(false);
+    return new Response(bytes,{status:response.status,headers:response.headers});
+  } finally {pending.delete(controller);}
+}
+
 export type Issue = { path: string; message: string; row?: number };
 
 /** The host answered, and the answer was "no". */
@@ -40,34 +93,27 @@ export function onConnection(listener: (state: Connection) => void) {
 }
 export const getConnection = () => connection;
 
-// ---- session gate: the shell opens the sign-in dialog and resolves when done --
-
-let sessionGate: (() => Promise<void>) | null = null;
-export function setSessionGate(gate: (() => Promise<void>) | null) {
-  sessionGate = gate;
-}
-async function waitForSignIn(error: ApiError) {
-  if (!sessionGate) throw error;
-  await sessionGate();
-}
-
-async function send(method: "GET" | "POST", url: string, body: unknown, timeoutMs: number): Promise<unknown> {
+async function send(method: "GET" | "POST", url: string, body: unknown, timeoutMs: number, background = false): Promise<unknown> {
+  const epoch = generation;
   const controller = new AbortController();
+  if (session) pending.add(controller);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
     response = await fetch(url, {
       method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers: { ...protectedHeaders(method, background), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
       credentials: "same-origin",
       cache: "no-store",
     });
   } catch {
+    pending.delete(controller);
     clearTimeout(timer);
     throw new NetworkError(false);
   }
+  if (epoch === generation) renewed(response);
   let data: unknown = null;
   let readable = true;
   try {
@@ -75,12 +121,15 @@ async function send(method: "GET" | "POST", url: string, body: unknown, timeoutM
   } catch {
     readable = false;
   } finally {
+    pending.delete(controller);
     clearTimeout(timer);
   }
+  if (epoch !== generation) throw new NetworkError(false);
   // Headers said success but the answer could not be read: the outcome is unknown, not a success.
   if (response.ok && !readable) throw new NetworkError(false);
   if (!response.ok) {
     const info = (data ?? {}) as { error?: string; code?: string; refId?: string | null; issues?: Issue[] };
+    if (session && info.code === "SIGNED_OUT" && typeof window !== "undefined") window.dispatchEvent(new Event("workspace-ended"));
     throw new ApiError(
       response.status,
       info.code ?? "UNKNOWN",
@@ -89,30 +138,23 @@ async function send(method: "GET" | "POST", url: string, body: unknown, timeoutM
       Array.isArray(info.issues) ? info.issues : [],
     );
   }
+  if (session && url === "/api/auth/reauth") session.csrf = (data as { csrf: string }).csrf;
   return data;
 }
 
-const isSessionExpiry = (error: unknown): error is ApiError => error instanceof ApiError && error.status === 401 && error.code === "SESSION";
-
 /** A read. Its failure never affects whether a write may be attempted. */
 export async function read<T>(url: string, options: { timeoutMs?: number; background?: boolean } = {}): Promise<T> {
-  for (;;) {
-    try {
-      const data = (await send("GET", url, undefined, options.timeoutMs ?? 15_000)) as T;
-      setReachable(true);
-      return data;
-    } catch (error) {
-      if (isSessionExpiry(error)) {
-        await waitForSignIn(error);
-        continue;
-      }
-      if (error instanceof ApiError) setReachable(true);
-      throw error;
-    }
+  try {
+    const data = (await send("GET", url, undefined, options.timeoutMs ?? 15_000, options.background)) as T;
+    setReachable(true);
+    return data;
+  } catch (error) {
+    if (error instanceof ApiError) setReachable(true);
+    throw error;
   }
 }
 
-/** A plain POST that is not a record write (sign-in, sign-out, password change). */
+/** A plain POST that is not a record write (the Google link, revealing a licence key). */
 export async function post<T>(url: string, body: unknown): Promise<T> {
   const data = (await send("POST", url, body, 20_000)) as T;
   setReachable(true);
@@ -125,18 +167,24 @@ export const newRequestId = () => crypto.randomUUID();
  * Sends a file to the host to keep. Keeping a file changes no record, so sending it twice does no harm;
  * the save that then names the file (attaching it, importing it) is an ordinary save with its own identity.
  */
-export async function upload(file: File, purpose: "assessment" | "import" | "ticket", labId?: string): Promise<{ id: string; name: string; mime: string; size: number }> {
+export async function upload(file: File, purpose: "assessment" | "import" | "item" | "fault", labId?: string): Promise<{ id: string; name: string; mime: string; size: number }> {
   const form = new FormData();
   form.set("file", file);
   form.set("purpose", purpose);
   if (labId) form.set("lab", labId);
   let response: Response;
+  const epoch = generation;
+  const controller = new AbortController();
+  if (session) pending.add(controller);
   try {
-    response = await fetch("/api/files", { method: "POST", body: form, credentials: "same-origin" });
+    response = await fetch("/api/files", { method: "POST", headers: protectedHeaders("POST"), signal: controller.signal, body: form, credentials: "same-origin" });
+    if (epoch !== generation) throw new NetworkError(false);
+    renewed(response);
   } catch {
     throw new ApiError(0, "NETWORK", "The file could not be sent: AssetFlow did not answer. Nothing was attached. Try again.", null, []);
-  }
+  } finally { pending.delete(controller); }
   const body = (await response.json().catch(() => null)) as { file?: { id: string; name: string; mime: string; size: number }; error?: string; code?: string; issues?: { path: string; message: string }[] } | null;
+  if (epoch !== generation) throw new NetworkError(false);
   if (!response.ok || !body?.file) throw new ApiError(response.status, body?.code ?? "UPLOAD", body?.issues?.[0]?.message ?? body?.error ?? "The file could not be kept. Nothing was attached.", null, body?.issues ?? []);
   return body.file;
 }
@@ -167,6 +215,7 @@ const earlierSave = (saved?: unknown) =>
 
 /** After the host said a different request was saved under this ID: what that request produced, if it can be read. */
 async function earlierResult(requestId: string): Promise<unknown> {
+  if (session) return undefined;
   try {
     return ((await send("GET", `/api/mutations/${requestId}`, undefined, 8_000)) as { result: unknown }).result;
   } catch {
@@ -175,19 +224,13 @@ async function earlierResult(requestId: string): Promise<unknown> {
 }
 
 async function sendWrite<T>(action: string, requestId: string, payload: unknown): Promise<T> {
-  for (;;) {
-    try {
-      const data = (await send("POST", "/api/mutate", { action, requestId, payload }, 20_000)) as T;
-      setReachable(true);
-      return data;
-    } catch (error) {
-      if (isSessionExpiry(error)) {
-        await waitForSignIn(error);
-        continue;
-      }
-      if (error instanceof ApiError) setReachable(true);
-      throw error;
-    }
+  try {
+    const data = (await send("POST", "/api/mutate", { action, requestId, payload }, 20_000)) as T;
+    setReachable(true);
+    return data;
+  } catch (error) {
+    if (error instanceof ApiError) setReachable(true);
+    throw error;
   }
 }
 
@@ -206,6 +249,7 @@ export async function write<T>(
   requestId: string,
   hooks: { onUncertain?: () => void } = {},
 ): Promise<T> {
+  const epoch = generation;
   const body = JSON.stringify(payload);
   const held = unsettled.get(requestId);
   if (held && (held.action !== action || held.body !== body)) {
@@ -247,9 +291,17 @@ export async function write<T>(
     }
   }
 
+  if (epoch !== generation) throw new NetworkError(false);
   // No answer. Remember exactly what was sent, then ask the host whether it has it.
   unsettled.set(requestId, { action, payload: structuredClone(payload), body });
   hooks.onUncertain?.();
+  if (session) {
+    await validateSession();
+    if (epoch !== generation) throw new NetworkError(false);
+    const saved = await sendWrite<T>(action, requestId, JSON.parse(body));
+    unsettled.delete(requestId);
+    return saved;
+  }
   let earlier: T | null;
   try {
     earlier = await lookup<T>(requestId);
@@ -276,10 +328,6 @@ async function lookup<T>(requestId: string): Promise<T | null> {
       const found = (await send("GET", `/api/mutations/${requestId}`, undefined, 8_000)) as { result: T };
       return found.result;
     } catch (error) {
-      if (isSessionExpiry(error)) {
-        await waitForSignIn(error);
-        continue;
-      }
       if (!(error instanceof ApiError && error.status === 404)) throw error;
       if (attempt >= 3) return null;
       await new Promise((resolve) => setTimeout(resolve, 1_200));

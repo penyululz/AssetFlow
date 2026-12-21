@@ -26,6 +26,10 @@ export type ItemRecord = {
   itemId: string;
   tag: string;
   productType: string | null;
+  /** Brand, asset number and person in charge; absent from reports submitted before they were kept. */
+  brand?: string | null;
+  assetNumber?: string | null;
+  person?: string | null;
   model: string | null;
   serial: string | null;
   location: string | null;
@@ -112,7 +116,7 @@ async function itemRecords(tx: Tx, report: WeekReport): Promise<ItemRecord[]> {
   if (ids.length === 0) return [];
   const found = rows<Omit<ItemRecord, "custom" | "cpu" | "ram" | "storage" | "os" | "gpu" | "screen" | "network" | "otherSpecs"> & { specs: Record<string, unknown> | null; custom: Record<string, string> | null; productTypeId: string | null }>(
     await tx.execute(sql`
-      select i.id as "itemId", i.tag, pt.label as "productType", i.product_type_id as "productTypeId", i.model, i.serial, i.location,
+      select i.id as "itemId", i.tag, pt.label as "productType", i.product_type_id as "productTypeId", i.brand, i.asset_number as "assetNumber", (select pe.name from people pe where pe.id = i.person_id) as person, i.model, i.serial, i.location,
         -- "Anywhere in the site" is written as such; a place never recorded stays empty.
         case when i.place_id is null then (case when i.whole_site then ${WHOLE_SITE_LABEL} end) else (
           with recursive up as (

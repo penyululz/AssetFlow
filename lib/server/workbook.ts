@@ -14,6 +14,12 @@ import { cellKey, loadGrids, type CellValue, type Grid } from "./workbook-load";
 export type Problem = { sheet: string; row: number | null; message: string };
 export type RegisterRow = {
   row: number; room: string; type: string | null; item: string; baseline: number | null; model: string | null; since: string | null; active: boolean;
+  /** The tab the row is on, for naming it in a problem. */
+  sheet: string;
+  /** The institution's own number for the asset (Asset number column), tidied; null when the column is absent or empty. */
+  assetNumber: string | null;
+  /** The name in the Person in charge column, tidied; null when absent or empty. */
+  person: string | null;
   /** The asset ID the row gives: what its Asset ID column says, or, in an older workbook, its unit-ID cell when that is one ID (see assetIdOf). Such a row is its own record. */
   assetId: string | null;
   /** True when it came from an Asset ID column, where it is the record's ID exactly as written. */
@@ -117,13 +123,13 @@ const CONDITION: Record<string, Condition> = { working: "working", "needs repair
 type Columns = Record<string, number>;
 type Row = Map<number, CellValue>;
 /**
- * Headings of the workbook AssetFlow makes itself, as the names the labs' older workbooks use for the
- * same columns. Either wording is read.
+ * Headings of the workbook AssetFlow makes itself, as the names the older workbooks use for the
+ * same columns. Every wording is read, including that of 3.3 ("Lab", "In lab since", "Teaching use").
  */
-const SHARED_HEADINGS: Record<string, string> = { lab: "room", item: "equipment item", "item name": "equipment item", "asset tag": "asset id" };
+const SHARED_HEADINGS: Record<string, string> = { site: "room", lab: "room", item: "equipment item", "item name": "equipment item", "asset tag": "asset id" };
 const REGISTER_HEADINGS: Record<string, string> = {
   ...SHARED_HEADINGS, quantity: "baseline quantity", "product type": "equipment type", "serial number": "serial number s", location: "station storage",
-  "in lab since": "date added", notes: "register notes", "operating system": "os", "ip address": "ip",
+  "in lab since": "date added", "at this site since": "date added", "used for": "teaching use", notes: "register notes", "operating system": "os", "ip address": "ip",
 };
 const WEEK_HEADINGS: Record<string, string> = {
   ...SHARED_HEADINGS, "issue type": "fault category", "action needed": "required action", owner: "action owner", "due date": "target date", status: "resolution status",
@@ -157,7 +163,7 @@ function readRegister(sheet: Grid, problems: Problem[]): RegisterRow[] {
     const item = words(at(row, "equipment item"));
     if (!room && !item) continue;
     if (!room || !item) {
-      problems.push({ sheet: sheet.name, row: number, message: !room ? `${item} has no room.` : "The row names a room but no item." });
+      problems.push({ sheet: sheet.name, row: number, message: !room ? `${item} has no site.` : "The row names a site but no item." });
       continue;
     }
     const baseline = plain(at(row, "baseline quantity"));
@@ -168,11 +174,21 @@ function readRegister(sheet: Grid, problems: Problem[]): RegisterRow[] {
       problems.push({ sheet: sheet.name, row: number, message: `${item}: the asset ID is longer than 40 characters, so the row is left out. Shorten it.` });
       continue;
     }
+    const assetNumber = words(at(row, "asset number"));
+    if (assetNumber && assetNumber.length > 60) {
+      problems.push({ sheet: sheet.name, row: number, message: `${item}: the asset number is longer than 60 characters, so the row is left out. Shorten it.` });
+      continue;
+    }
+    const person = words(at(row, "person in charge"));
+    if (person && person.length > 120) {
+      problems.push({ sheet: sheet.name, row: number, message: `${item}: the person in charge is longer than 120 characters, so the row is left out. Shorten the name.` });
+      continue;
+    }
     const kindSaid = key(words(at(row, "kind")));
     if (kindSaid && kindSaid !== "equipment" && kindSaid !== "tool") problems.push({ sheet: sheet.name, row: number, message: `${item}: kind "${words(at(row, "kind"))}" is not Equipment or Tool, so it is recorded as equipment. Supplies are kept in stock, not imported here.` });
     const specs = Object.fromEntries((["cpu", "ram", "storage", "os"] as const).map((name) => [name, words(at(row, name))] as const).filter((entry): entry is [typeof entry[0], string] => Boolean(entry[1])).map(([name, value]) => [name, value.slice(0, 200)]));
     found.push({
-      row: number, room, item, type: words(at(row, "equipment type")), model: words(at(row, "brand model")), since: dateOf(at(row, "date added")),
+      row: number, sheet: sheet.name, assetNumber, person, room, item, type: words(at(row, "equipment type")), model: words(at(row, "brand model")), since: dateOf(at(row, "date added")),
       baseline: typeof baseline === "number" && Number.isInteger(baseline) && baseline >= 0 ? baseline : null,
       active: key(words(at(row, "active"))) !== "no",
       assetId: stated ?? assetIdOf(units), explicitId: Boolean(stated), unitText: assetIdOf(units) ? null : units,
@@ -228,7 +244,7 @@ function readWeek(sheet: Grid, problems: Problem[]): WeekSheet | null {
       skipped++;
     };
     if (!room || !item) {
-      problem(!room ? `${item} has no room, so it cannot be placed in a lab.` : "The row names a room but no item.");
+      problem(!room ? `${item} has no site, so it cannot be placed.` : "The row names a site but no item.");
       continue;
     }
     const quantity = plain(at(row, "quantity"));
@@ -317,6 +333,6 @@ export async function readWorkbook(bytes: Buffer): Promise<Workbook> {
     if (week) weeks.push(week);
   }
   const rooms = [...new Set([...register.map((row) => row.room), ...weeks.flatMap((week) => week.rows.map((row) => row.room))])].sort();
-  if (weeks.length === 0 && register.length === 0) problems.push({ sheet: "", row: null, message: "No tab in this workbook has the headings Room, Equipment / item, Quantity and Condition, so there is nothing to import." });
+  if (weeks.length === 0 && register.length === 0) problems.push({ sheet: "", row: null, message: "No tab in this workbook has the headings Site (or Lab or Room), Item, Quantity and Condition, so there is nothing to import." });
   return { register, weeks, rooms, problems };
 }

@@ -6,19 +6,26 @@ import { storedPlace, WHOLE_SITE } from "@/lib/domain/whole-site";
 import { isIpAddress } from "@/lib/domain/ip";
 import { normalizeName, tidyName } from "@/lib/domain/names";
 import { formatTag, KINDS, type Kind } from "@/lib/domain/tags";
-import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, validation, type Issue } from "../errors";
 import { placesGuard } from "../guards";
 import { getItemRow, type ItemRow } from "../inventory";
 import { auditPlace, checkPlace } from "../places";
+import { auditItemPerson, choosePerson } from "../people";
 import { resolveProductType } from "./reference";
 
 const text = (max: number) =>
   z.preprocess(
     (value) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") || undefined : (value ?? undefined)),
     z.string().max(max, `Use ${max} characters or fewer.`).optional(),
+  );
+
+/** Like `text`, but blank and null mean "clear it" (null) and not sent means "leave it" (undefined). */
+const clearable = (max: number) =>
+  z.preprocess(
+    (value) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") || null : value),
+    z.string().max(max, `Use ${max} characters or fewer.`).nullable().optional(),
   );
 
 const SPEC_FIELDS = ["cpu", "ram", "storage", "gpu", "os", "screen", "network", "other"] as const;
@@ -29,7 +36,10 @@ export const detailFields = {
   quantity: z.number("Enter a whole number.").int("Enter a whole number.").max(1_000_000, "That quantity is too large.").optional(),
   tag: text(40),
   location: text(120),
+  brand: clearable(120),
   model: text(120),
+  // The institution's own asset number. Unique among live items once spaces and case are ignored.
+  assetNumber: clearable(60),
   serial: text(120),
   purchaseDate: z.preprocess(
     (value) => (value === "" ? undefined : (value ?? undefined)),
@@ -43,6 +53,8 @@ export const detailFields = {
   specs: z.preprocess((value) => value ?? undefined, z.object(Object.fromEntries(SPEC_FIELDS.map((key) => [key, text(200)]))).optional()),
   // Product classification: the most specific level. Blank or null means not recorded; on an edit, leaving it out keeps the current value.
   productTypeId: z.preprocess((value) => (value === "" ? null : value), z.uuid("Choose a product type from the list.").nullable().optional()),
+  // The person in charge, from the directory. Blank or null means no one; on an edit, leaving it out keeps the current person.
+  personId: z.preprocess((value) => (value === "" ? null : value), z.uuid("Choose a person from the list.").nullable().optional()),
   // Where in its site the item is kept: a place of that site, or "site" for anywhere in the site (no fixed place).
   // Blank or null means not recorded; on an edit, leaving it out keeps the current place.
   placeId: z.preprocess((value) => (value === "" ? null : value), z.union([z.literal(WHOLE_SITE), z.uuid("Choose a place from the list.")], { error: "Choose a place from the list." }).nullable().optional()),
@@ -51,7 +63,7 @@ export const detailFields = {
 };
 
 const shape = z.object({
-  labId: z.uuid("Choose a lab."),
+  labId: z.uuid("Choose a site."),
   kind: z.enum(KINDS, "Choose equipment, tool or supply."),
   tracking: z.enum(["individual", "group"], "Choose one individual asset or a grouped quantity.").optional(),
   stockUnit: text(30),
@@ -143,6 +155,26 @@ export async function tagOwner(tx: Tx, tag: string) {
   )[0];
 }
 
+/** The live (not archived) item that holds this asset number, spaces and case ignored. Retired and disposed items still hold theirs. */
+export async function assetNumberHolder(tx: Tx, assetNumber: string, excludeId?: string): Promise<{ id: string; tag: string; name: string } | null> {
+  const exclude = excludeId ? sql`and i.id <> ${excludeId}::uuid` : sql``;
+  return (
+    rows<{ id: string; tag: string; name: string }>(
+      await tx.execute(sql`
+        select i.id, i.tag, n.name from items i join item_names n on n.id = i.name_id
+        where i.archived_at is null and i.asset_number is not null
+          and lower(regexp_replace(i.asset_number, '\\s', '', 'g')) = lower(regexp_replace(${assetNumber}::text, '\\s', '', 'g')) ${exclude}
+        limit 1`),
+    )[0] ?? null
+  );
+}
+
+export const assetNumberTaken = (assetNumber: string, holder: { tag: string; name: string }, row?: number): Issue => ({
+  path: "assetNumber",
+  message: `Asset number ${assetNumber} is already used by ${holder.tag} ${holder.name}.`,
+  ...(row === undefined ? {} : { row }),
+});
+
 export const duplicateTag = (tag: string, owner?: { name: string; lab: string }) =>
   conflict("DUPLICATE_TAG", `Tag ${tag} is already used. Choose another tag, or leave it blank to get the next one.`, [
     {
@@ -159,8 +191,8 @@ export async function resolveName(tx: Tx, actor: Actor, name: string): Promise<s
       await tx.execute(sql`select id, name, archived_at is not null as archived from item_names where normalized = ${normalized}`),
     )[0];
     if (existing?.archived) {
-      throw conflict("NAME_ARCHIVED", `The name “${existing.name}” is archived. Ask an administrator to restore it.`, [
-        { path: "name", message: `“${existing.name}” is archived. Ask an administrator to restore it.` },
+      throw conflict("NAME_ARCHIVED", `The name “${existing.name}” is archived, so it cannot be used for a new record.`, [
+        { path: "name", message: `“${existing.name}” is archived, so it cannot be used for a new record.` },
       ]);
     }
     if (existing) return existing.id;
@@ -199,21 +231,23 @@ export async function allocateTag(tx: Tx, labId: string, labCode: string, kind: 
 }
 
 export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput): Promise<{ item: ItemRow }> {
-  await requireLabWrite(tx, actor, input.labId);
   const lab = rows<{ id: string; code: string; archived: boolean }>(
     await tx.execute(sql`select id, code, archived_at is not null as archived from labs where id = ${input.labId}`),
   )[0];
-  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a lab." }]);
+  if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a site." }]);
 
+  if (input.assetNumber) {
+    const holder = await assetNumberHolder(tx, input.assetNumber);
+    if (holder) throw validation([assetNumberTaken(input.assetNumber, holder)]);
+  }
   const nameId = await resolveName(tx, actor, input.name);
   const productTypeId = await resolveProductType(tx, input.productTypeId, null);
   if (input.inLabSince) {
-    // It changes what earlier weeks are taken to have had to cover, so only an administrator may state it.
-    if (actor.role !== "administrator") throw validation([{ path: "inLabSince", message: "Only an administrator can record that the site already had an item on an earlier date." }]);
     const today = rows<{ ok: boolean }>(await tx.execute(sql`select ${input.inLabSince}::date <= (now() at time zone ${timeZone()})::date as ok`))[0]!;
     if (!today.ok) throw validation([{ path: "inLabSince", message: "That date is in the future." }]);
   }
   const custom = await resolveCustom(tx, productTypeId, input.custom ?? {}, null);
+  const person = input.personId ? await choosePerson(tx, input.personId) : null;
   const choice = input.placeId ?? null;
   const { placeId, wholeSite } = storedPlace(choice);
   if (placeId) {
@@ -232,18 +266,19 @@ export async function runItemCreate(tx: Tx, actor: Actor, input: ItemCreateInput
 
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, location, model, serial,
-        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, product_type_id, custom, in_lab_since, place_id, whole_site, created_by)
+      insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, location, brand, model, serial, asset_number,
+        purchase_date, notes, teaching_use, core_role, specs, ip_address, anydesk_id, product_type_id, custom, in_lab_since, place_id, whole_site, person_id, created_by)
       values (${lab.id}, ${nameId}, ${input.kind}, ${input.tracking}, ${input.quantity}, ${input.stockUnit ?? null}, ${tag},
-        ${input.location ?? null}, ${input.model ?? null}, ${input.serial ?? null}, ${input.purchaseDate ?? null},
+        ${input.location ?? null}, ${input.brand ?? null}, ${input.model ?? null}, ${input.serial ?? null}, ${input.assetNumber ?? null}, ${input.purchaseDate ?? null},
         ${input.notes ?? null}, ${input.teachingUse ?? null}, ${input.coreRole ?? null},
-        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${productTypeId}, ${custom ? JSON.stringify(custom) : null}::jsonb, ${input.inLabSince ?? null}, ${placeId}, ${wholeSite}, ${actor.id})
+        ${input.specs ? JSON.stringify(input.specs) : null}::jsonb, ${input.ipAddress ?? null}, ${input.anydeskId ?? null}, ${productTypeId}, ${custom ? JSON.stringify(custom) : null}::jsonb, ${input.inLabSince ?? null}, ${placeId}, ${wholeSite}, ${person?.id ?? null}, ${actor.id})
       returning id`),
   )[0]!;
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
     values (${actor.id}, 'item.create', 'item', ${created.id}, ${lab.id}, ${JSON.stringify({ tag, name: input.name, kind: input.kind, quantity: input.quantity })}::jsonb)`);
   await auditPlace(tx, actor, { id: created.id, labId: lab.id }, null, choice);
+  if (person) await auditItemPerson(tx, actor, { id: created.id, labId: lab.id }, { id: null, name: null }, person, null);
   if (input.tracking === "stock") {
     // The ledger starts with the opening quantity, so the balance is always the sum of its movements.
     await tx.execute(sql`insert into stock_movements (item_id, kind, delta, balance_after, actor_id) values (${created.id}, 'opening', ${input.quantity}, ${input.quantity}, ${actor.id})`);

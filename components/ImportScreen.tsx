@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { ApiError, upload } from "@/lib/client/api";
 import { formatDate } from "@/lib/client/format";
 import { fridayOnOrAfter, isDate, isFriday, todayIn } from "@/lib/domain/weeks";
@@ -18,19 +18,19 @@ type Preview = {
   weeks: { sheet: string; weekEnding: string | null; dateNote: string | null; preparedBy: string | null; rows: number; skipped: number }[];
   /** `productType` and `productTypeBy` are absent from a workbook read before they were shown. */
   items: { room: string; item: string; tag?: string; type: string | null; baseline: number | null; largestWeek: number; quantity: number; inRegister: boolean; since: string | null; productType?: string | null; productTypeBy?: "type" | "name" | null }[];
-  work?: { sheet: string; row: number; room: string; item: string; tag?: string | null; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; priority?: string | null; due?: string | null; owner: string | null; ownerKnown: boolean; ownerAmbiguous?: boolean; resolved: boolean }[];
+  work?: { sheet: string; row: number; room: string; item: string; tag?: string | null; quantity: number; fault: string | null; issueType: string | null; unknownFault: boolean; action: string | null; actionChoice: string | null; priority?: string | null; due?: string | null; owner: string | null; resolved: boolean }[];
   workCount?: number;
   problems: { sheet: string; row: number | null; message: string }[];
   problemCount: number;
+  newPeople?: string[];
 };
-type Result = { issuesRaised?: number; workRaised?: number; alreadyOpen?: number; created: number; existing: number; recorded: number; skipped: { sheet: string | null; room: string; item: string; reason: string }[]; weeks: { sheet: string; weekEnding: string }[]; note: string };
+type Result = { peopleCreated?: string[]; issuesRaised?: number; workRaised?: number; alreadyOpen?: number; created: number; existing: number; recorded: number; skipped: { sheet: string | null; room: string; item: string; reason: string }[]; weeks: { sheet: string; weekEnding: string }[]; note: string };
 type Stage = { readJob?: string; importJob?: string; rooms?: Record<string, string> };
 type Choices = { rooms: Record<string, string>; weeks: Record<string, { use: boolean; date: string }>; raise?: boolean };
 
 /** Bringing in the weekly-report workbooks the labs kept before: read first, look, then import. */
 export function ImportScreen({ job }: { job?: string }) {
   const shell = useShell();
-  const admin = shell.user.role === "administrator";
   // Which workbook is being worked on is kept, so leaving the page (or the host doing the work) loses nothing.
   const stage = useKept<Stage>(shell.user.id, "import:stage", job ? { readJob: job } : {});
   const reading = useJob(stage.value.readJob ?? null);
@@ -38,16 +38,6 @@ export function ImportScreen({ job }: { job?: string }) {
   const preview = reading.job?.status === "done" && reading.job.kind === "workbook.read" ? (reading.job.result as Preview) : null;
   const result = importing.job?.status === "done" ? (importing.job.result as Result) : null;
 
-  if (!admin) {
-    return (
-      <div className="stack-lg">
-        <header className="page-head">
-          <h1>Import a workbook</h1>
-        </header>
-        <p className="muted">Only an administrator can import a workbook.</p>
-      </div>
-    );
-  }
   return (
     <div className="stack-lg">
       <header className="page-head">
@@ -203,7 +193,7 @@ function UploadForm({ onStarted }: { onStarted: (jobId: string) => void }) {
           <input id="import-file" ref={input} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => setPicked(event.target.files?.[0] ?? null)} aria-describedby="import-file-hint" aria-invalid={Boolean(issue) || undefined} />
         )}
         <span className="hint" id="import-file-hint">
-          The workbook from above, filled in, or an older one with weekly tabs that have the columns Room, Equipment / item, Quantity and Condition. Up to 20 MB. Your copy is not changed.
+          The workbook from above, filled in, or an older one with weekly tabs that have the columns Site (or Lab or Room), Item, Quantity and Condition. Up to 20 MB. Your copy is not changed.
         </span>
         {issue && <span className="error-text" role="alert">{issue}</span>}
       </div>
@@ -246,7 +236,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
       onSubmit={(event) => {
         event.preventDefault();
         setIssue(null);
-        if (Object.keys(rooms).length === 0) return setIssue("Say which site at least one room is.");
+        if (Object.keys(rooms).length === 0) return setIssue("Match at least one site in the workbook to a site here.");
         if (undated.length) return setIssue(`Enter the week-ending Friday for ${undated.join(", ")}, or untick ${undated.length === 1 ? "it" : "them"}.`);
         void form.save<{ job: { id: string } }>("job.start", { kind: "workbook.import", payload: { fileId: preview.fileId, rooms, weeks, raise } }, (started) => onStarted(started.job.id, rooms), () => undefined, (failure) => setIssue(failure.issues[0]?.message ?? failure.message));
       }}
@@ -254,7 +244,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
       <section className="card stack" aria-labelledby="import-found">
         <h2 id="import-found">2. What was found in {preview.fileName}</h2>
         <p>
-          {preview.weeks.length} weekly {preview.weeks.length === 1 ? "tab" : "tabs"}, {preview.items.length} items in {preview.rooms.length} {preview.rooms.length === 1 ? "room" : "rooms"}. Nothing has been imported yet.
+          {preview.weeks.length} weekly {preview.weeks.length === 1 ? "tab" : "tabs"}, {preview.items.length} items in {preview.rooms.length} {preview.rooms.length === 1 ? "site" : "sites"}. Nothing has been imported yet.
         </p>
         {preview.problemCount > 0 && (
           <details open={preview.problemCount <= 12}>
@@ -276,18 +266,31 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
             <p className="muted">These rows are left out. To import them, correct the workbook and read it again.</p>
           </details>
         )}
+        {(preview.newPeople?.length ?? 0) > 0 && (
+          <details open={preview.newPeople!.length <= 12}>
+            <summary>
+              {preview.newPeople!.length} {preview.newPeople!.length === 1 ? "person" : "people"} will be added to the people in charge
+            </summary>
+            <ul className="resolution-list" data-testid="import-new-people">
+              {preview.newPeople!.map((name) => (
+                <li key={name}>{name}</li>
+              ))}
+            </ul>
+            <p className="muted">They are added only when you import. Nothing is added before that.</p>
+          </details>
+        )}
       </section>
 
       <section className="card stack" aria-labelledby="import-rooms">
-        <h2 id="import-rooms">3. Which site is each room?</h2>
+        <h2 id="import-rooms">3. Match the sites in the workbook</h2>
         <div className="form-grid">
           {preview.rooms.map((room) => (
             <div className="field" key={room.room}>
-              <label className="label" htmlFor={`import-room-${room.room}`}>
+              <label className="label" htmlFor={`import-site-${room.room}`}>
                 {room.room} ({room.items} {room.items === 1 ? "item" : "items"})
               </label>
-              <select id={`import-room-${room.room}`} value={value.rooms[room.room] ?? ""} onChange={(event) => form.set({ ...value, rooms: { ...value.rooms, [room.room]: event.target.value } })}>
-                <option value="">Do not import this room</option>
+              <select id={`import-site-${room.room}`} value={value.rooms[room.room] ?? ""} onChange={(event) => form.set({ ...value, rooms: { ...value.rooms, [room.room]: event.target.value } })}>
+                <option value="">Do not import these rows</option>
                 {labs.map((lab) => (
                   <option key={lab.id} value={lab.id}>
                     {lab.code} – {lab.name}
@@ -338,12 +341,12 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
         <h2 id="import-items">5. Items</h2>
         <p className="muted">An item the site already has a record of (the same asset ID, or the same name where the workbook gives no ID) is used as it is. A record is made for each of the others, with the quantity shown, marked as something the site already had. Where the workbook gives no asset ID, the site&apos;s next one is given; it can be changed on the record afterwards. That ID starts with the product type&apos;s tag prefix, such as PC for a desktop computer. The product type comes from the equipment type, or from the item&apos;s name when that is exactly a product type; otherwise none is given and the ID uses the kind letter.</p>
         {toMake.length === 0 ? (
-          <p className="muted">Choose a site for a room to see its items.</p>
+          <p className="muted">Choose a site to see its items.</p>
         ) : (
           <div className="table-scroll"><table className="plain-table">
             <thead>
               <tr>
-                <th scope="col">Room</th>
+                <th scope="col">Site in the workbook</th>
                 <th scope="col">Item</th>
                 <th scope="col">Asset ID</th>
                 <th scope="col">Product type, if a record is made</th>
@@ -356,7 +359,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
             <tbody>
               {toMake.map((item) => (
                 <tr key={`${item.room}|${item.item}|${item.tag ?? ""}`}>
-                  <td data-label="Room">{item.room}</td>
+                  <td data-label="Site in the workbook">{item.room}</td>
                   <td data-label="Item">{item.item}</td>
                   <td data-label="Asset ID">{item.tag || "Given automatically"}</td>
                   <td data-label="Product type, if a record is made">
@@ -422,7 +425,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
                     {entry.resolved ? "Marked resolved in the workbook: nothing is raised" : entry.issueType ? `${entry.issueType}${entry.unknownFault ? ` (“${entry.fault}” matches no issue type; its words are kept in the summary)` : entry.fault && entry.fault.toLowerCase() !== entry.issueType.toLowerCase() ? ` (from “${entry.fault}”)` : ""}` : "None: the row asks for work only"}
                   </td>
                   <td data-label="Work order">{entry.resolved ? "" : entry.action ? `${entry.action}${entry.actionChoice ? ` (${entry.actionChoice})` : " (no action chosen: the words match none on the list)"}${entry.priority ? `; ${entry.priority} priority` : ""}${entry.due ? `; due ${formatDate(entry.due)}` : ""}` : "None"}</td>
-                  <td data-label="Owner">{entry.resolved || !entry.action ? "" : entry.owner ? (entry.ownerKnown ? entry.owner : entry.ownerAmbiguous ? `More than one person is called ${entry.owner}: kept in the description, no owner set` : `${entry.owner} is not a person in AssetFlow: kept in the description, no owner set`) : "None"}</td>
+                  <td data-label="Owner">{entry.resolved || !entry.action ? "" : entry.owner ? `${entry.owner}: kept in the description` : "None"}</td>
                 </tr>
               ))}
             </tbody>
@@ -492,6 +495,16 @@ function ResultView({ result, rooms }: { result: Result; rooms: Record<string, s
           )}
         </ul>
       )}
+      {(result.peopleCreated?.length ?? 0) > 0 && (
+        <details open={result.peopleCreated!.length <= 12}>
+          <summary>People added ({result.peopleCreated!.length})</summary>
+          <ul className="resolution-list" data-testid="import-created-people">
+            {result.peopleCreated!.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {result.skipped.length > 0 && (
         <details open={result.skipped.length <= 12}>
           <summary>What was left out, and why ({result.skipped.length})</summary>
@@ -510,4 +523,182 @@ function ResultView({ result, rooms }: { result: Result; rooms: Record<string, s
       )}
     </div>
   );
+}
+
+import type {SiteReview} from "@/lib/server/site-workbook";
+import {useWorkspaceWrite} from "./WorkspaceData";
+import {FlowHeading,Glyph} from "./FlowUI";
+import {WorkspaceHelp} from "./WorkspaceNav";
+import {Button,Field,Problem} from "./WorkspaceUI";
+
+export function SiteWorkbook({lab,jobId,site}:{lab:string;jobId:string|null;site:string}){
+  const [week,choose]=useState(()=>fridayOnOrAfter(todayIn()));
+  const [id,follow]=useState(jobId);
+  const {job,error}=useJob(id);
+  const [selected,select]=useState<File>();
+  const help=useContext(WorkspaceHelp);
+  const picker=useRef<HTMLInputElement>(null);
+  const changeWorkbook=useRef<HTMLButtonElement>(null);
+  const [sending,send]=useState(false);
+  const [issue,fail]=useState("");
+  const {save,busy,feedback}=useWorkspaceWrite<{job:{id:string}}>();
+  const active=job?.id===id && job.lab_id===lab ? job:null;
+  const waiting=!!id && !error && (!job || job.id!==id || jobOpen(job));
+  const review=active?.kind==="workbook.read" && active.status==="done"?active.result as SiteReview:null;
+  const result=active?.kind==="workbook.import" && active.status==="done"?active.result as {recorded:number;week:string}:null;
+  const template="/api/workbook-template?week="+week+"&site="+lab;
+  const valid=isDate(week) && isFriday(week) && week<=fridayOnOrAfter(todayIn());
+  async function readFile(){
+    if(!selected||!valid||busy||sending||waiting)return;
+    send(true);fail("");follow(null);
+    try{
+      const file=await upload(selected,"import",lab);
+      save("job.start",{kind:"workbook.read",payload:{fileId:file.id,labId:lab,week}},r=>follow(r.job.id));
+    }catch(e){fail(e instanceof ApiError?e.message:"Upload failed. Try again.");}
+    finally{send(false);}
+  }
+  const [source,mode]=useState<"file"|"template">("file");
+  const [step,go]=useState(1);
+  const root=useRef<HTMLDivElement>(null);
+  const locked=sending||busy||waiting;
+  const page=result?6:review?Math.max(step,3):id?2:Math.min(step,2);
+  const title=["","Import a workbook","Choose a workbook","Match columns","Check imported records","Preview import","Import complete"][page]!;
+  const count=review?.changes.length??0;
+  const previewable=!!review&&!review.problems.length&&count>0;
+  useEffect(()=>{
+    window.scrollTo(0,0);
+    root.current?.querySelector("h1")?.focus({preventScroll:true});
+  },[page]);
+  function reset(){
+    select(undefined);follow(null);fail("");mode("file");go(1);
+    if(jobId)history.replaceState(history.state,"","/import?lab="+lab);
+  }
+  return <div ref={root} className="af-wizard af-workbook">
+    <FlowHeading title={title} kicker={"Reports  /  "+site} subtitle={result?"Import complete":undefined}/>
+    {!result&&<div className="af-meter"><strong>Workbook import</strong><span>Step {page} of 5</span>
+      <div>{[1,2,3,4,5].map(n=><i key={n} data-done={n<=page}/>)}</div>
+    </div>}
+    <div className="af-panels">
+      <section className="af-panel">
+        {feedback}
+        {id&&<Problem message={error||(job?.id===id&&!active?"Open the job at its original site.":"")}/>}
+        {issue&&<Problem message={issue}/>}
+        {page===1&&<>
+          <h2>Start with an Excel workbook</h2>
+          <label className="af-choice"><input type="radio" name="source" checked={source==="file"} onChange={()=>mode("file")}/>
+            <span className="af-copy"><strong>Use an existing workbook</strong><small>Choose the file saved on this computer.</small></span>
+          </label>
+          <label className="af-choice"><input type="radio" name="source" checked={source==="template"} onChange={()=>mode("template")}/>
+            <span className="af-copy"><strong>Get a blank template</strong><small>Use a workbook with the correct columns.</small></span>
+          </label>
+          <Field label="Destination" readOnly value={site}/>
+          <Field label="Week ending Friday" type="date" value={week} onChange={e=>choose(e.target.value)}/>
+          {!valid&&<p role="alert">Choose a Friday up to the current week.</p>}
+          <div className="ws-row">
+            {source==="file"?<Button primary disabled={!valid} onClick={()=>go(2)}>Choose workbook</Button>:valid&&<>
+              <a className="ws-action ws-primary" href={template} download>Blank workbook</a>
+              <a className="ws-action" href={template+"&lab="+lab} download>Site workbook</a>
+            </>}
+            <a className="ws-action" href={"/jobs?lab="+lab}>Cancel</a>
+          </div>
+        </>}
+        {page===2&&<>
+          <div className="af-file-heading"><h2>{id?"Workbook progress":"Choose a workbook"}</h2>
+            {!id&&selected&&<button type="button" ref={changeWorkbook} className="af-text" disabled={locked}
+              onClick={()=>{select(undefined);fail("");requestAnimationFrame(()=>picker.current?.focus());}}>Change workbook</button>}
+          </div>
+          {id?<>{waiting&&!active&&<p role="status">Checking background work…</p>}
+            {active&&<><JobProgress job={active}/><JobCancel job={active} onChanged={reset}/></>}
+            {!waiting&&<Button onClick={reset}>Choose another workbook</Button>}
+          </>:<>
+            {!selected&&<label className="ws-field">Completed workbook
+              <input ref={picker} type="file" accept=".xlsx" disabled={locked}
+                onChange={e=>{select(e.target.files?.[0]);fail("");requestAnimationFrame(()=>changeWorkbook.current?.focus({preventScroll:true}));}}/>
+            </label>}
+            {selected&&<>
+              <dl>
+                <div><dt>File</dt><dd>{selected.name}</dd></div>
+                <div><dt>Size</dt><dd>{Math.ceil(selected.size/1024)} KB</dd></div>
+                <div><dt>Week ending</dt><dd>{formatDate(week)}</dd></div>
+              </dl>
+              <div className="af-responsibility"><Glyph name="info"/><div><strong>Ready to read</strong>
+                <p>Match the weekly inspection sheet to assets at this site.</p></div></div>
+            </>}
+            <div className="ws-row">
+              <Button primary disabled={locked||!selected||!valid} onClick={()=>void readFile()}>{sending?"Uploading…":"Match columns"}</Button>
+              <Button disabled={locked} onClick={reset}>Back</Button>
+            </div>
+          </>}
+        </>}
+        {review&&page===3&&<>
+          <h2>Match the columns</h2>
+          <p>{review.sheet||"Weekly sheet"} · {formatDate(review.week)}</p>
+          <dl>
+            <div><dt>Equipment name</dt><dd>Item name</dd></div>
+            <div><dt>Tag</dt><dd>Asset ID</dd></div>
+            <div><dt>Site</dt><dd>{review.room||"Missing site"} → {review.site}</dd></div>
+            <div><dt>Condition</dt><dd>Inspection result</dd></div>
+          </dl>
+          <p>This template has fixed columns. Check the site and worksheet before continuing.</p>
+          <div className="ws-row"><Button primary onClick={()=>go(4)}>Check data</Button>
+            <Button onClick={reset}>Choose another workbook</Button></div>
+        </>}
+        {review&&page===4&&<>
+          <h2>Review the validation results</h2>
+          <dl>
+            <div><dt>Matched assets</dt><dd>{count}</dd></div>
+            <div><dt>Result groups</dt><dd>{review.changes.reduce((n,c)=>n+c.groups.length,0)}</dd></div>
+            <div><dt>Problems</dt><dd>{review.problems.length}</dd></div>
+          </dl>
+          {previewable?<div className="af-responsibility" role="status"><Glyph name="info"/>
+            <div><strong>Ready to preview</strong><p>Review the matched records before saving to the draft.</p></div>
+          </div>:<div className="af-responsibility" role="alert"><Glyph name="warning"/><div>
+            <strong>Correct the workbook and upload it again.</strong>
+            <ul>{review.problems.map((p,i)=><li key={i}>{p.sheet} {p.row} · {p.message}</li>)}</ul></div></div>}
+          <div className="ws-row">
+            {previewable?<Button primary onClick={()=>go(5)}>Preview {count} {count===1?"result":"results"}</Button>:
+              <Button primary onClick={reset}>Choose another workbook</Button>}
+            <Button onClick={()=>go(3)}>Review mapping</Button>
+          </div>
+        </>}
+        {review&&previewable&&page===5&&<>
+          <h2>Confirm the import</h2>
+          <dl>
+            <div><dt>Worksheet</dt><dd>{review.sheet}</dd></div>
+            <div><dt>Destination</dt><dd>{review.site}</dd></div>
+            <div><dt>Inspection results</dt><dd>{count}</dd></div>
+            <div><dt>Records overwritten</dt><dd>0</dd></div>
+          </dl>
+          {review.changes.map(c=><div key={c.itemId}><strong>{c.tag} · {c.name}</strong>
+            {c.groups.map((g,i)=><p key={i}>{g.quantity} · {g.presence} · {g.condition} · {g.note}</p>)}</div>)}
+          <div className="ws-row">
+            <Button primary disabled={busy} onClick={()=>save("job.start",{kind:"workbook.import",
+              payload:{reviewId:id,fileId:review.fileId,labId:lab,week:review.week,digest:review.digest}},r=>follow(r.job.id))}>Confirm import</Button>
+            <Button disabled={busy} onClick={()=>go(4)}>Back</Button>
+          </div>
+        </>}
+        {result&&<>
+          <span className="af-tile"><Glyph name="check"/></span>
+          <h2 role="status">{result.recorded} {result.recorded===1?"result":"results"} saved to the draft.</h2>
+          <dl>
+            <div><dt>Site</dt><dd>{site}</dd></div>
+            <div><dt>Week ending</dt><dd>{formatDate(result.week)}</dd></div>
+            <div><dt>Status</dt><dd>Complete</dd></div>
+          </dl>
+          <div className="ws-row">
+            <a className="ws-action ws-primary" href={"/inspections?lab="+lab+"&week="+result.week}>Review inspection</a>
+            <Button onClick={reset}>Import another</Button>
+          </div>
+        </>}
+      </section>
+      <aside className="af-panel"><Glyph name={result?"clipboard":"info"}/><h2>{result?"What happens next":"Good to know"}</h2>
+        <p>{result?"Review the draft before submitting the inspection.":
+          page===2?"The importer reads a copy. You can cancel before confirming without changing the source workbook.":
+          page===4?"Correct problems in the original workbook and upload it again. Existing results stay unchanged.":
+          "Use one weekly tab with the site name or code. Only results for listed assets can be added. Existing results stay unchanged. Faults and actions stay in the notes."}</p>
+        {(id||page===1)&&<a href={"/jobs?lab="+lab}>Background work</a>}
+        <button type="button" className="af-text af-wide" onClick={help}>Help centre</button>
+      </aside>
+    </div>
+  </div>;
 }

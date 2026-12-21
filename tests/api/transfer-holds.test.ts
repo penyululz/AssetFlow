@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import type { TransferOrder } from "@/lib/server/transfers";
-import { itemsExistSince, addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { itemsExistSince, addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number; labId: string } };
 type Order = { transfer: TransferOrder };
@@ -123,13 +123,10 @@ describe("L2: what does not arrive is held as unresolved, never put back as avai
     expect(await qty("Late Gloves", labA)).toBe(12);
   });
 
-  test("a confirmed loss is written off only by an administrator: 17 remain on the books", async () => {
+  test("a loss is reported first and then written off: 17 remain on the books", async () => {
     const { closed } = await start("Lost Gloves");
-    const tech = await addUser(t, "technician", "Loss Tech", [labA, labB]);
-    const refused = await failure(resolve(closed, "written_off", 3, tech));
-    expect(refused.status).toBe(403);
-    // the technician can report it; reporting changes no quantity
-    const reported = await resolve(closed, "reported_lost", 3, tech, "Courier cannot find them");
+    // reporting it changes no quantity
+    const reported = await resolve(closed, "reported_lost", 3, t.admin, "Courier cannot find them");
     expect(reported.transfer.lines[0]!.unresolved).toBe(3);
     expect(reported.transfer.status).toBe("closed_unresolved");
     const written = await resolve(reported.transfer, "written_off", 3, t.admin, "Courier confirmed loss, ref C-118");

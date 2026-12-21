@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AUTOMATIC_PREFIX, autoBackupTick } from "@/engine/auto-backup";
+import { sha256 } from "@/engine/backup";
 import { unpackBackup } from "@/lib/server/backup-pack";
 import { askForBackupNow, readLink, readStatus, saveClient, useSealer, writeLink, type Fetch } from "@/lib/server/google-drive";
-import { googleStatus, startGoogleLink, unlinkGoogle, useGoogleFetch } from "@/lib/server/google-link";
+import { confirmGoogleLink, googleStatus, startGoogleLink, unlinkGoogle, useGoogleFetch } from "@/lib/server/google-link";
 
 let root: string;
 let restoreSealer: () => void;
@@ -26,7 +28,7 @@ afterEach(() => {
 /** A stand-in for Google Drive, holding what is uploaded in memory. */
 function fakeDrive() {
   const files = new Map<string, { name: string; parent?: string; folder: boolean; trashed: boolean; createdTime: string; bytes?: Buffer }>();
-  const sessions = new Map<string, { name: string; parent: string; chunks: Buffer[] }>();
+  const sessions = new Map<string, { id:string; name: string; parent: string; chunks: Buffer[] }>();
   let next = 0;
   let clock = 0;
   const state = { down: false, calls: 0 };
@@ -37,24 +39,27 @@ function fakeDrive() {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
     if (url.host === "oauth2.googleapis.com" && url.pathname === "/token") return json({ access_token: "access" });
-    if (url.host === "upload.test") {
+    if(url.pathname.endsWith("/userinfo")) return json({email:"lab@example.org",email_verified:true,sub:"abc"});
+    if(url.pathname.endsWith("/generateIds")) return json({ids:["reserved"+next++]});
+    if (url.pathname.startsWith("/upload/drive/v3/files/session/")) {
       const session = sessions.get(url.pathname)!;
       session.chunks.push(Buffer.from(init!.body as Uint8Array));
-      const id = `f${next++}`;
+      const id = session.id;
       files.set(id, { name: session.name, parent: session.parent, folder: false, trashed: false, createdTime: new Date(1_800_000_000_000 + clock++ * 1000).toISOString(), bytes: Buffer.concat(session.chunks) });
       return json({ id });
     }
     if (url.pathname === "/upload/drive/v3/files") {
-      const meta = JSON.parse(String(init!.body)) as { name: string; parents: string[] };
-      const key = `/session/${next++}`;
-      sessions.set(key, { name: meta.name, parent: meta.parents[0]!, chunks: [] });
-      return new Response(null, { status: 200, headers: { location: `https://upload.test${key}` } });
+      const meta = JSON.parse(String(init!.body)) as { id:string;name: string; parents: string[] };
+      const key = `/upload/drive/v3/files/session/${next++}`;
+      sessions.set(key, { id:meta.id,name: meta.name, parent: meta.parents[0]!, chunks: [] });
+      return new Response(null, { status: 200, headers: { location: `https://www.googleapis.com${key}` } });
     }
     const id = url.pathname.split("/files/")[1];
-    if (id && method === "GET") return files.has(id) ? json({ id, trashed: files.get(id)!.trashed }) : json({ error: { message: "not found" } }, 404);
+    if (id && method === "GET") return files.has(id) ? json({ id, trashed: files.get(id)!.trashed, parents:[files.get(id)!.parent],size:files.get(id)?.bytes?.length,
+      sha256Checksum:createHash("sha256").update(files.get(id)?.bytes ?? "").digest("hex") }) : json({ error: { message: "not found" } }, 404);
     if (id && method === "PATCH") {
       files.get(decodeURIComponent(id))!.trashed = true;
-      return json({ id });
+      return json({ id,trashed:true });
     }
     if (method === "POST") {
       const meta = JSON.parse(String(init!.body)) as { name: string };
@@ -81,7 +86,12 @@ const automatic = () => readdirSync(path.join(backupsDir(), "Automatic")).filter
 /** Makes a small backup folder, as the real backup would. */
 const makeBackup = async (folder: string) => {
   mkdirSync(folder, { recursive: true });
-  writeFileSync(path.join(folder, "manifest.json"), JSON.stringify({ version: 2, folder: path.basename(folder) }));
+  const dump = path.join(folder, "database.dump");
+  writeFileSync(dump, "db");
+  writeFileSync(path.join(folder, "manifest.json"), JSON.stringify({
+    version: 2, automatic: true, database: "test", migrations: 1, madeAt: new Date().toISOString(),
+    dump: { file: "database.dump", bytes: 2, sha256: await sha256(dump) }, files: { count: 0, bytes: 0, entries: [] },
+  }));
 };
 const link = () => {
   saveClient({ clientId: "id.apps.googleusercontent.com", clientSecret: "secret-secret" });
@@ -122,7 +132,7 @@ test("with an account linked, each day's backup is locked and put in that Drive;
   expect(copy.bytes!.includes(Buffer.from("manifest"))).toBe(false);
   writeFileSync(path.join(root, "copy.afbackup"), copy.bytes!);
   await unpackBackup(path.join(root, "copy.afbackup"), path.join(root, "opened"), "correct horse battery");
-  expect(readdirSync(path.join(root, "opened"))).toEqual(["manifest.json"]);
+  expect(readdirSync(path.join(root, "opened")).sort()).toEqual(["database.dump", "manifest.json"]);
 });
 
 test("when Google cannot be reached, the local backup stays and the upload is tried again an hour later", async () => {
@@ -168,13 +178,14 @@ test("signing in: only the right answer links the account, and the password must
   await expect(startGoogleLink({ password: "long enough pw", confirm: "different pw" })).rejects.toMatchObject({ issues: [{ path: "confirm" }] });
 
   const sent: URLSearchParams[] = [];
-  const idToken = `x.${Buffer.from(JSON.stringify({ email: "person@gmail.com" })).toString("base64url")}.y`;
+  const user={sub:"123",email:"person@gmail.com",email_verified:true};
   const restore = useGoogleFetch(async (_input, init) => {
+    if(String(_input).endsWith("userinfo")) return Response.json(user);
     sent.push(new URLSearchParams(String(init!.body)));
-    return new Response(JSON.stringify({ refresh_token: "the-refresh", id_token: idToken }), { status: 200 });
+    return new Response(JSON.stringify({ refresh_token: "the-refresh", access_token: "temporary" }), { status: 200 });
   });
   try {
-    const { url } = await startGoogleLink({ password: "long enough pw", confirm: "long enough pw" });
+    const { url } = await startGoogleLink({ password: "long enough pw", confirm: "long enough pw",saved:true });
     const asked = new URL(url);
     expect(asked.origin).toBe("https://accounts.google.com");
     expect(asked.searchParams.get("scope")).toBe("openid email https://www.googleapis.com/auth/drive.file");
@@ -188,7 +199,11 @@ test("signing in: only the right answer links the account, and the password must
 
     const answer = await fetch(`${redirect}?state=${asked.searchParams.get("state")}&code=abc`);
     expect(answer.status).toBe(200);
-    expect(await answer.text()).toContain("AssetFlow is linked");
+    expect(await answer.text()).toContain("Review");
+    expect(readLink()).toBeNull();
+    const review=googleStatus().signIn?.reviewId;
+    confirmGoogleLink(review);
+    confirmGoogleLink(review);
     expect(sent[0]!.get("code_verifier")).toBeTruthy();
     expect(readLink()).toMatchObject({ email: "person@gmail.com" });
     // Nothing secret is kept in the clear.
@@ -197,7 +212,7 @@ test("signing in: only the right answer links the account, and the password must
     expect(googleStatus().linked?.email).toBe("person@gmail.com");
     await expect(startGoogleLink({ password: "long enough pw", confirm: "long enough pw" })).rejects.toMatchObject({ code: "GOOGLE_LINKED" });
 
-    expect(await unlinkGoogle()).toEqual({ revoked: true });
+    expect(await unlinkGoogle(googleStatus().linked?.linkedAt)).toEqual({ revoked: true });
     expect(readLink()).toBeNull();
   } finally {
     restore();
@@ -206,7 +221,7 @@ test("signing in: only the right answer links the account, and the password must
 
 test("a refusal at Google's sign-in page links nothing", async () => {
   saveClient({ clientId: "id.apps.googleusercontent.com", clientSecret: "secret-secret" });
-  const { url } = await startGoogleLink({ password: "long enough pw", confirm: "long enough pw" });
+  const { url } = await startGoogleLink({ password: "long enough pw", confirm: "long enough pw",saved:true });
   const asked = new URL(url);
   const answer = await fetch(`${asked.searchParams.get("redirect_uri")}?state=${asked.searchParams.get("state")}&error=access_denied`);
   expect(answer.status).toBe(400);

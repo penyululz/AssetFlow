@@ -3,43 +3,20 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatDateTime } from "@/lib/client/format";
-import type { ItemRow } from "@/lib/client/types";
+import type { HomeSummary, ItemRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
+import { activityLabel } from "@/lib/domain/activity";
 import { useShell } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
-import { timeZone } from "@/lib/domain/zone";
+import {Equipment,InspectionProgress,WorkShortcuts} from "./FlowDashboard";
+import {FlowHeading,FlowPanel,FlowRow,longDate} from "./FlowUI";
 import { AttentionList } from "./NotificationsScreen";
 
-/** Friday that ends the current reporting week, in the reporting time zone. */
-function weekEnding(): string {
-  const now = new Date(new Date().toLocaleString("en-US", { timeZone: timeZone() }));
-  now.setDate(now.getDate() + ((5 - now.getDay() + 7) % 7));
-  const month = now.toLocaleString("en-GB", { month: "short" });
-  return `Fri ${String(now.getDate()).padStart(2, "0")}-${month}-${now.getFullYear()}`;
+/** The words for an activity line: a finished audit names its ref, other actions use activityLabel. */
+export function activityWhat(entry: Pick<HomeSummary["activity"][number], "action" | "ref">): string {
+  if (entry.action === "audit.finish" && entry.ref) return `Finished audit ${entry.ref}.`;
+  return activityLabel(entry.action);
 }
-
-export const ACTIVITY_LABEL: Record<string, string> = {
-  "item.create": "Added",
-  "item.update": "Edited",
-  "item.archive": "Archived",
-  "item.restore": "Restored",
-  "item.delete": "Deleted",
-  "item.retire": "Lifecycle changed",
-  "stock.dispose": "Stock disposed of",
-  "stock.transfer_out": "Stock sent",
-  "stock.transfer_in": "Stock received",
-  "item.transfer": "Moved in",
-  "item.transferOut": "Moved out",
-  "item.batchCreate": "Added several",
-  "stock.receive": "Stock received",
-  "stock.use": "Stock used",
-  "stock.adjust": "Count corrected",
-  "lab.create": "Site created",
-  "lab.update": "Site edited",
-  "lab.archive": "Site archived",
-  "lab.restore": "Site restored",
-  "lab.delete": "Site deleted",
-};
 
 /** Where this week's inspection of a site stands, in the words and the next step the person needs. */
 const WEEK_STATE = {
@@ -52,15 +29,12 @@ const WEEK_STATE = {
 
 export function HomeScreen() {
   const shell = useShell();
-  const { user, summary } = shell;
+  const { summary } = shell;
   const [recent, setRecent] = useState<ItemRow[]>(summary.recentItems);
-  const [week, setWeek] = useState("");
-
-  useEffect(() => setWeek(weekEnding()), []);
+  const site=summary.labs.find(s=>s.id===summary.lastUsed?.labId)??summary.labs[0];
+  useEffect(()=>shell.onItemSaved(()=>window.dispatchEvent(new Event("workspace-changes"))),[shell]);
   useEffect(() => shell.onItemSaved((item) => setRecent((current) => [...(item.archived ? [] : [item]), ...current.filter((row) => row.id !== item.id)].slice(0, 5))), [shell]);
 
-  const admins = summary.administrators.length ? summary.administrators.join(", ") : "An administrator";
-  const isAdmin = user.role === "administrator";
   const friday = fridayOnOrAfter(todayIn());
   const severalLabs = summary.labs.length > 1;
   const records = summary.stats.equipment + summary.stats.tools + summary.stats.supplies;
@@ -69,38 +43,59 @@ export function HomeScreen() {
     { label: "Equipment", scope: "records", value: summary.stats.equipment, href: "/inventory?kind=equipment", icon: "monitor" },
     { label: "Tools", scope: "records", value: summary.stats.tools, href: "/inventory?kind=tool", icon: "wrench" },
     { label: "Supplies", scope: "records", value: summary.stats.supplies, href: "/inventory?kind=supply", icon: "box" },
-    { label: user.role === "technician" ? "My sites" : "Sites", scope: "active", value: summary.stats.labs, href: "/labs", icon: "building" },
-    ...(summary.stats.staff !== null ? [{ label: "Staff", scope: "accounts", value: summary.stats.staff, href: "/users", icon: "people" as const }] : []),
+    { label: "Sites", scope: "active", value: summary.stats.labs, href: "/labs", icon: "building" },
   ];
 
-  return (
-    <div className="stack-lg">
-      <header className="page-head">
-        <div>
-          <h1>{user.localWorkspace ? "Your workspace" : `Welcome, ${user.name.split(" ")[0]}`}</h1>
-          <p className="muted">{week ? `Week ending ${week}` : " "}</p>
+  if (!site && records === 0) {
+    return <div className="af-local-page">
+      <FlowHeading title="Your first site" kicker="Standalone  /  On this PC"
+        subtitle="Register your first item or bring in an existing workbook."/>
+      <section className="af-panel af-first-site" aria-labelledby="start-title" data-testid="get-started">
+        <img src="/branding/assetflow-v1/empty-inventory-360.png" width="170" height="170" alt=""/>
+        <h2 id="start-title">Where do you keep your equipment?</h2>
+        <p>Start with a site, such as an office, warehouse or workshop. You can add rooms and shelves later.</p>
+        <div className="actions">
+          <Link href="/labs?new=1" className="af-primary">Create a site</Link>
+          <button type="button" className="button" onClick={shell.openAddItem} data-open-add-item="">Add first asset</button>
+          <Link href="/import" className="button">Import workbook</Link>
         </div>
-      </header>
+      </section>
+    </div>;
+  }
 
-      {!summary.canAddItems && (
-        <p className="notice" id="add-item-why" data-testid="add-item-why">
-          <Icon name="info" />
-          {summary.addItemBlock === "approver-read-only"
-            ? `Inventory is read-only for your role. ${admins} can add items.`
-            : `You have no site assigned. ${admins} can assign you.`}
-        </p>
-      )}
+  return (
+    <div className="af-local-page">
+      <FlowHeading title={site?"My workspace":"Your workspace"} kicker="Standalone  /  On this PC"
+        subtitle={longDate(todayIn())+(site?" · "+site.name:"")}/>
+      {site&&<>
+        <WorkShortcuts assets="/inventory" inspect="/labs?view=inspections" loans={summary.settings.hiddenParts.includes("checkouts")?undefined:"/checkouts"}/>
+        <div className="af-home">
+          <div className="af-stack">
+            <InspectionProgress site={site} day={todayIn()} local/>
+            <AttentionList/>
+          </div>
+          <div className="af-stack">
+            <Equipment/>
+            <FlowPanel title="Quick links">
+              <FlowRow title="Report an issue" detail="Record a fault" icon="warning" href="/actions"/>
+              <FlowRow title="Weekly reports" detail="Check earlier submissions" icon="file" href="/reports"/>
+              <FlowRow title="Import workbook" detail="Bring in Excel records" icon="upload" href="/import"/>
+            </FlowPanel>
+          </div>
+        </div>
+      </>}
 
       {/* The counts lead: each one opens the list it counts. Zero is a real answer on a new installation. */}
       <ul className="metrics" aria-label="Totals">
         {totals.map((total) => (
           <li key={total.label}>
-            <Link href={total.href} aria-label={`${total.value} ${total.label}. View all`}>
+            <Link href={total.href}>
               <span className="total-label">
                 <Icon name={total.icon} size={16} /> {total.label}
               </span>
               <span className="total-value">{total.value}</span>
               <span className="total-scope">{total.scope}</span>
+              <span className="visually-hidden">View all</span>
             </Link>
           </li>
         ))}
@@ -118,55 +113,38 @@ export function HomeScreen() {
                 <Link className="button" href="/labs">
                   <Icon name="check" size={16} /> {summary.labs.length === 1 ? "1 site ready" : `${summary.labs.length} sites ready`}
                 </Link>
-              ) : isAdmin ? (
+              ) : (
                 <Link className="button" href="/labs?new=1">
                   <Icon name="building" size={16} /> Create a site
                 </Link>
-              ) : (
-                <p className="hint">{admins} can create a site and assign you to it.</p>
               )}
             </li>
             <li>
               <h3>Add an asset</h3>
-              <p className="muted">Register equipment, a tool or a supply with its site, classification and quantity. {isAdmin && summary.labs.length === 0 ? "Adding the first item also creates the first site." : ""}</p>
-              <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="" disabled={!summary.canAddItems} aria-describedby={summary.canAddItems ? undefined : "add-item-why"}>
+              <p className="muted">Register equipment, a tool or a supply with its site, classification and quantity. {summary.labs.length === 0 ? "Adding the first item also creates the first site." : ""}</p>
+              <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="">
                 <Icon name="plus" size={16} /> Add your first item
               </button>
             </li>
             <li>
               <h3>Or bring in a workbook</h3>
               <p className="muted">Fill in the Excel workbook and import it. Nothing is saved until you confirm.</p>
-              {isAdmin ? (
-                <Link className="button" href="/import">
-                  <Icon name="upload" size={16} /> Import a workbook
-                </Link>
-              ) : (
-                <p className="hint">{admins} can import a workbook.</p>
-              )}
+              <Link className="button" href="/import">
+                <Icon name="upload" size={16} /> Import a workbook
+              </Link>
             </li>
           </ol>
         </section>
       )}
 
-      {isAdmin && (summary.labs.length === 0 || summary.techniciansWithoutLabs.length > 0) && (
+      {summary.labs.length === 0 && (
         <section className="card" aria-labelledby="setup-title">
           <h2 id="setup-title">Setup checklist</h2>
           <ul className="checklist">
-            <li data-done={summary.labs.length > 0}>
-              <Icon name={summary.labs.length > 0 ? "check" : "info"} />
-              {summary.labs.length > 0 ? "First site created" : "Create your first site. Add item does this for you."}
+            <li data-done={false}>
+              <Icon name="info" />
+              Create your first site. Add item does this for you.
             </li>
-            {summary.techniciansWithoutLabs.length > 0 && (
-              <li data-testid="no-labs-flag">
-                <Icon name="warning" />
-                <span>
-                  {summary.techniciansWithoutLabs.length === 1
-                    ? `1 technician has no sites: ${summary.techniciansWithoutLabs[0]!.name}.`
-                    : `${summary.techniciansWithoutLabs.length} technicians have no sites: ${summary.techniciansWithoutLabs.map((u) => u.name).join(", ")}.`}{" "}
-                  They cannot add items yet. <Link href="/users">Assign sites</Link>
-                </span>
-              </li>
-            )}
           </ul>
         </section>
       )}
@@ -222,7 +200,7 @@ export function HomeScreen() {
                     <tr key={index}>
                       <td data-label="When">{formatDateTime(entry.at)}</td>
                       <td data-label="Who">{entry.actor}</td>
-                      <td data-label="What">{ACTIVITY_LABEL[entry.action] ?? entry.action}</td>
+                      <td data-label="What">{entry.auditId ? <Link href={`/audits/${entry.auditId}`}>{activityWhat(entry)}</Link> : activityWhat(entry)}</td>
                       <td data-label="Item or site">
                         {entry.tag && <span className="tag small">{entry.tag}</span>}{" "}
                         {entry.itemId ? <Link href={`/inventory/${entry.itemId}`}>{entry.name}</Link> : (entry.name ?? entry.lab)}
@@ -236,12 +214,12 @@ export function HomeScreen() {
         </div>
 
         <div className="dash-col">
-          <AttentionList />
+          {!site&&<AttentionList />}
 
           <section className="card" aria-labelledby="labs-title">
-            <h2 id="labs-title">{user.role === "technician" ? "My sites" : "Sites"}</h2>
+            <h2 id="labs-title">Sites</h2>
             {summary.labs.length === 0 ? (
-              <p className="muted">{isAdmin ? "No sites yet. Add item creates the first one." : "No sites to show yet."}</p>
+              <p className="muted">No sites yet. Add item creates the first one.</p>
             ) : (
               <ul className="lab-list">
                 {summary.labs.map((lab) => (

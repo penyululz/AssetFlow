@@ -22,7 +22,6 @@ const field = (key: string) => manifest.assessmentFields.find((entry) => entry.k
 const lists: Lists = {
   issueTypes: field("issue_types"), actions: field("required_actions"), priorities: field("priority"),
   productTypes: manifest.productGroups.flatMap((group) => group.categories.flatMap((category) => category.types.map((type) => ({ id: type.key, seedKey: type.key, label: type.label })))),
-  people: [],
 };
 const AVAILABILITY: Record<string, string> = { present: "Available", missing: "Missing", loaned: "Loaned", under_repair: "Under repair" };
 const CONDITION: Record<string, string> = { working: "Working", needs_repair: "Needs repair", not_working: "Not working", incomplete: "Incomplete", not_tested: "Not tested" };
@@ -44,7 +43,7 @@ const at = (columns: string[], name: string) => columns.indexOf(name) + 1;
 read.register.forEach((row, index) => {
   const line = register.getRow(2 + index);
   const set = (name: string, value: ExcelJS.CellValue) => (line.getCell(at(REGISTER_COLUMNS, name)).value = value);
-  set("Lab", row.room);
+  set("Site", row.room);
   set("Item", row.item);
   set("Asset ID", row.assetId);
   set("Kind", row.kind === "tool" ? "Tool" : "Equipment");
@@ -54,7 +53,7 @@ read.register.forEach((row, index) => {
   set("Serial number", row.serial);
   set("Quantity", row.baseline);
   set("Location", row.location);
-  set("In lab since", day(row.since));
+  set("At this site since", day(row.since));
   set("Active", row.active ? "Yes" : "No");
   set("Notes", [row.unitText ? `Unit IDs: ${row.unitText}.` : null, row.notes].filter(Boolean).join(" ") || null);
 });
@@ -65,7 +64,7 @@ first!.rows.forEach((row, index) => {
   const mapped = mapRow(row, lists);
   const line = sheet.getRow(5 + index);
   const set = (name: string, value: ExcelJS.CellValue) => (line.getCell(at(WEEK_COLUMNS, name)).value = value);
-  set("Lab", row.room);
+  set("Site", row.room);
   set("Item", row.item);
   set("Asset ID", row.assetId);
   set("Quantity", row.quantity);

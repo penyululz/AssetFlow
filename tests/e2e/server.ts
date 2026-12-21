@@ -9,8 +9,8 @@ import { createDatabase, dropDatabase, pruneLeftovers, uniqueDatabaseName } from
 
 const root = path.resolve(import.meta.dirname, "../..");
 const stateDir = path.join(root, "test-results");
-export const STATE_FILE = path.join(stateDir, "e2e-state.json");
-export const SERVER_LOG = path.join(stateDir, "e2e-server.log");
+export const STATE_FILE = path.join(stateDir, `e2e-state-${process.env.E2E_PORT ?? "4410"}.json`);
+export const SERVER_LOG = path.join(stateDir, `e2e-server-${process.env.E2E_PORT ?? "4410"}.log`);
 const port = process.env.E2E_PORT ?? "4410";
 
 mkdirSync(stateDir, { recursive: true });
@@ -23,7 +23,7 @@ writeFileSync(STATE_FILE, JSON.stringify({ name, ownerUrl: urls.ownerUrl }));
 const log = createWriteStream(SERVER_LOG);
 const child = spawn(process.execPath, [path.join(root, "node_modules/next/dist/bin/next"), "start", "-p", port, "-H", "127.0.0.1"], {
   cwd: root,
-  env: { ...process.env, AM_REQUIRE_LOGIN: "1", DATABASE_URL: urls.appUrl, NODE_ENV: "production" },
+  env: { ...process.env, DATABASE_URL: urls.appUrl, NODE_ENV: "production" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 child.stdout.pipe(log);

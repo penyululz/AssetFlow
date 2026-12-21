@@ -1,43 +1,107 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { currentActor, publicRoute, readJson } from "@/lib/server/http";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { Db } from "@/lib/server/db";
+import { currentActor, readJson, route } from "@/lib/server/http";
+import { LOCAL_WORKSPACE_ID } from "@/lib/server/local-workspace";
 
-const incoming = vi.hoisted(() => ({ host: "127.0.0.1:3100" }));
-vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: incoming.host }), cookies: async () => ({ get: () => undefined }) }));
-vi.mock("@/lib/server/db", () => ({ getDb: () => ({}) }));
+const incoming = vi.hoisted(() => ({ host: "127.0.0.1:3100", cookie: undefined as string | undefined }));
+const cookies = vi.hoisted(() => vi.fn());
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ host: incoming.host }),
+  cookies: async () => { cookies(); return { get: () => (incoming.cookie ? { name: "lr3_session", value: incoming.cookie } : undefined) }; },
+}));
 
-beforeEach(() => { vi.stubEnv("AM_REQUIRE_LOGIN", "0"); incoming.host = "127.0.0.1:3100"; });
-afterEach(() => vi.unstubAllEnvs());
+/** A standalone database that already holds the local workspace: every read answers with its row (and its mode). */
+const workspaceDb = () => {
+  const execute = vi.fn(async (query: unknown) =>
+    JSON.stringify(query).includes("workspace_mode") ? { rows: [{ mode: "standalone" }] } : { rows: [{ id: LOCAL_WORKSPACE_ID, name: "Local workspace" }] },
+  );
+  return { db: { execute, transaction: vi.fn() } as unknown as Db, execute };
+};
+/** A database that must never be reached. */
+const untouchableDb = () => {
+  const execute = vi.fn(async () => { throw new Error("the database was read"); });
+  return { db: { execute, transaction: execute } as unknown as Db, execute };
+};
+const shared = vi.hoisted(() => ({ db: undefined as unknown }));
+vi.mock("@/lib/server/db", async (importOriginal) => ({ ...(await importOriginal<object>()), getDb: () => shared.db }));
+
+beforeEach(() => {
+  incoming.host = "127.0.0.1:3100";
+  incoming.cookie = undefined;
+  cookies.mockClear();
+  shared.db = workspaceDb().db;
+});
 
 describe("the local workspace's request boundary", () => {
-  test.each(["attacker.example:3100", "127.0.0.1.attacker.example:3100", "localhost.attacker.example", "user@127.0.0.1:3100", ""]) (
+  test("a foreign host is refused before the database is read", async () => {
+    incoming.host = "evil.test:3000";
+    const { db, execute } = untouchableDb();
+    await expect(currentActor(db)).rejects.toMatchObject({ status: 403, code: "BAD_HOST" });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  test.each(["localhost:3100", "127.0.0.1:3100", "[::1]:3100"])("localhost, 127.0.0.1 and [::1] with a port are served as the local workspace: %s", async (host) => {
+    incoming.host = host;
+    const { db } = workspaceDb();
+    expect(await currentActor(db)).toEqual({ id: LOCAL_WORKSPACE_ID, name: "Local workspace" });
+  });
+
+  test("a leftover lr3_session cookie is ignored", async () => {
+    incoming.cookie = "a-session-from-an-older-version";
+    const { db } = workspaceDb();
+    expect(await currentActor(db)).toEqual({ id: LOCAL_WORKSPACE_ID, name: "Local workspace" });
+    expect(cookies).not.toHaveBeenCalled();
+  });
+
+  test.each(["attacker.example:3100", "127.0.0.1.attacker.example:3100", "localhost.attacker.example", "user@127.0.0.1:3100", ""])(
     "refuses a foreign Host on reads and writes: %s", async (host) => {
       incoming.host = host;
+      const { db, execute } = untouchableDb();
+      shared.db = db;
       for (const method of ["GET", "POST"]) {
         const run = vi.fn(async () => ({ ok: true }));
-        const response = await publicRoute(new Request("http://127.0.0.1:3100/api/setup", { method, headers: { origin: `http://${host}` } }), run);
+        const response = await route(new Request("http://127.0.0.1:3100/api/mutate", { method, headers: { origin: `http://${host}` } }), "unmapped", run);
         expect(response.status).toBe(403);
+        expect((await response.json()).code).toBe("BAD_HOST");
         expect(run).not.toHaveBeenCalled();
       }
-      await expect(currentActor()).rejects.toMatchObject({ status: 403, code: "BAD_HOST" });
+      expect(execute).not.toHaveBeenCalled();
     },
   );
 
-  test.each(["127.0.0.1:3100", "localhost:3100", "[::1]:3100"]) ("allows loopback requests: %s", async (host) => {
+  test.each(["127.0.0.1:3100", "localhost:3100", "[::1]:3100"])("allows loopback requests, acting as the local workspace: %s", async (host) => {
     incoming.host = host;
-    const response = await publicRoute(new Request(`http://${host}/api/setup`), async () => ({ ok: true }));
+    const response = await route(new Request(`http://${host}/api/mutate`, { method: "POST", headers: { origin: `http://${host}` } }), "unmapped", async ({ actor }) => ({ id: actor.id }));
     expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: LOCAL_WORKSPACE_ID });
+  });
+
+  test("GET /api/ready answers { ready: true } once the local workspace is open, and nothing to a foreign host", async () => {
+    const { GET } = await import("@/app/api/ready/route");
+    const { db, execute } = workspaceDb();
+    shared.db = db;
+    const response = await GET(new Request("http://127.0.0.1:3100/api/ready"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ready: true });
+    expect(execute).toHaveBeenCalled(); // it really asked the database
+
+    incoming.host = "evil.test:3000";
+    const refused = untouchableDb();
+    shared.db = refused.db;
+    const foreign = await GET(new Request("http://127.0.0.1:3100/api/ready"));
+    expect(foreign.status).toBe(403);
+    expect(refused.execute).not.toHaveBeenCalled();
+  });
+
+  test("refuses a write sent by another website's page", async () => {
+    const response = await route(new Request("http://127.0.0.1:3100/api/mutate", { method: "POST", headers: { origin: "https://another-site.example" } }), "unmapped", async () => ({ ok: true }));
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("BAD_ORIGIN");
   });
 
   test("refuses cross-site browser writes even when Origin is absent", async () => {
-    const response = await publicRoute(new Request("http://127.0.0.1:3100/api/setup", { method: "POST", headers: { "sec-fetch-site": "cross-site" } }), async () => ({ ok: true }));
+    const response = await route(new Request("http://127.0.0.1:3100/api/mutate", { method: "POST", headers: { "sec-fetch-site": "cross-site" } }), "unmapped", async () => ({ ok: true }));
     expect(response.status).toBe(403);
-  });
-
-  test("keeps configured account workspaces reachable by their own hostname", async () => {
-    vi.stubEnv("AM_REQUIRE_LOGIN", "1");
-    incoming.host = "team.example.org";
-    const response = await publicRoute(new Request("https://team.example.org/api/setup", { method: "POST", headers: { origin: "https://team.example.org" } }), async () => ({ ok: true }));
-    expect(response.status).toBe(200);
   });
 });
 

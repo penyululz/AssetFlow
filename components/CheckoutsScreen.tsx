@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import {WorkspaceHelp,HelpLink} from "./WorkspaceNav";
 import { read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
+import { checkoutCapacity, reachesUnestablished, type CurrentCondition } from "@/lib/domain/condition";
 import { todayIn } from "@/lib/domain/weeks";
 import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { Checkout, CheckoutRequest } from "@/lib/client/types";
@@ -13,8 +15,9 @@ import { Stepper } from "./ItemFields";
 import { useForm } from "./useForm";
 
 type Target = { id: string; name: string; tag: string; quantity: number };
-type Person = { id: string; name: string };
-type Loaded = { checkouts: Checkout[]; nextCursor: string | null; requests: CheckoutRequest[]; awaitingMe: Checkout[]; people: Person[] };
+/** What the hand-out form needs to explain what can go out. The server stays the rule; this only explains and disables Save. */
+type Capacity = { quantity: number; checkedOut: number; individual: boolean; activeWork: number; current: CurrentCondition | null };
+type Loaded = { checkouts: Checkout[]; nextCursor: string | null; requests: CheckoutRequest[]; awaitingMe: Checkout[] };
 type OpenForm = { kind: "handout" | "return" | "recover" | "decline" | "request" | "declineRequest"; id?: string; requestId?: string; quantity?: number };
 
 const ACCEPTANCE: Record<Checkout["acceptance"], { label: string; tone: string } | null> = {
@@ -24,18 +27,17 @@ const ACCEPTANCE: Record<Checkout["acceptance"], { label: string; tone: string }
   declined: { label: "Receipt disputed by the recipient: needs sorting out", tone: "bad" },
   cancelled: { label: "Returned before it was confirmed", tone: "muted" },
 };
-const RETURN_REASON = { return: "Returned", declined: "Declined and returned", recovery: "Found and put back, by an administrator", lost: "Written off as lost, by an administrator" } as const;
+const RETURN_REASON = { return: "Returned", declined: "Declined and returned", recovery: "Found and put back", lost: "Written off as lost" } as const;
 const units = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 
 /**
  * Who has what. With `item`, it is that item's Custody tab: hand out, take back, requests and history.
- * Without, it is the Checkouts page: what is waiting for you, everything that is out, and open requests.
+ * Without, it is the Checkouts page: handovers waiting to be confirmed, everything that is out, and open requests.
  */
 /* `canHandOut` is false for an item that is archived, retired or in transit: nothing new can go out, but what is out can still be returned. */
-export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?: Target; canHandOut?: boolean; onChanged?: () => void }) {
+export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }: { item?: Target; canHandOut?: boolean; capacity?: Capacity; onChanged?: () => void }) {
   const shell = useShell();
   const canWrite = shell.summary.canAddItems;
-  const isAdmin = shell.user.role === "administrator";
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showReturned, setShowReturned] = useState(Boolean(item));
@@ -50,7 +52,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
       setError(null);
     } catch (failure) {
       setError(saveFailureText(failure));
-      setData((current) => current ?? { checkouts: [], nextCursor: null, requests: [], awaitingMe: [], people: [] });
+      setData((current) => current ?? { checkouts: [], nextCursor: null, requests: [], awaitingMe: [] });
     }
   }, [url]);
   useEffect(() => void load(), [load]);
@@ -76,14 +78,14 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
   const active = (data?.checkouts ?? []).filter((entry) => entry.status === "active");
   const out = active.reduce((sum, entry) => sum + entry.outstanding, 0);
   const free = item ? item.quantity - out : 0;
-  const openRequests = (data?.requests ?? []).filter((entry) => entry.status === "pending" || entry.status === "partly_fulfilled");
+  const openRequests = (data?.requests ?? []).filter((entry) => entry.status === "pending" || entry.status === "reserved" || entry.status === "partly_fulfilled");
 
   return (
     <div className="stack-lg">
       {!item && (
         <header className="page-head">
           <div>
-            <h1>Checkouts</h1>
+            <h1>Loans</h1>
             <p className="muted">Equipment and tools handed out, and requests for them. To hand something out, use the item&apos;s Custody tab.</p>
           </div>
         </header>
@@ -99,19 +101,19 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
 
       {data && data.awaitingMe.length > 0 && (
         <section className="card stack" aria-labelledby="awaiting-title">
-          <h2 id="awaiting-title">Waiting for you to confirm ({data.awaitingMe.length})</h2>
+          <h2 id="awaiting-title">Handovers waiting to be confirmed ({data.awaitingMe.length})</h2>
           <ul className="work-list" data-testid="awaiting-me">
             {data.awaitingMe.map((entry) => (
               <li key={entry.id} className="stack">
                 <p>
                   <span className="tag small">{entry.tag}</span> <strong>{entry.itemName}</strong>
-                  {entry.quantity > 1 ? `, ${units(entry.outstanding)}` : ""}. Handed to you by {entry.checkedOutBy}, {formatDateTime(entry.checkedOutAt)}.
+                  {entry.quantity > 1 ? `, ${units(entry.outstanding)}` : ""}. Handed to {entry.recipient} by {entry.checkedOutBy}, {formatDateTime(entry.checkedOutAt)}.
                   {entry.dueDate ? ` Due back ${formatDate(entry.dueDate)}.` : ""}
                 </p>
                 {open?.kind === "decline" && open.id === entry.id ? (
-                  <NoteForm formKey={`custody:decline:${entry.id}`} title={`You do not have ${entry.tag}, or it is wrong`} label="What is wrong?" hint="This tells the site. The item stays recorded as out until the site finds it and records its return, or accounts for it." button="Tell the site" action="checkout.respond" payload={(note) => ({ id: entry.id, expectedVersion: entry.version, decision: "declined", note })} onCancel={() => setOpen(null)} onStale={load} onSaved={() => done(`The site has been told. ${entry.tag} stays recorded as out until they sort it out.`)} />
+                  <NoteForm formKey={`custody:decline:${entry.id}`} title={`${entry.recipient} does not have ${entry.tag}, or it is wrong`} label="What is wrong?" hint="The item stays recorded as out until you find it and record its return, or account for it as lost." button="Save" action="checkout.respond" payload={(note) => ({ id: entry.id, expectedVersion: entry.version, decision: "declined", note })} onCancel={() => setOpen(null)} onStale={load} onSaved={() => done(`Saved. ${entry.tag} stays recorded as out until you record its return or account for it.`)} />
                 ) : (
-                  <ConfirmButtons entry={entry} onDecline={() => setOpen({ kind: "decline", id: entry.id })} onStale={load} onSaved={() => done(`Confirmed that you have ${entry.tag}.`)} />
+                  <ConfirmButtons entry={entry} onDecline={() => setOpen({ kind: "decline", id: entry.id })} onStale={load} onSaved={() => done(`Confirmed ${entry.recipient} has ${entry.tag}.`)} />
                 )}
               </li>
             ))}
@@ -124,7 +126,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
           <h2 id="out-title">{item ? "Custody" : "Out now"}</h2>
           {item && canWrite && canHandOut && !open && (
             <button type="button" className="button primary small" onClick={() => setOpen({ kind: "handout" })} disabled={free < 1}>
-              <Icon name="plus" size={16} /> Hand out
+              <Icon name="handout" size={16} /> Hand out
             </button>
           )}
         </div>
@@ -148,11 +150,11 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
           </p>
         )}
         {open?.kind === "handout" && item && data && (!open.requestId || openRequests.some((entry) => entry.id === open.requestId)) && (
-          <HandoutForm key={`handout:${item.id}:${open.requestId ?? "new"}`} item={item} free={free} people={data.people} request={openRequests.find((entry) => entry.id === open.requestId)} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Handed ${saved.quantity > 1 ? `${units(saved.quantity)} of ` : ""}${item.tag} to ${saved.recipient}.`)} />
+          <HandoutForm key={`handout:${item.id}:${open.requestId ?? "new"}`} item={item} free={free} capacity={capacity && { ...capacity, checkedOut: out }} request={openRequests.find((entry) => entry.id === open.requestId)} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Handed ${saved.quantity > 1 ? `${units(saved.quantity)} of ` : ""}${item.tag} to ${saved.recipient}.`)} />
         )}
         {data === null ? (
-          <div className="skeleton" role="status" aria-busy="true" aria-label="Loading checkouts" />
-        ) : data.checkouts.length === 0 ? (
+          <div className="skeleton" role="status" aria-busy="true" aria-label="Loading loans" />
+        ) : error && data.checkouts.length === 0 ? null : data.checkouts.length === 0 ? (
           <p className="muted">{item ? "This item has never been checked out." : "Nothing is checked out."}</p>
         ) : (
           <ul className="work-list" data-testid="checkouts">
@@ -193,6 +195,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
                     Handed out {formatDateTime(entry.checkedOutAt)} by {entry.checkedOutBy}. Due back: {entry.dueDate ? formatDate(entry.dueDate) : "no date set"}.
                     {entry.purpose ? ` For: ${entry.purpose}.` : ""}
                     {entry.requestRef ? ` Request ${entry.requestRef}.` : ""}
+                    {entry.conditionReason ? ` Handed out in this condition because: ${entry.conditionReason}${/[.!?]$/.test(entry.conditionReason) ? "" : "."}` : ""}
                     {entry.acceptanceNote ? ` Recipient's note: ${entry.acceptanceNote}.` : ""}
                   </p>
                   {entry.returns.length > 0 && (
@@ -218,14 +221,12 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
                     entry.status === "active" &&
                     canWrite && (
                       <div className="actions">
-                        <button type="button" className="button small primary" onClick={() => setOpen({ kind: "return", id: entry.id })} aria-label={`Record the return of ${entry.ref}`}>
+                        <button type="button" className="button small primary" onClick={() => setOpen({ kind: "return", id: entry.id })} aria-label={`Record return of ${entry.ref}`}>
                           Record return
                         </button>
-                        {isAdmin && (
-                          <button type="button" className="button small quiet" onClick={() => setOpen({ kind: "recover", id: entry.id })} aria-label={`Close ${entry.ref}: found or lost`}>
-                            It cannot be returned normally
-                          </button>
-                        )}
+                        <button type="button" className="button small quiet" onClick={() => setOpen({ kind: "recover", id: entry.id })} aria-label={`It cannot be returned normally: ${entry.ref}`}>
+                          It cannot be returned normally
+                        </button>
                       </div>
                     )
                   )}
@@ -251,12 +252,12 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
           )}
         </div>
         {open?.kind === "request" && item && <RequestForm item={item} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Requested as ${saved.ref}. Nothing is set aside until it is handed out.`)} />}
-        {data && (item ? data.requests : openRequests).length === 0 ? (
+        {error ? null : data && (item ? data.requests : openRequests).length === 0 ? (
           <p className="muted">{item ? "No requests for this item." : "No open requests."}</p>
         ) : (
           <ul className="work-list" data-testid="requests">
             {(item ? (data?.requests ?? []) : openRequests).map((entry) => {
-              const isOpen = entry.status === "pending" || entry.status === "partly_fulfilled";
+              const isOpen = entry.status === "pending" || entry.status === "reserved" || entry.status === "partly_fulfilled";
               const own = entry.requesterId === shell.user.id;
               return (
                 <li key={entry.id} className="card stack" data-ref={entry.ref}>
@@ -266,7 +267,7 @@ export function CheckoutsScreen({ item, canHandOut = true, onChanged }: { item?:
                       {entry.requester} asks for {units(entry.quantity)}
                     </strong>
                     <span className="status-chip" data-tone={isOpen ? "info" : entry.status === "fulfilled" ? "good" : "muted"}>
-                      {{ pending: "Waiting", partly_fulfilled: `${entry.fulfilledQuantity} of ${entry.quantity} handed out`, fulfilled: "Handed out", cancelled: "Cancelled" }[entry.status]}
+                      {{ pending: "Waiting", reserved: `Reserved ${entry.reservedFrom} to ${entry.reservedUntil}`, partly_fulfilled: `${entry.fulfilledQuantity} of ${entry.quantity} handed out`, fulfilled: "Handed out", cancelled: "Cancelled" }[entry.status]}
                     </span>
                   </div>
                   <p className="muted">
@@ -320,32 +321,35 @@ function ConfirmButtons({ entry, onDecline, onSaved, onStale }: { entry: Checkou
       {form.problem}
       <div className="actions">
         <button type="submit" className="button primary small" disabled={form.busy}>
-          {form.busy ? "Saving…" : "I have it"}
+          {form.busy ? "Saving…" : "Confirm handover"}
         </button>
         <button type="button" className="button small" onClick={onDecline}>
-          I do not have it, or it is wrong
+          They do not have it, or it is wrong
         </button>
       </div>
     </form>
   );
 }
 
-function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }: { item: Target; free: number; people: Person[]; request?: CheckoutRequest; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
+function HandoutForm({ item, free, capacity, request, onCancel, onSaved, onStale }: { item: Target; free: number; capacity?: Capacity; request?: CheckoutRequest; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
   const shell = useShell();
   const dueDays = shell.summary.settings.checkoutDueDays;
   const form = useForm(`custody:handout:${item.id}:${request?.id ?? "new"}`, {
     quantity: Math.max(1, Math.min(free, request?.outstanding ?? 1)),
-    recipientKind: (shell.user.localWorkspace && !request ? "person" : "user") as Checkout["recipientKind"],
-    recipientUserId: request?.requesterId ?? "",
-    recipientName: "",
+    recipientKind: "person" as "person" | "location",
+    recipientName: request?.requester ?? "",
     purpose: request?.purpose ?? "",
+    conditionReason: "",
     // The settings can suggest a due date; it is only a starting value and can be cleared.
     dueDate: dueDays ? new Date(Date.parse(`${todayIn()}T00:00:00Z`) + dueDays * 86_400_000).toISOString().slice(0, 10) : "",
-    requireAcceptance: false,
   });
   const value = form.value;
   const set = (change: Partial<typeof value>) => form.set({ ...value, ...change });
   const most = Math.min(free, request?.outstanding ?? free);
+  const requested = item.quantity > 1 ? value.quantity : 1;
+  const verdict = capacity ? checkoutCapacity({ ...capacity, requested }) : null;
+  const refused = verdict?.verdict === "refused";
+  const reasonNeeded = verdict?.verdict === "reason_needed";
   return (
     <form
       className="card stack"
@@ -353,7 +357,7 @@ function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }
       data-testid="handout-form"
       onSubmit={(event) => {
         event.preventDefault();
-        void form.save<{ checkout: Checkout }>("checkout.create", { itemId: item.id, ...value, quantity: item.quantity > 1 ? value.quantity : 1, requestId: request?.id ?? null }, (result) => onSaved(result.checkout), onStale);
+        void form.save<{ checkout: Checkout }>("checkout.create", { itemId: item.id, ...value, quantity: item.quantity > 1 ? value.quantity : 1, conditionReason: reasonNeeded ? value.conditionReason : "", requestId: request?.id ?? null }, (result) => onSaved(result.checkout), onStale);
       }}
     >
       <h3>
@@ -371,39 +375,22 @@ function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }
         <legend className="label">Who or where is it going?</legend>
         {(
           [
-            ...(!shell.user.localWorkspace ? [["user", "A staff member"] as const] : []),
-            ["person", shell.user.localWorkspace ? "A person" : "Someone else"],
+            ["person", "A person"],
             ["location", "A place"],
           ] as const
         ).map(([kind, label]) => (
           <label key={kind}>
-            <input type="radio" name="handout-kind" checked={value.recipientKind === kind} onChange={() => set({ recipientKind: kind, requireAcceptance: kind === "user" ? value.requireAcceptance : false })} />
+            <input type="radio" name="handout-kind" checked={value.recipientKind === kind} onChange={() => set({ recipientKind: kind })} />
             <span>{label}</span>
           </label>
         ))}
       </fieldset>
-      {value.recipientKind === "user" ? (
-        <div className="field">
-          <label className="label" htmlFor="handout-user">
-            Staff member
-          </label>
-          <select id="handout-user" value={value.recipientUserId} onChange={(event) => set({ recipientUserId: event.target.value })}>
-            <option value="">Choose a person</option>
-            {people.map((person) => (
-              <option key={person.id} value={person.id}>
-                {person.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      ) : (
-        <div className="field">
-          <label className="label" htmlFor="handout-name">
-            {value.recipientKind === "person" ? "Their name, and class or contact" : "The place"}
-          </label>
-          <input id="handout-name" type="text" value={value.recipientName} onChange={(event) => set({ recipientName: event.target.value })} autoComplete="off" />
-        </div>
-      )}
+      <div className="field">
+        <label className="label" htmlFor="handout-name">
+          {value.recipientKind === "person" ? "Their name, and class or contact" : "The place"}
+        </label>
+        <input id="handout-name" type="text" value={value.recipientName} onChange={(event) => set({ recipientName: event.target.value })} autoComplete="off" />
+      </div>
       <div className="form-grid">
         <div className="field">
           <label className="label" htmlFor="handout-purpose">
@@ -418,15 +405,26 @@ function HandoutForm({ item, free, people, request, onCancel, onSaved, onStale }
           <input id="handout-due" type="date" value={value.dueDate} onChange={(event) => set({ dueDate: event.target.value })} />
         </div>
       </div>
-      {value.recipientKind === "user" && !shell.user.localWorkspace && (
-        <label className="choice">
-          <input type="checkbox" checked={value.requireAcceptance} onChange={(event) => set({ requireAcceptance: event.target.checked })} />
-          Ask them to confirm they have received it
-        </label>
+      {verdict && reachesUnestablished(verdict, requested) && <p className="hint">Condition not established. Look at it before it goes out.</p>}
+      {reasonNeeded && (
+        <div className="field">
+          <label className="label" htmlFor="handout-reason">
+            Why is it going out in this condition?
+          </label>
+          <textarea id="handout-reason" rows={3} value={value.conditionReason} onChange={(event) => set({ conditionReason: event.target.value })} aria-describedby="handout-reason-hint" />
+          <span className="hint" id="handout-reason-hint">
+            {verdict.why}
+          </span>
+        </div>
+      )}
+      {refused && (
+        <p className="notice" role="alert">
+          <Icon name="warning" /> {verdict.why}
+        </p>
       )}
       {form.problem}
       <div className="actions">
-        <button type="submit" className="button primary" disabled={form.busy}>
+        <button type="submit" className="button primary" disabled={form.busy || refused}>
           {form.busy ? "Saving…" : "Hand out"}
         </button>
         <button
@@ -508,7 +506,7 @@ function RequestForm({ item, onCancel, onSaved, onStale }: { item: Target; onCan
       }}
     >
       <h3>Request {item.name}</h3>
-      <p className="muted">A request asks the site&apos;s staff for the item. It does not set anything aside.</p>
+      <p className="muted">A request records that the item is wanted. It does not set anything aside.</p>
       <div className="form-grid">
         {item.quantity > 1 && (
           <div className="field">
@@ -596,7 +594,7 @@ function NoteForm({ formKey, title, label, hint, button, action, payload, onCanc
   );
 }
 
-/** An administrator closes a checkout its recipient cannot return, saying which is true: the units are back, or they are lost. */
+/** Closes a checkout its recipient cannot return, saying which is true: the units are back, or they are lost. */
 function RecoverForm({ entry, onCancel, onSaved, onStale }: { entry: Checkout; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
   const form = useForm(`custody:recover:${entry.id}`, { disposition: "" as "" | "found" | "lost", note: "" });
   const value = form.value;
@@ -659,4 +657,186 @@ function RecoverForm({ entry, onCancel, onSaved, onStale }: { entry: Checkout; o
       </div>
     </form>
   );
+}
+
+import {FlowHeading,Glyph} from "./FlowUI";
+import {Button,Card,Confirm,Field,Status} from "./WorkspaceUI";
+import {useWorkspaceWrite} from "./WorkspaceData";
+
+export type PersonalLoan=Pick<Checkout,"id"|"version"|"itemName"|"tag"|"ref"|"quantity"|"outstanding"|"dueDate"|
+  "included"|"checkedOutBy"|"checkedOutAt"|"acceptance"|"acceptanceAt"|"acceptanceNote"|"status">;
+type Refresh={reload:()=>Promise<void>};
+
+export function ReservedHandover({request:r,reload}:Refresh & {request:CheckoutRequest}){
+  const {save,feedback,busy}=useWorkspaceWrite();
+  const [qty,set]=useState(String(r.outstanding));
+  const [reason,describe]=useState("");
+  const [included,pack]=useState("");
+  const [dueDate,setDue]=useState(r.reservedUntil??"");
+  const quantity=Number(qty);
+  if(!r.reservedFrom || !r.reservedUntil) return null;
+  if(todayIn()<r.reservedFrom || todayIn()>r.reservedUntil)
+    return <p>Hand out only within the reserved dates.</p>;
+  return <div className="af-wizard af-handover">
+    <div className="af-meter"><strong>Hand out equipment</strong><span>Step 1 of 3</span>
+      <div><i data-done="true"/><i/><i/></div>
+    </div>
+    <div className="af-panels">
+    <section className="af-panel">
+      <h2>Record the handover</h2>
+      <Field label="Asset tag" value={r.tag} readOnly/>
+      <Field label="Borrower" value={r.requester} readOnly/>
+      <Field label="Included" value={included} maxLength={500} placeholder="Equipment and accessories" onChange={e=>pack(e.target.value)}/>
+      <Field label="Due date" value={dueDate} type="date" min={todayIn()} max={r.reservedUntil} onChange={e=>setDue(e.target.value)}/>
+      <Field type="number" label="Units to hand out" value={qty} min={1} max={r.outstanding} onChange={e=>set(e.target.value)}/>
+      <Field label="Reason if condition is doubtful" maxLength={500} value={reason} onChange={e=>describe(e.target.value)}/>
+      <div className="ws-row">
+      <Confirm title="Hand out" disabled={busy || !dueDate || dueDate<todayIn() || dueDate>r.reservedUntil || !Number.isInteger(quantity) || quantity<1 || quantity>r.outstanding}
+        accept={()=>save("checkout.create",{itemId:r.itemId,requestId:r.id,requestVersion:r.version,recipientKind:"user",
+          recipientUserId:r.requesterId,quantity,dueDate,included,purpose:r.purpose,conditionReason:reason},reload)}>
+        <p>Give {quantity} of {r.tag} to {r.requester}, due {dueDate}? They count as out immediately.</p>
+        {included.trim()&&<p>Included · {included}</p>}
+      </Confirm>
+      <a className="ws-action" href={"/checkouts?lab="+r.labId}>Cancel</a>
+      </div>
+      {feedback}
+    </section>
+    <aside className="af-panel"><Glyph name="info"/><h2>Good to know</h2>
+      <p>Confirm the tag, accessories and due date with the borrower. The reservation fixes the asset and recipient. The borrower confirms receipt after handout.</p>
+      <a className="af-text" href={"/checkouts?lab="+r.labId+"&reservations=1"}>Review bookings</a>
+        <HelpLink/>
+      </aside>
+    </div>
+  </div>;
+}
+
+function Receipt({loan:c,personal=false}:{loan:PersonalLoan;personal?:boolean}){
+  return <>
+    <div className="ws-entry">
+      <span><strong>{c.itemName}</strong><br/>{c.ref} · {c.tag} · {c.outstanding} still out of {c.quantity}</span>
+      <Status warn={c.status==="active" && c.acceptance==="declined"}>
+        {c.status==="returned"?"Closed":personal && c.acceptance==="pending"?"Waiting for your confirmation":ACCEPTANCE[c.acceptance]?.label??"On loan"}
+      </Status>
+    </div>
+    {c.included&&<p>Included · {c.included}</p>}
+    <p>Handed out by {c.checkedOutBy} · {formatDateTime(c.checkedOutAt)}{c.dueDate?" · Due "+formatDate(c.dueDate):""}</p>
+    {c.acceptanceAt && <p>{c.acceptance==="declined"?"Disputed":"Confirmed"} · {formatDateTime(c.acceptanceAt)} {c.acceptanceNote}</p>}
+  </>;
+}
+
+/** A hosted recipient sees their own handover. Only a refreshed server record can show the signed receipt. */
+export function HandoverReceipt({loan:c, user, close, reload}:Refresh & {loan:PersonalLoan;user:string;close:()=>void}){
+  const {save,feedback,busy}=useWorkspaceWrite();
+  const help=useContext(WorkspaceHelp);
+  const [step,go]=useState<"check"|"sign"|"problem">("check");
+  const [note,change]=useState("");
+  const [signature,sign]=useState("");
+  const [received,tick]=useState(false);
+  const root=useRef<HTMLDivElement>(null);
+  const signed=c.acceptance==="accepted",signing=step==="sign",issue=step==="problem";
+  const valid=received&&signature.trim()===user.trim()&&!!signature.trim();
+  useEffect(()=>{
+    window.scrollTo(0,0);
+    root.current?.querySelector("h1")?.focus({preventScroll:true});
+  },[step,signed]);
+  function respond(decision:"accepted"|"declined"){
+    if(busy||c.status!=="active"||c.acceptance!=="pending"||(decision==="accepted"?!valid:!note.trim()))return;
+    save("checkout.respond",{id:c.id,expectedVersion:c.version,decision,
+      note:decision==="accepted"?"Acknowledged by "+signature.trim():note.trim()},()=>{
+        if(decision==="declined")close();
+        void reload();
+      });
+  }
+  const due=c.dueDate?formatDate(c.dueDate):"No date recorded";
+  return <div className="af-wizard af-handover" ref={root}>
+    <FlowHeading kicker="Loans  /  My account" title={signed?"Equipment received":signing?"Sign handover":issue?"Report a problem":"Confirm receipt"}
+      subtitle={signed?"Handover accepted":undefined}/>
+    {!signed&&<div className="af-meter">
+      <strong>Equipment handover</strong><span>Step {signing?3:2} of 3</span>
+      <div><i data-done="true"/><i data-done="true"/><i data-done={signing}/></div>
+    </div>}
+    <div className="af-panels">
+      <section className="af-panel">
+        {signed?<><span className="af-tile"><Glyph name="check"/></span>
+          <h2>Your receipt is ready</h2>
+          <dl>
+            <div><dt>Asset</dt><dd>{c.tag}</dd></div>
+            <div><dt>Reference</dt><dd>{c.ref}</dd></div>
+            <div><dt>Accepted by</dt><dd>{user}</dd></div>
+            <div><dt>Due</dt><dd>{due}</dd></div>
+          </dl>
+          <div className="ws-row">
+            <Button primary onClick={close}>My requests</Button>
+            <Button onClick={()=>{close();requestAnimationFrame(()=>document.getElementById("handover-"+c.id)?.focus());}}>View receipt</Button>
+          </div>
+        </>:signing?<><h2>Acknowledge receipt</h2>
+          <dl><div><dt>Borrower</dt><dd>{user}</dd></div></dl>
+          <Field label="Signature name" autoComplete="off" value={signature} disabled={busy} onChange={e=>sign(e.target.value)}/>
+          {signature&&signature.trim()!==user.trim()&&<p role="status">Enter your name as shown above.</p>}
+          <label className="af-choice"><input type="checkbox" checked={received} disabled={busy} onChange={e=>tick(e.target.checked)}/>
+            <span className="af-copy"><strong>I received this equipment</strong><small>{c.quantity} × {c.tag}{c.dueDate?" · Return by "+due:""}</small></span>
+          </label>
+          <div className="ws-row">
+            <Button primary disabled={!valid||busy} onClick={()=>respond("accepted")}>Accept handover</Button>
+            <Button disabled={busy} onClick={()=>go("check")}>Back</Button>
+          </div>
+        </>:issue?<><h2>What went wrong?</h2>
+          <p>{c.itemName} · {c.tag}</p>
+          <Field label="Receipt note" required maxLength={500} value={note} disabled={busy} onChange={e=>change(e.target.value)}/>
+          <div className="ws-row">
+            <Confirm title="Dispute receipt" disabled={busy||!note.trim()} accept={()=>respond("declined")}>
+              <p>Tell staff about this problem? The equipment stays on loan until staff resolve it.</p>
+            </Confirm>
+            <Button disabled={busy} onClick={()=>go("check")}>Back</Button>
+          </div>
+        </>:<><h2>Check what you received</h2>
+          <dl>
+            <div><dt>Equipment</dt><dd>{c.itemName}</dd></div>
+            <div><dt>Asset tag</dt><dd>{c.tag}</dd></div>
+            {c.quantity!==1&&<div><dt>Quantity</dt><dd>{c.quantity}</dd></div>}
+            {c.included&&<div><dt>Includes</dt><dd>{c.included}</dd></div>}
+            <div><dt>Return by</dt><dd>{due}</dd></div>
+          </dl>
+          <div className="af-responsibility"><Glyph name="info"/><div><strong>Your responsibility</strong><p>Check {c.quantity===1?"the item":c.quantity===2?"both items":`all ${c.quantity} items`}{c.included?" and accessories":""} before you confirm receipt.</p></div></div>
+          <div className="ws-row">
+            <Button primary onClick={()=>go("sign")}>Confirm details</Button>
+            <Button onClick={()=>go("problem")}>Report a problem</Button>
+          </div>
+        </>}
+        {feedback}
+      </section>
+      <aside className="af-panel"><Glyph name={signed?"clipboard":"info"}/><h2>{signed?"What happens next":"Good to know"}</h2>
+        <p>{signed?"Keep this reference for the return. Sign out on shared computers.":issue?
+          "Staff must record the return or recovery before the equipment becomes available.":
+          signing?"Your acknowledgement records your account, the name you enter and the time. Staff can see it on the receipt.":
+          "If the equipment or accessories differ from this list, report the difference before accepting."}</p>
+        <div className="af-receipt-links">
+          <button type="button" disabled={busy} className="af-text af-wide" onClick={help}>Help centre</button>
+          {!signed&&<button type="button" className="af-text" disabled={busy} onClick={close}>Back to my loans</button>}
+        </div>
+      </aside>
+    </div>
+  </div>;
+}
+
+export function SharedCustody({personal,staff,receive,review}:{review:(id:string)=>void;personal:PersonalLoan[];staff:Checkout[];receive:(id:string)=>void}){
+  return <>
+    {!!personal.length && <Card title="My handovers">
+      <ul className="ws-stack" data-testid="personal-loans">
+        {personal.map(c=><li className="ws-stack" key={c.id} id={"handover-"+c.id} tabIndex={-1}><Receipt loan={c} personal/>
+            {c.acceptance==="pending"&&c.status==="active"&&<div><Button primary onClick={()=>review(c.id)}>Review handover</Button></div>}
+          </li>)}
+      </ul>
+    </Card>}
+    {!!staff.length && <Card title="Handovers and returns">
+      <ul className="ws-stack" data-testid="custody">
+        {staff.map(c=><li key={c.id} className="ws-stack">
+          <Receipt loan={c}/>
+          <p>Recipient · {c.recipient}{c.purpose?" · "+c.purpose:""}</p>
+          {c.returns.map((r,i)=><p key={i}>{r.reason} · {r.quantity} · {formatDateTime(r.returnedAt)} · {r.receivedBy} · {r.note}</p>)}
+          {c.status==="active"&&<Button onClick={()=>receive(c.id)}>Record return</Button>}
+        </li>)}
+      </ul>
+    </Card>}
+  </>;
 }

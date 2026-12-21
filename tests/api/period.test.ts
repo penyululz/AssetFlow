@@ -5,7 +5,7 @@ import { periodFacts, periodToExcel, periodToPdf } from "@/lib/server/export-per
 import { buildPeriodReport } from "@/lib/server/period";
 import { buildWeekReport } from "@/lib/server/reports";
 import type { Actor } from "@/lib/server/auth";
-import { addLab, addUser, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, formerStaff, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 let t: TestDb;
@@ -56,8 +56,9 @@ beforeAll(async () => {
   t = await openTestDb("lr3_period");
   await itemsExistSince(t, "2026-01-01");
   lab = (await addLab(t, "Electronics")).lab.id;
-  tech = await addUser(t, "technician", "Period Tech", [lab]);
-  approver = await addUser(t, "approver", "Period Approver");
+  // the history below was recorded before the upgrade by a staff account
+  tech = await formerStaff(t, "Period Tech");
+  approver = t.admin;
   bench = (await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Bench supply", tracking: "group", quantity: 10 })).item.id;
   scope = (await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Oscilloscope", tracking: "individual" })).item.id;
 
@@ -139,7 +140,7 @@ describe("weeks and equipment in a period", () => {
     const report = await september();
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((await periodToExcel(report)) as unknown as ArrayBuffer);
-    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Weeks", "Equipment", "Issues", "Work orders"]);
+    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Weeks", "Assets", "Issues", "Work orders"]);
     const summary = Object.fromEntries(book.getWorksheet("Summary")!.getSheetValues().slice(1).map((row) => [(row as unknown[])[1], (row as unknown[])[2]]));
     expect(summary["Issues: open at the end"]).toBe(report.issues.closing);
     expect(summary["Work orders: overdue at the end"]).toBe(1);
@@ -160,9 +161,7 @@ describe("weeks and equipment in a period", () => {
     expect(empty.issues).toMatchObject({ opening: 0, closing: 0, balanced: true });
   });
 
-  test("the period is validated and a technician outside the lab is refused", async () => {
-    const outsider = await addUser(t, "technician", "Period Outsider", [(await addLab(t, "Elsewhere")).lab.id]);
-    await expect(buildPeriodReport(t.db, outsider, lab, "2026-09-01", "2026-09-30")).rejects.toMatchObject({ status: 403 });
+  test("the period is validated", async () => {
     const bad = await buildPeriodReport(t.db, approver, lab, "2026-09-30", "2026-09-01").catch((error: AppError) => error);
     expect((bad as AppError).issues[0]?.path).toBe("to");
     await expect(buildPeriodReport(t.db, approver, lab, "2025-01-01", "2026-09-01")).rejects.toMatchObject({ status: 400 });

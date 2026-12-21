@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { getWeek } from "@/lib/server/inspections";
 import { buildWeekReport, type WeekReport } from "@/lib/server/reports";
-import { addLab, failure, addUser, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string } };
 const W1 = "2026-10-02";
@@ -18,14 +18,14 @@ beforeAll(async () => {
   t = await openTestDb("lr3_carry");
   await itemsExistSince(t, "2026-01-01"); // these tests record earlier weeks, so the equipment has to have existed then
   for (const row of (await t.owner.query("select seed_key, id from ref_options where seed_key is not null")).rows) opt[row.seed_key] = row.id;
-  approver = await addUser(t, "approver", "Carry Approver");
+  tech = t.admin;
+  approver = t.admin;
 });
 afterAll(async () => t.close());
 
 
 async function site(name: string) {
   const { lab } = await addLab(t, name);
-  tech = await addUser(t, "technician", `${name} Tech`, [lab.id]);
   return lab.id;
 }
 const open = async (labId: string, week: string) => (await mutate<{ inspection: { id: string } }>(t.db, t.admin, "inspection.open", { labId, weekEnding: week })).inspection.id;
@@ -64,7 +64,7 @@ describe("an item nobody touched carries over its last result when the week is s
     const preview = await report(labId, W2);
     expect(preview.blockers.filter((gap) => gap.step === 1)).toEqual([]);
     const row = preview.rows.find((entry) => entry.item.id === pc.item.id)!;
-    expect(row.current).toMatchObject({ autoCarried: true, carried: true, checkedBy: `Carry Lab Tech`, checkedAt: (await getWeek(t.db, t.admin, labId, W1)).rows.find((entry) => entry.item.id === pc.item.id)!.current!.checkedAt });
+    expect(row.current).toMatchObject({ autoCarried: true, carried: true, checkedBy: "Local workspace", checkedAt: (await getWeek(t.db, t.admin, labId, W1)).rows.find((entry) => entry.item.id === pc.item.id)!.current!.checkedAt });
     expect(row.current!.groups[0]).toMatchObject({ condition: "needs_repair", note: "Fan noise" });
     expect(preview.availability).toMatchObject({ checkedUnits: 0, carriedUnits: 2, unknownUnits: 0, workingUnits: 1, percent: 50 });
     expect(preview.totals).toMatchObject({ working: 1, needsRepair: 1 });
@@ -74,7 +74,7 @@ describe("an item nobody touched carries over its last result when the week is s
     await submit(labId, W2, w2);
     // Stored as previewed, and copied into the week with the date and person of the check it came from.
     const kept = (await stored(w2)).rows.find((entry) => entry.item.id === pc.item.id)!;
-    expect(kept.current).toMatchObject({ autoCarried: true, checkedBy: "Carry Lab Tech" });
+    expect(kept.current).toMatchObject({ autoCarried: true, checkedBy: "Local workspace" });
     const copied = await live(w2, pc.item.id);
     expect(copied).toHaveLength(1);
     expect(copied[0]).toMatchObject({ condition: "needs_repair", note: "Fan noise", auto_carried: true, checked_by: tech.id });
@@ -111,7 +111,7 @@ describe("an item nobody touched carries over its last result when the week is s
     const w2 = await open(labId, W2);
     await mutate(t.db, t.admin, "inspection.confirmUnchanged", { inspectionId: w2, itemIds: [pc.item.id] });
     const row = (await report(labId, W2)).rows[0]!;
-    expect(row.current).toMatchObject({ carried: true, autoCarried: false, checkedBy: "Aisyah Admin" });
+    expect(row.current).toMatchObject({ carried: true, autoCarried: false, checkedBy: "Local workspace" });
     expect((await report(labId, W2)).availability).toMatchObject({ checkedUnits: 1, carriedUnits: 0 });
   });
 

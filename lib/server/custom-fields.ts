@@ -1,6 +1,6 @@
 /**
  * Custom fields: extra things recorded for every item of a product type, category or group
- * (a projector's lamp hours, a PC's operating system). An administrator defines them; a field defined
+ * (a projector's lamp hours, a PC's operating system). The operator defines them; a field defined
  * on a group or a category applies to everything classified beneath it.
  *
  * An item's answers are kept on the item, keyed by field ID. An answer to a field that no longer applies
@@ -8,13 +8,12 @@
  */
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
-import { requireAdministrator } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict, notFound, pgCode, validation, type Issue } from "./errors";
 import { isUuid } from "./query-helpers";
 
-export const FIELD_KINDS = ["text", "number", "date", "yes_no", "choice"] as const;
+export const FIELD_KINDS = ["text", "number", "whole", "date", "yes_no", "choice"] as const;
 export type FieldKind = (typeof FIELD_KINDS)[number];
 const LEVELS = ["product_group", "product_category", "product_type"];
 
@@ -74,6 +73,8 @@ function clean(field: CustomField, raw: unknown): { value: string | null; proble
   const text = typeof raw === "string" ? raw.trim() : typeof raw === "number" || typeof raw === "boolean" ? String(raw) : "";
   if (!text) return { value: null };
   switch (field.kind) {
+    case "whole":
+      return /^\d{1,500}$/.test(text) ? { value: text } : { value: null, problem: "Enter a whole number of zero or more, up to 500 digits." };
     case "number":
       return /^-?\d+(\.\d+)?$/.test(text) ? { value: text } : { value: null, problem: "Enter a number." };
     case "date":
@@ -94,8 +95,8 @@ function clean(field: CustomField, raw: unknown): { value: string | null; proble
  */
 export async function resolveCustom(tx: Tx, productTypeId: string | null, sent: Record<string, unknown> | undefined, stored: Record<string, string> | null): Promise<Record<string, string> | null> {
   if (sent === undefined) return stored;
-  // The definitions are held (in a fixed order) until this item is written, and read again once held: an
-  // administrator cannot take an answer off a list between this check and the item being saved with it.
+  // The definitions are held (in a fixed order) until this item is written, and read again once held: a
+  // change to the lists cannot take an answer away between this check and the item being saved with it.
   const fields = await fieldsFor(tx, productTypeId, true);
   const next: Record<string, string> = { ...(stored ?? {}) };
   const issues: Issue[] = [];
@@ -153,7 +154,6 @@ export function parseCustomFieldCreate(payload: unknown): FieldCreateInput {
   return { scopeId: source.scopeId as string, ...body };
 }
 export async function runCustomFieldCreate(tx: Tx, actor: Actor, input: FieldCreateInput) {
-  requireAdministrator(actor, "define custom fields");
   const scope = rows<{ field: string; archived: boolean }>(await tx.execute(sql`select field, archived_at is not null as archived from ref_options where id = ${input.scopeId}`))[0];
   if (!scope || !LEVELS.includes(scope.field) || scope.archived) throw validation([{ path: "scopeId", message: "Choose the product group, category or type it is for." }]);
   try {
@@ -189,7 +189,6 @@ async function lock(tx: Tx, id: string, expectedVersion: number) {
   return found;
 }
 export async function runCustomFieldUpdate(tx: Tx, actor: Actor, input: FieldUpdateInput) {
-  requireAdministrator(actor, "change custom fields");
   const current = await lock(tx, input.id, input.expectedVersion);
   let choices: string[] | null = null;
   if (current.kind === "choice") {
@@ -220,7 +219,6 @@ export function parseCustomFieldRef(payload: unknown): FieldRef {
 }
 /** Stops a field being asked for. The answers already recorded stay on their items and come back if it is restored. */
 export async function runCustomFieldArchive(tx: Tx, actor: Actor, input: FieldRef) {
-  requireAdministrator(actor, "archive custom fields");
   const current = await lock(tx, input.id, input.expectedVersion);
   await tx.execute(sql`update custom_fields set archived_at = ${current.archived ? sql`null` : sql`now()`} where id = ${input.id}`).catch((error: unknown) => {
     if (pgCode(error).code === "23505") throw validation([{ path: "id", message: "Another field with the same name is in use there now. Rename one of them first." }]);

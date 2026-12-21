@@ -33,10 +33,7 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
   const canWrite = shell.summary.canAddItems;
   const [issues, setIssues] = useState<TrackedIssue[] | null>(null);
   const [orders, setOrders] = useState<WorkOrder[] | null>(null);
-  // The tickets each issue and work order is linked to, by its ID. A ticket never changes the work, or the reverse.
-  const [linked, setLinked] = useState<TicketRefs>({});
   const [summary, setSummary] = useState<IssueSummary | null>(null);
-  const [owners, setOwners] = useState<{ id: string; name: string }[]>([]);
   const [lists, setLists] = useState<Lists | null>(null);
   const [filter, setFilter] = useState({ lab: "", priority: "", status: "", open: true });
   // Which form is open is kept with its contents, so leaving this page and coming back shows the unsaved form again.
@@ -54,14 +51,12 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
   const load = useCallback(async () => {
     try {
       const [a, b] = await Promise.all([
-        read<{ issues: TrackedIssue[]; nextCursor: string | null; summary: IssueSummary; tickets?: TicketRefs }>(issuesUrl),
-        read<{ workOrders: WorkOrder[]; nextCursor: string | null; owners: { id: string; name: string }[]; tickets?: TicketRefs }>(ordersUrl),
+        read<{ issues: TrackedIssue[]; nextCursor: string | null; summary: IssueSummary }>(issuesUrl),
+        read<{ workOrders: WorkOrder[]; nextCursor: string | null }>(ordersUrl),
       ]);
-      setLinked({ ...a.tickets, ...b.tickets });
       setIssues(a.issues);
       setSummary(a.summary);
       setOrders(b.workOrders);
-      setOwners(b.owners);
       setMore({ issues: a.nextCursor, orders: b.nextCursor });
       setLoadError(null);
     } catch (error) {
@@ -78,13 +73,11 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
   async function showMore(which: "issues" | "orders") {
     try {
       if (which === "issues" && more.issues) {
-        const next = await read<{ issues: TrackedIssue[]; nextCursor: string | null; tickets?: TicketRefs }>(`${issuesUrl}&after=${encodeURIComponent(more.issues)}`);
-        setLinked((current) => ({ ...current, ...next.tickets }));
+        const next = await read<{ issues: TrackedIssue[]; nextCursor: string | null }>(`${issuesUrl}&after=${encodeURIComponent(more.issues)}`);
         setIssues((current) => [...(current ?? []), ...next.issues]);
         setMore((current) => ({ ...current, issues: next.nextCursor }));
       } else if (which === "orders" && more.orders) {
-        const next = await read<{ workOrders: WorkOrder[]; nextCursor: string | null; tickets?: TicketRefs }>(`${ordersUrl}&after=${encodeURIComponent(more.orders)}`);
-        setLinked((current) => ({ ...current, ...next.tickets }));
+        const next = await read<{ workOrders: WorkOrder[]; nextCursor: string | null }>(`${ordersUrl}&after=${encodeURIComponent(more.orders)}`);
         setOrders((current) => [...(current ?? []), ...next.workOrders]);
         setMore((current) => ({ ...current, orders: next.nextCursor }));
       }
@@ -208,11 +201,11 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
           )}
         </div>
         {open?.kind === "order" && item && lists && (
-          <OrderForm item={item} lists={lists} owners={owners} issues={(issues ?? []).filter((issue) => issue.status === "open")} issueId={open.issueId} onCancel={() => setOpen(null)} onStale={load} onSaved={(order) => done(`Created ${order.ref}.`)} />
+          <OrderForm item={item} lists={lists} issues={(issues ?? []).filter((issue) => issue.status === "open")} issueId={open.issueId} onCancel={() => setOpen(null)} onStale={load} onSaved={(order) => done(`Created ${order.ref}.`)} />
         )}
         {orders === null ? (
           <div className="skeleton" role="status" aria-busy="true" aria-label="Loading work orders" />
-        ) : orders.length === 0 ? (
+        ) : loadError && orders.length === 0 ? null : orders.length === 0 ? (
           <p className="muted">{item ? "No work orders for this item." : "No work orders match."}</p>
         ) : (
           <ul className="work-list" data-testid="work-orders">
@@ -224,7 +217,6 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
                 <li key={order.id} className="card stack" data-ref={order.ref}>
                   <div className="transfer-head">
                     <span className="tag plain">{order.ref}</span>
-                  <LinkedTickets refs={linked[order.id]} />
                     <strong>{order.title}</strong>
                     <span className="status-chip" data-tone={PRIORITY_TONE[order.priority] ?? "muted"}>
                       {order.priority} priority
@@ -303,7 +295,7 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
         {open?.kind === "issue" && item && lists && <IssueForm item={item} lists={lists} onCancel={() => setOpen(null)} onStale={load} onSaved={(issue) => done(`Recorded ${issue.ref}.`)} />}
         {issues === null ? (
           <div className="skeleton" role="status" aria-busy="true" aria-label="Loading issues" />
-        ) : issues.length === 0 ? (
+        ) : loadError && issues.length === 0 ? null : issues.length === 0 ? (
           <p className="muted">{item ? "No issues recorded for this item." : "No issues match."}</p>
         ) : (
           <ul className="work-list" data-testid="issues">
@@ -311,7 +303,6 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
               <li key={issue.id} className="card stack" data-ref={issue.ref}>
                 <div className="transfer-head">
                   <span className="tag plain">{issue.ref}</span>
-                  <LinkedTickets refs={linked[issue.id]} />
                   <strong>{issue.summary}</strong>
                   <span className="status-chip" data-tone={issue.status === "open" ? "warn" : "good"}>
                     <Icon name={issue.status === "open" ? "warning" : "check"} size={16} /> {issue.status === "open" ? "Open" : "Resolved"}
@@ -348,7 +339,7 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
                     <div className="actions">
                       {issue.status === "open" ? (
                         <button type="button" className="button small" onClick={() => setOpen({ kind: "resolve", id: issue.id })} aria-label={`Record a resolution for ${issue.ref}`}>
-                          <Icon name="check" size={16} /> Record resolution
+                          <Icon name="check" size={16} /> Record a resolution
                         </button>
                       ) : (
                         <button type="button" className="button small" onClick={() => setOpen({ kind: "reopenIssue", id: issue.id })} aria-label={`Reopen ${issue.ref}`}>
@@ -357,7 +348,7 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
                       )}
                       {item && issue.status === "open" && lists && (
                         <button type="button" className="button small" onClick={() => setOpen({ kind: "order", issueId: issue.id })} aria-label={`Create a work order for ${issue.ref}`}>
-                          <Icon name="wrench" size={16} /> Create work order
+                          <Icon name="wrench" size={16} /> Create a work order
                         </button>
                       )}
                     </div>
@@ -483,7 +474,7 @@ function IssueForm({ item, lists, onCancel, onSaved, onStale }: { item: Target; 
   );
 }
 
-function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, onStale }: { item: Target; lists: Lists; owners: { id: string; name: string }[]; issues: TrackedIssue[]; issueId?: string; onCancel: () => void; onSaved: (order: WorkOrder) => void; onStale: () => void }) {
+function OrderForm({ item, lists, issues, issueId, onCancel, onSaved, onStale }: { item: Target; lists: Lists; issues: TrackedIssue[]; issueId?: string; onCancel: () => void; onSaved: (order: WorkOrder) => void; onStale: () => void }) {
   const key = `actions:order:${item.id}`;
   const { busy, problem, save, abandon, userId } = useSave(key);
   const kept = useKept(userId, key, {
@@ -524,19 +515,6 @@ function OrderForm({ item, lists, owners, issues, issueId, onCancel, onSaved, on
             {lists.priorities.map((option) => (
               <option key={option.id} value={option.id}>
                 {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label className="label" htmlFor="order-owner">
-            Owner
-          </label>
-          <select id="order-owner" value={form.ownerId} onChange={(event) => setForm({ ...form, ownerId: event.target.value })}>
-            <option value="">Not assigned yet</option>
-            {owners.map((owner) => (
-              <option key={owner.id} value={owner.id}>
-                {owner.name}
               </option>
             ))}
           </select>
@@ -734,22 +712,5 @@ function ReasonForm({ title, label, action, id, version, button, onCancel, onSav
         </button>
       </div>
     </form>
-  );
-}
-
-type TicketRefs = Record<string, { id: string; ref: string }[]>;
-
-/** The tickets this issue or work order is linked to: the way back to the conversation about it. */
-function LinkedTickets({ refs }: { refs?: { id: string; ref: string }[] }) {
-  if (!refs?.length) return null;
-  return (
-    <span className="carried" data-testid="linked-tickets">
-      <span className="muted">{refs.length === 1 ? "Ticket" : "Tickets"}</span>
-      {refs.map((ticket) => (
-        <Link key={ticket.id} href={`/tickets/${ticket.id}`}>
-          {ticket.ref}
-        </Link>
-      ))}
-    </span>
   );
 }

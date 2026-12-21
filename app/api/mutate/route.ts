@@ -1,12 +1,17 @@
-import { readJson, memberRoute } from "@/lib/server/http";
+import { readJson, route } from "@/lib/server/http";
+import { edition } from "@/lib/edition/server";
 import { kick } from "@/lib/server/jobs";
 import { executeMutation } from "@/lib/server/mutations";
 
-/** The single write endpoint. Body: { action, requestId, payload }. */
+/**
+ * The single write endpoint. Body: { action, requestId, payload }. It needs a session only: each kind of save declares
+ * its own permission and site, checked inside the save (lib/server/mutations.ts).
+ */
 export async function POST(request: Request) {
-  return memberRoute(request, async ({ db, actor }) => {
+  return route(request, "session", async ({ db, principal }) => {
     const body = await readJson(request);
-    const result = await executeMutation(db, actor, {
+    edition.checkSave(principal, body);
+    const result = await executeMutation(db, principal, {
       action: body.action as string,
       requestId: body.requestId as string,
       payload: body.payload,

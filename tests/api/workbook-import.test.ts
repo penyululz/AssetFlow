@@ -11,11 +11,10 @@ import "@/lib/server/job-kinds";
 import { getJob, kick, type Job } from "@/lib/server/jobs";
 import { readWorkbook } from "@/lib/server/workbook";
 import type { ImportResult, WorkbookPreview } from "@/lib/server/workbook-import";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 let lab: string;
-let tech: Actor;
 let dir: string;
 let fileId: string;
 
@@ -84,7 +83,6 @@ beforeAll(async () => {
   t = await openTestDb("lr3_workbook");
   lab = (await addLab(t, "Network Lab")).lab.id;
   await t.owner.query("update labs set code = 'ROOM-B' where id = $1", [lab]);
-  tech = await addUser(t, "technician", "Import Tech", [lab]);
   // The lab already has a record of the server rack, made today: it does not go back to September.
   await mutate(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Server rack", tracking: "individual" });
   fileId = (await storeFile(t.db, t.admin, { name: "weekly lab report.xlsx", bytes: await workbook(WEEKS), purpose: "import" })).id;
@@ -113,8 +111,7 @@ test("reading a workbook lists what it holds and every row that cannot be used, 
   await expect(readWorkbook(Buffer.from("not a workbook"))).rejects.toThrow();
 });
 
-test("only an administrator imports; the first job only reads", async () => {
-  expect((await failure(startJob("workbook.read", { fileId }, tech))).status).toBe(403);
+test("the first job only reads", async () => {
   const { job, result } = await runJob<WorkbookPreview>("workbook.read", { fileId });
   expect(job).toMatchObject({ status: "done", message: "Read 3 weekly tabs and 4 items. Nothing has been imported yet." });
   expect(result.rooms).toEqual([{ room: "ROOM-A", items: 1, suggestedLabId: null }, { room: "ROOM-B", items: 3, suggestedLabId: lab }]);
@@ -131,9 +128,8 @@ test("the import needs a lab for a room and a Friday for each tab", async () => 
   expect((await ask({ rooms: {}, weeks: {} })).issues[0]?.path).toBe("rooms");
   expect((await ask({ rooms: { "ROOM-B": lab }, weeks: { "WEEK 2026-10-02": "2026-02-10" } })).issues[0]?.message).toContain("end on a Friday");
   expect((await ask({ rooms: { "ROOM-B": lab }, weeks: { "WEEK 2026-09-18": "2026-09-18", "WEEK 2026-09-25": "2026-09-18" } })).issues[0]?.message).toContain("same week");
-  expect((await ask({ rooms: { "ROOM-B": lab, "ROOM-A": lab }, weeks: {} })).issues[0]?.message).toContain("different lab");
+  expect((await ask({ rooms: { "ROOM-B": lab, "ROOM-A": lab }, weeks: {} })).issues[0]?.message).toContain("different site");
   expect((await ask({ rooms: { "ROOM-B": lab }, weeks: { "WEEK 2026-09-18": "2099-01-02" } })).issues[0]?.message).toContain("not started");
-  expect((await failure(startJob("workbook.import", { fileId, rooms: { "ROOM-B": lab }, weeks: {} }, tech))).status).toBe(403);
 });
 
 test("importing makes the missing records, records each week as a draft, skips what it cannot use and says why", async () => {

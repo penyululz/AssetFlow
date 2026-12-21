@@ -2,16 +2,16 @@ import { timeZone } from "@/lib/domain/zone";
 import { sql, type SQL } from "drizzle-orm";
 import { isDate, isFriday, weekLabel } from "@/lib/domain/weeks";
 import type { Kind } from "@/lib/domain/tags";
-import type { LabRef } from "./access";
+import type { LabRef } from "./labs";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound, validation } from "./errors";
-import { requireLabRead } from "./inventory";
 
-export const PRESENCES = ["present", "missing", "loaned", "under_repair"] as const;
-export const CONDITIONS = ["working", "needs_repair", "not_working", "incomplete", "not_tested"] as const;
-export type Presence = (typeof PRESENCES)[number];
-export type Condition = (typeof CONDITIONS)[number];
+import { CONDITIONS, PRESENCES, type Condition, type Presence } from "@/lib/domain/condition";
+
+// The values live in the domain module so pure rules can use them; they are re-exported for existing imports.
+export { CONDITIONS, PRESENCES };
+export type { Condition, Presence };
 
 export type ObservedGroup = { id: string; quantity: number; presence: Presence; condition: Condition; note: string | null };
 
@@ -28,11 +28,26 @@ export type WeekRow = {
   /**
    * The most recent earlier result, shown for reference. It does not count as checked this week.
    * The group ids identify exactly what was shown, and are sent back when it is confirmed as unchanged.
+   * `canConfirm` is true only for a result that accounts for every unit, that no assessment is newer than
+   * (`newerAssessment`), and whose On loan units are the number checked out now (`loanChanged`).
+   * `complete` says whether it accounts for every unit: such a result is carried over if nobody checks the item.
+   * The last three are absent in reports stored earlier.
    */
-  previous: { weekEnding: string; checkedAt: string; checkedBy: string; groups: ObservedGroup[]; canConfirm: boolean } | null;
+  previous: {
+    weekEnding: string;
+    checkedAt: string;
+    checkedBy: string;
+    groups: ObservedGroup[];
+    canConfirm: boolean;
+    complete?: boolean;
+    newerAssessment?: { ref: string; at: string } | null;
+    loanChanged?: boolean;
+  } | null;
   uncheckedQuantity: number;
   /** Units recorded this week beyond what the record held on the report date. */
   overQuantity: number;
+  /** Units of this item that are checked out now. The weekly check starts from it and warns when a result disagrees. */
+  checkedOut: number;
   /** How many times this item's result has been recorded this week. Sent back with a change, so a stale screen cannot overwrite a newer result. */
   revision: number;
   /** Set when the item was checked this week but was not on this lab's list on the report date, saying why. It is listed but not counted. */
@@ -88,7 +103,6 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
   if (!isDate(weekEnding) || !isFriday(weekEnding)) throw validation([{ path: "weekEnding", message: "Reporting weeks end on a Friday." }]);
   const lab = rows<LabRef>(await db.execute(sql`select id, code, name from labs where id = ${labId}`))[0];
   if (!lab) throw notFound("That site no longer exists.");
-  await requireLabRead(db, actor, labId);
 
   // Fixed once, so every query below looks at the same moment.
   const rosterAt = rows<{ at: string }>(await db.execute(sql`select to_char(${rosterMoment(weekEnding)} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at`))[0]!.at;
@@ -101,7 +115,7 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
     await db.execute(sql`
       select i.id, i.tag, n.name, h.kind, h.tracking, h.quantity, i.model, i.location,
         (h.assumed and ${moment} < h.recorded_at) as assumed,
-        case when i.lab_id <> h.lab_id then 'has since moved to another lab' when i.archived_at is not null then 'has since been archived'
+        case when i.lab_id <> h.lab_id then 'has since moved to another site' when i.archived_at is not null then 'has since been archived'
              when i.lifecycle <> 'active' then 'has since been marked ' || i.lifecycle
              when i.quantity <> h.quantity then 'now holds ' || i.quantity || ' (it held ' || h.quantity || ' then)' end as since
       from item_state_history h join items i on i.id = h.item_id join item_names n on n.id = i.name_id
@@ -127,23 +141,46 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
     ? rows<WeekRow["item"] & { reason: string }>(
         await db.execute(sql`
           select i.id, i.tag, n.name, i.kind, i.tracking, i.quantity, i.model, i.location,
-            case when i.lab_id <> ${labId} then 'has moved to another lab' when i.archived_at is not null then 'has been archived'
-                 when i.lifecycle <> 'active' then 'has been marked ' || i.lifecycle else 'was not on this lab''s list on the report date' end as reason
+            case when i.lab_id <> ${labId} then 'has moved to another site' when i.archived_at is not null then 'has been archived'
+                 when i.lifecycle <> 'active' then 'has been marked ' || i.lifecycle else 'was not on this site''s list on the report date' end as reason
           from items i join item_names n on n.id = i.name_id where i.id in ${uuidList(departedIds)} order by i.tag`),
       )
     : [];
   // For each item on the list, the entries of the most recent earlier week in which it was actually recorded.
+  const previousWhere = sql`o.superseded_at is null and ins.week_ending < ${weekEnding} and o.item_id in ${uuidList(items.map((item) => item.id))}
+            and ins.week_ending = (
+              select max(i2.week_ending) from observations o2 join inspections i2 on i2.id = o2.inspection_id
+              where o2.item_id = o.item_id and o2.superseded_at is null and i2.week_ending < ${weekEnding})`;
   const previous = items.length
     ? rows<ObservationRow>(
         await db.execute(sql`
           select ${observationColumns}
-          where o.superseded_at is null and ins.week_ending < ${weekEnding} and o.item_id in ${uuidList(items.map((item) => item.id))}
-            and ins.week_ending = (
-              select max(i2.week_ending) from observations o2 join inspections i2 on i2.id = o2.inspection_id
-              where o2.item_id = o.item_id and o2.superseded_at is null and i2.week_ending < ${weekEnding})
+          where ${previousWhere}
           order by o.created_at, (o.presence <> 'present'), (o.condition <> 'working'), o.quantity desc, o.id`),
       )
     : [];
+  // An assessment made after that earlier result: confirming the result unchanged would quietly undo it.
+  const newer = new Map(
+    items.length
+      ? rows<{ itemId: string; ref: string; at: string }>(
+          await db.execute(sql`
+            select p.item_id as "itemId", 'A-' || a.number as ref, to_char(a.assessed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at
+            from (select o.item_id, max(o.checked_at) as at from observations o join inspections ins on ins.id = o.inspection_id where ${previousWhere} group by o.item_id) p
+            join lateral (
+              select x.number, x.assessed_at from assessments x where x.item_id = p.item_id and x.superseded_at is null
+              order by x.assessed_at desc, x.created_at desc, x.id desc limit 1
+            ) a on a.assessed_at > p.at`),
+        ).map(({ itemId, ...found }) => [itemId, found])
+      : [],
+  );
+
+  const out = new Map(
+    items.length
+      ? rows<{ itemId: string; n: number }>(
+          await db.execute(sql`select item_id as "itemId", sum(quantity - returned_quantity)::int as n from checkouts where status = 'active' and item_id in ${uuidList(items.map((item) => item.id))} group by item_id`),
+        ).map((entry) => [entry.itemId, entry.n])
+      : [],
+  );
 
   const totals: WeekView["totals"] = { working: 0, needsRepair: 0, notWorking: 0, incomplete: 0, notTested: 0, present: 0, missing: 0, loaned: 0, underRepair: 0 };
   const conditionKey = { working: "working", needs_repair: "needsRepair", not_working: "notWorking", incomplete: "incomplete", not_tested: "notTested" } as const;
@@ -170,6 +207,12 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
       totals[conditionKey[entry.condition]] += entry.quantity;
       totals[presenceKey[entry.presence]] += entry.quantity;
     }
+    const checkedOut = out.get(item.id) ?? 0;
+    // Only a complete earlier result can be confirmed: its groups must still account for every unit. Nor can one
+    // that a newer assessment has overtaken, or one whose On loan units are no longer the number checked out.
+    const complete = before.reduce((sum, entry) => sum + entry.quantity, 0) === item.quantity;
+    const newerAssessment = newer.get(item.id) ?? null;
+    const loanChanged = before.filter((entry) => entry.presence === "loaned").reduce((sum, entry) => sum + entry.quantity, 0) !== checkedOut;
     return {
       item,
       current: now.length ? asCurrent(now) : null,
@@ -179,12 +222,15 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
             checkedAt: latest(before),
             checkedBy: before.at(-1)!.checkedBy,
             groups: before.map(group),
-            // Only a complete earlier result can be confirmed: its groups must still account for every unit.
-            canConfirm: before.reduce((sum, entry) => sum + entry.quantity, 0) === item.quantity,
+            canConfirm: complete && !newerAssessment && !loanChanged,
+            complete,
+            newerAssessment,
+            loanChanged,
           }
         : null,
       uncheckedQuantity: item.quantity - seen,
       overQuantity: Math.max(0, recorded - item.quantity),
+      checkedOut,
       revision: revisions.get(item.id) ?? 0,
       departed: null,
       since,
@@ -199,6 +245,7 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
       previous: null,
       uncheckedQuantity: 0,
       overQuantity: 0,
+      checkedOut: 0,
       revision: revisions.get(item.id) ?? 0,
       departed: reason,
       since: null,

@@ -2,12 +2,20 @@ import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { knownParts, type PartKey } from "@/lib/domain/parts";
 import { DEFAULT_TIME_ZONE, isTimeZone, setTimeZone } from "@/lib/domain/zone";
-import { requireAdministrator } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 import { validation, type Issue } from "./errors";
 
+type LoanReminders = {days:number;contact:"issuer"|"site"};
+
+function isReminder(value:unknown):value is LoanReminders {
+  const rule=value as Partial<LoanReminders>|null;
+  return typeof rule?.days==="number" && Number.isInteger(rule.days) && rule.days>=0 && rule.days<=365 &&
+    (rule.contact==="issuer" || rule.contact==="site");
+}
+
 export type Settings = {
+  loanReminders?: LoanReminders;
   organisationName: string;
   /** A licence is flagged this many days before it expires. */
   licenceWarningDays: number;
@@ -15,7 +23,7 @@ export type Settings = {
   defaultCurrency: string;
   /** How many days after it is handed out a checkout is due back, offered as the starting value. Null: no date is suggested. */
   checkoutDueDays: number | null;
-  /** Dates and weeks are counted in this time zone. Set by an administrator; Malaysia time until then. */
+  /** Dates and weeks are counted in this time zone. Set under Settings; Malaysia time until then. */
   timeZone: string;
   /** Parts of the app this organisation does not use, left out of the menu. Their records are kept. */
   hiddenParts: PartKey[];
@@ -29,6 +37,7 @@ export async function getSettings(tx: Tx): Promise<Settings> {
   const organisation = rows<{ name: string }>(await tx.execute(sql`select name from organisation order by created_at limit 1`))[0];
   const whole = (value: unknown, low: number, high: number) => (Number.isInteger(value) && (value as number) >= low && (value as number) <= high ? (value as number) : null);
   return {
+    ...(isReminder(stored.loanReminders)?{loanReminders:stored.loanReminders}:{}),
     organisationName: organisation?.name ?? "",
     licenceWarningDays: whole(stored.licenceWarningDays, 1, 365) ?? DEFAULT_SETTINGS.licenceWarningDays,
     defaultCurrency: typeof stored.defaultCurrency === "string" && /^[A-Z]{3}$/.test(stored.defaultCurrency) ? stored.defaultCurrency : DEFAULT_SETTINGS.defaultCurrency,
@@ -50,7 +59,7 @@ export function loadTimeZone(db: Db): Promise<void> {
   return zoneLoaded;
 }
 
-export type SettingsInput = { organisationName: string; licenceWarningDays: number; defaultCurrency: string; checkoutDueDays: number | null; hiddenParts?: PartKey[]; timeZone?: string };
+export type SettingsInput = { loanReminders?: LoanReminders; organisationName: string; licenceWarningDays: number; defaultCurrency: string; checkoutDueDays: number | null; hiddenParts?: PartKey[]; timeZone?: string };
 
 export function parseSettings(payload: unknown): SettingsInput {
   const source = (payload ?? {}) as Record<string, unknown>;
@@ -66,8 +75,11 @@ export function parseSettings(payload: unknown): SettingsInput {
     issues.push({ path: "hiddenParts", message: "Choose parts of the app from the list." });
   }
   if (source.timeZone !== undefined && !isTimeZone(source.timeZone)) issues.push({ path: "timeZone", message: "Choose a time zone from the list." });
+  const rule=source.loanReminders;
+  if(rule!==undefined&&!isReminder(rule)) issues.push({path:"loanReminders",message:"Choose an escalation contact and a reminder from 0 to 365 days before return."});
   if (issues.length) throw validation(issues);
   return {
+    ...(isReminder(rule)?{loanReminders:{days:rule.days,contact:rule.contact}}:{}),
     organisationName: name,
     licenceWarningDays: source.licenceWarningDays as number,
     defaultCurrency: currency,
@@ -79,9 +91,8 @@ export function parseSettings(payload: unknown): SettingsInput {
   };
 }
 
-/** Administrators change the settings. What each setting was and became is in the audit trail. */
+/** The settings are changed here. What each setting was and became is in the audit trail. */
 export async function runSettingsUpdate(tx: Tx, actor: Actor, input: SettingsInput) {
-  requireAdministrator(actor, "change the settings");
   const before = await getSettings(tx);
   await tx.execute(sql`update organisation set name = ${input.organisationName}`);
   const hiddenParts = input.hiddenParts ?? before.hiddenParts;
@@ -89,7 +100,8 @@ export async function runSettingsUpdate(tx: Tx, actor: Actor, input: SettingsInp
   // The database must know the zone too: it counts dates in it (lr_time_zone()).
   const known = rows<{ ok: boolean }>(await tx.execute(sql`select exists (select 1 from pg_timezone_names where name = ${zone}) as ok`))[0]?.ok;
   if (!known) throw validation([{ path: "timeZone", message: "Choose a time zone from the list." }]);
-  for (const [key, value] of [["licenceWarningDays", input.licenceWarningDays], ["defaultCurrency", input.defaultCurrency], ["checkoutDueDays", input.checkoutDueDays], ["hiddenParts", hiddenParts], ["timeZone", zone]] as const) {
+  for (const [key, value] of [["licenceWarningDays", input.licenceWarningDays], ["defaultCurrency", input.defaultCurrency], ["checkoutDueDays", input.checkoutDueDays], ["hiddenParts", hiddenParts], ["timeZone", zone], ["loanReminders",input.loanReminders]] as const) {
+    if(value===undefined)continue;
     await tx.execute(sql`
       insert into settings (key, value, updated_by) values (${key}, ${JSON.stringify(value)}::jsonb, ${actor.id})
       on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()`);

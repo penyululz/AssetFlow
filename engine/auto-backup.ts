@@ -4,19 +4,23 @@
  * is linked to a Google account, the backup is also locked with the backup password and put in that account's
  * Drive, where the newest 14 are kept too.
  *
- * A failed upload never touches the local backup; it is tried again an hour later. Manual backups are never
- * removed: only folders this file made, in the Automatic folder, are trimmed.
+ * The journal keeps a separate pending entry for every copy. Local retention skips unresolved copies.
  */
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import os from "node:os";
+import { sha256 } from "./backup";
+import { statSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { backupProblems } from "../lib/domain/backup-problems";
+import { googleDir,DriveActionNeeded,RetryDrive } from "../lib/server/google-drive";
+import { changeJournal, destinationOf, finishCopy, inspectCopy, openJournal, readJournal, waitingCopy, withWorker } from "./backup-journal";
 import path from "node:path";
 import { BACKUP_FILE_EXTENSION, packBackup } from "../lib/server/backup-pack";
 import {
-  accessToken, backupFolder, backupNowAsked, BACKUPS_KEPT, clearBackupNow, GoogleLinkLost, readClient, readLink, readStatus,
-  trimDriveBackups, unseal, uploadFile, writeLink, writeStatus, type Fetch,
+  accessToken, backupFolder, backupNowAsked, clearBackupNow, GoogleLinkLost, readClient, readLink, usableLink, readStatus,
+  verifyUpload, unseal, uploadFile, writeLink, writeStatus, type Fetch,
 } from "../lib/server/google-drive";
 
-const DAY = 24 * 60 * 60 * 1000;
+import {trimLocal,trimRemote,cleanupWarning} from "./retention";
+import { schedule } from "./backup-schedule";
+import { randomUUID } from "node:crypto";
 const HOUR = 60 * 60 * 1000;
 export const AUTOMATIC_PREFIX = "Asset Management backup ";
 
@@ -30,100 +34,179 @@ export type AutoBackupDeps = {
 };
 
 const stamp = (when: Date) => when.toISOString().replace(/[:T]/g, "-").slice(0, 19);
-const ago = (now: Date, iso: string | undefined) => (iso ? now.getTime() - new Date(iso).getTime() : Number.POSITIVE_INFINITY);
+const ago = (now: Date, iso: string | undefined) => {
+  const elapsed = now.getTime() - Date.parse(iso ?? "");
+  return elapsed >= 0 ? elapsed : Number.POSITIVE_INFINITY;
+};
 
-/** Removes the automatic backups past the newest `keep`. Only folders named as this file names them are touched. */
-export function trimLocalBackups(automaticDir: string, keep = BACKUPS_KEPT): string[] {
-  if (!existsSync(automaticDir)) return [];
-  const made = readdirSync(automaticDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith(AUTOMATIC_PREFIX) && /\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/.test(entry.name))
-    .map((entry) => entry.name)
-    .sort()
-    .reverse();
-  const old = made.slice(keep);
-  for (const name of old) rmSync(path.join(automaticDir, name), { recursive: true, force: true });
-  return old;
+/** Recover a completed snapshot before scheduling another. Each copy keeps its original destination. */
+export async function autoBackupTick(deps: AutoBackupDeps): Promise<{ made?: string; uploaded?: string; error?: string }> {
+  return (await withWorker(deps.now ?? (()=>new Date()),()=>runTick(deps))) ?? {};
 }
 
-/** One look: makes a backup if one is due, then uploads the newest if it is not in Drive yet. */
-export async function autoBackupTick(deps: AutoBackupDeps): Promise<{ made?: string; uploaded?: string; error?: string }> {
+async function runTick(deps:AutoBackupDeps) {
   const now = deps.now?.() ?? new Date();
-  const fetcher = deps.fetcher ?? ((...args: Parameters<Fetch>) => fetch(...args));
-  const asked = backupNowAsked();
-  let status = readStatus();
+  const provider = deps.fetcher ?? fetch;
   const result: { made?: string; uploaded?: string; error?: string } = {};
-  const automaticDir = path.join(deps.backupsDir, "Automatic");
-
-  const due = asked || (ago(now, status.lastLocalAt) >= DAY && ago(now, status.lastAttemptAt) >= HOUR);
+  const automaticDir = path.resolve(deps.backupsDir,"Automatic");
+  await openJournal(deps.backupsDir);
+  const link = usableLink();
+  const destination = destinationOf(link);
+  const unfinished = readJournal().creating;
+  if (unfinished && existsSync(path.join(unfinished.folder,"manifest.json"))) {
+    const copy = await finishCopy(unfinished.folder);
+    writeStatus({lastLocalAt:copy.madeAt,lastLocalFolder:copy.folder});
+  }
+  else if(unfinished) changeJournal(j=>{delete j.creating;});
+  const asked = backupNowAsked();
+  const status = readStatus();
+  const missing = !status.lastLocalFolder || !existsSync(path.join(status.lastLocalFolder,"manifest.json")) || !existsSync(path.join(status.lastLocalFolder,"database.dump"));
+  const journal=readJournal();
+  const previous=status.lastLocalAt && Number.isFinite(Date.parse(status.lastLocalAt))
+    ? schedule(journal.policy,new Date(status.lastLocalAt)).due : undefined;
+  const preview=schedule(journal.policy,now,journal.lastOccurrence ?? previous);
+  changeJournal(j=>{ j.nextRun=preview.next; });
+  const due = asked || ((!!preview.due || (missing && !!status.lastLocalFolder)) && ago(now,status.lastAttemptAt)>=HOUR);
   if (due) {
+    const base=path.join(automaticDir,AUTOMATIC_PREFIX+stamp(now));
+    const folder=asked ? base+"-manual-"+randomUUID() : existsSync(base) ? base+"-"+randomUUID() : base;
+    const claimed = changeJournal(j=>{
+      if (j.creating) return false;
+      j.creating={folder,madeAt:now.toISOString(),destination,folderId:link?.folderId,automatic:!asked,occurrence:preview.due};
+      j.missed=[...new Set([...j.missed,...preview.missed])];
+      return true;
+    });
+    if (!claimed) return result;
     clearBackupNow();
-    writeStatus({ lastAttemptAt: now.toISOString() });
-    const folder = path.join(automaticDir, `${AUTOMATIC_PREFIX}${stamp(now)}`);
+    writeStatus({lastAttemptAt:now.toISOString()});
     try {
-      mkdirSync(automaticDir, { recursive: true });
+      mkdirSync(automaticDir,{recursive:true});
       await deps.makeBackup(folder);
-      trimLocalBackups(automaticDir);
-      writeStatus({ lastLocalAt: now.toISOString(), lastLocalFolder: folder, lastError: undefined, lastErrorAt: undefined });
-      result.made = folder;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      writeStatus({ lastError: `The automatic backup was not made: ${message}`, lastErrorAt: now.toISOString() });
-      return { error: message };
+      await finishCopy(folder);
+      changeJournal(j=>{ j.nextRun=schedule(j.policy,now,j.lastOccurrence).next; });
+      writeStatus({lastLocalAt:now.toISOString(),lastLocalFolder:folder,lastError:undefined,lastErrorAt:undefined});
+      result.made=folder;
+    } catch (cause) {
+      changeJournal(j=>{ if(j.creating?.folder===folder && !existsSync(path.join(folder,"manifest.json"))) delete j.creating; });
+      const error = backupProblems.local;
+      writeStatus({lastError:error,lastErrorAt:now.toISOString()});
+      return {error:cause instanceof Error ? cause.message : error};
     }
-    status = readStatus();
+    await trimLocal(automaticDir);
   }
 
-  const link = readLink();
+  const pause=readJournal().policy.pauseUntil;
+  if(pause==="forever" || (pause && Date.parse(pause)>now.getTime())) return result;
   const client = readClient();
-  const latest = status.lastLocalFolder;
-  const inDrive = !!status.lastUploadAt && status.lastUploadEmail === link?.email && ago(new Date(status.lastUploadAt), status.lastLocalAt) >= 0;
-  if (!link || !client || !latest || !existsSync(latest) || inDrive) return result;
-  // After a failed upload, wait an hour, unless a new backup was just made.
-  if (!result.made && ago(now, status.lastErrorAt) < HOUR) return result;
-
-  const locked = path.join(os.tmpdir(), `assetflow-upload-${process.pid}-${Date.now()}${BACKUP_FILE_EXTENSION}`);
+  const pending = waitingCopy(readJournal(),link,now);
+  if(!pending || !link || !client) return result;
+  changeJournal(j=>{j.lease!.copyId=pending.id;});
+  const queue=path.join(googleDir(),"queue");
+  const locked=path.join(queue,pending.id+BACKUP_FILE_EXTENSION);
+  const fetcher:Fetch=(url,init)=>{
+    const current=readJournal();
+    const until=current.policy.pauseUntil;
+    const active=readLink();
+    if(!active || destinationOf(active)!==destination || (link.folderId && link.folderId!==active.folderId) ||
+      until==="forever" || (until && Date.parse(until)>now.getTime())) throw Error("Transfer paused.");
+    return provider(url,{...init,redirect:"error",signal:AbortSignal.timeout(60000)});
+  };
   try {
-    await packBackup(latest, locked, unseal(link.password));
-    const token = await accessToken(fetcher, client, link);
-    const folderId = await backupFolder(fetcher, token, link.folderId);
-    if (folderId !== link.folderId) writeLink({ ...link, folderId });
-    const name = `AssetFlow backup ${path.basename(latest).slice(AUTOMATIC_PREFIX.length)}${BACKUP_FILE_EXTENSION}`;
-    await uploadFile(fetcher, token, folderId, locked, name);
-    await trimDriveBackups(fetcher, token, folderId);
-    writeStatus({ lastUploadAt: now.toISOString(), lastUploadName: name, lastUploadEmail: link.email, uploadPending: undefined, lastError: undefined, lastErrorAt: undefined });
-    result.uploaded = name;
-  } catch (error) {
-    const message = error instanceof GoogleLinkLost ? error.message : `The copy did not reach Google Drive: ${error instanceof Error ? error.message : String(error)}`;
-    writeStatus({ uploadPending: latest, lastError: message, lastErrorAt: now.toISOString() });
-    result.error = message;
-  } finally {
-    rmSync(locked, { force: true });
-    rmSync(`${locked}.partial`, { force: true });
+    const checked = await inspectCopy(pending.folder);
+    if(checked.digest!==pending.digest) throw new DriveActionNeeded("Review the changed local copy.");
+    if(!pending.remoteId){
+      mkdirSync(queue,{recursive:true,mode:0o700});
+      if(!pending.encryptedDigest){
+        // No transfer can start until the exact artifact is journalled.
+        rmSync(locked+".partial",{force:true});
+        rmSync(locked,{force:true});
+        await packBackup(pending.folder,locked,unseal(link.password));
+        pending.encryptedDigest=await sha256(locked);
+        pending.encryptedBytes=statSync(locked).size;
+        changeJournal(j=>{
+          const copy=j.copies.find(c=>c.id===pending.id)!;
+          copy.encryptedDigest=pending.encryptedDigest;
+          copy.encryptedBytes=pending.encryptedBytes;
+        });
+      }else if(!existsSync(locked) || statSync(locked).size!==pending.encryptedBytes || await sha256(locked)!==pending.encryptedDigest){
+        throw new DriveActionNeeded("Review the changed encrypted file.");
+      }
+    }
+    const token = await accessToken(fetcher,client,link);
+    const folderId = await backupFolder(fetcher,token,link.folderId);
+    if(destinationOf(readLink())!==destination) throw Error("Destination changed");
+    if(folderId!==link.folderId) writeLink({...link,folderId});
+    changeJournal(j=>{
+      for(const c of j.copies) if(c.destination===destination && !c.folderId) c.folderId=folderId;
+    });
+    const name = "AssetFlow backup "+path.basename(pending.folder).slice(AUTOMATIC_PREFIX.length)+BACKUP_FILE_EXTENSION;
+    const encryptedDigest = pending.encryptedDigest!;
+    const encryptedBytes = pending.encryptedBytes!;
+    const {installation,workspace}=readJournal();
+    const remoteId = pending.remoteId ?? await uploadFile(fetcher,token,folderId,locked,name,pending,
+      progress=>changeJournal(j=>{Object.assign(j.copies.find(c=>c.id===pending.id)!,progress);}),
+      {installation,workspace,copy:pending.id,digest:encryptedDigest});
+    changeJournal(j=>{
+      const c=j.copies.find(row=>row.id===pending.id)!;
+      if(c.state==="held" || destinationOf(readLink())!==destination) throw Error("Destination changed.");
+      c.remoteId=remoteId;
+      c.acknowledged=encryptedBytes;
+      delete c.session;
+      c.encryptedDigest=encryptedDigest;
+      c.encryptedBytes=encryptedBytes;
+      c.state="checking";
+      c.uploadedAt=now.toISOString();
+      delete c.problem;
+      delete c.retryAt;
+    });
+    await verifyUpload(fetcher,token,folderId,remoteId,encryptedBytes,encryptedDigest);
+    changeJournal(j=>{
+      const c=j.copies.find(c=>c.id===pending.id)!;
+      if(c.state!=="checking" || destinationOf(readLink())!==destination) throw Error("Destination changed.");
+      c.state="verified";
+    });
+    result.uploaded=name;
+    try{
+      rmSync(locked,{force:true});
+      await trimLocal(automaticDir);
+      await trimRemote(fetcher,token,{...link,folderId});
+    }catch{cleanupWarning();}
+    writeStatus({lastUploadAt:now.toISOString(),lastUploadName:name,lastUploadEmail:link.email,
+      uploadPending:readJournal().copies.find(c=>c.state==="pending")?.folder,lastError:undefined,lastErrorAt:undefined});
+  } catch (e) {
+    const error = e instanceof GoogleLinkLost ? backupProblems.reconnect : e instanceof DriveActionNeeded ? e.message : "The copy did not reach Google Drive. Check the connection and retry.";
+    changeJournal(j=>{
+      const c=j.copies.find(row=>row.id===pending.id)!;
+      if(c.state==="held") return;
+      c.attempts++;
+      c.problem=error;
+      if(e instanceof DriveActionNeeded){
+        c.state="failed";
+        delete c.retryAt;
+      }else{
+        const base=Math.min(6*HOUR,2**Math.min(c.attempts-1,8)*5*60000);
+        const delay=Math.max(e instanceof RetryDrive?e.afterMs:0,Math.round(base*(0.8+Math.random()*0.2)));
+        c.retryAt=new Date(now.getTime()+Math.min(delay,86400000)).toISOString();
+      }
+    });
+    writeStatus({uploadPending:pending.folder,lastError:error,lastErrorAt:now.toISOString()});
+    result.error=error;
   }
   return result;
 }
 
-/** Looks once a minute, starting two minutes after AssetFlow opens. Returns a function that stops it. */
-export function startAutoBackups(deps: AutoBackupDeps): () => void {
-  let running = false;
-  const look = () => {
-    if (running) return;
-    running = true;
-    autoBackupTick(deps)
-      .then((outcome) => {
-        if (outcome.made) console.log(`[backup] automatic backup made in ${outcome.made}`);
-        if (outcome.uploaded) console.log(`[backup] copied to Google Drive as ${outcome.uploaded}`);
-        if (outcome.error) console.error(`[backup] ${outcome.error}`);
-      })
-      .catch((error: unknown) => console.error("[backup] the automatic backup stopped", error))
-      .finally(() => (running = false));
+/** Run once on startup, then every minute. Drain outstanding work before stopping the database. */
+export function startAutoBackups(deps:AutoBackupDeps) {
+  let running:Promise<void>|undefined;
+  const look=()=>{
+    if(running) return;
+    running=autoBackupTick(deps).then(result=>{
+      if(result.error) console.error("[backup] Check backup history for the latest failure.");
+    }).catch(()=>console.error("[backup] The automatic backup stopped."))
+      .finally(()=>{ running=undefined; });
   };
-  const first = setTimeout(look, 2 * 60_000);
-  const timer = setInterval(look, 60_000);
-  first.unref();
+  const timer=setInterval(look,60000);
   timer.unref();
-  return () => {
-    clearTimeout(first);
-    clearInterval(timer);
-  };
+  look();
+  return async ()=>{clearInterval(timer); await running;};
 }

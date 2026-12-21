@@ -105,6 +105,99 @@ describe("lr_delete_item", () => {
   });
 });
 
+describe("audits and the delete functions", () => {
+  const audit = async (lab: string, status: string) =>
+    (await t.owner.query("insert into audits (lab_id, status, started_by) values ($1, $2, $3) returning id", [lab, status, t.admin.id])).rows[0].id as string;
+  const placeIn = async (lab: string, name: string) => (await t.owner.query("insert into places (lab_id, name) values ($1, $2) returning id", [lab, name])).rows[0].id as string;
+  const line = (auditId: string, placeId: string, itemId: string | null, text: string) =>
+    t.owner.query("insert into audit_lines (audit_id, place_id, item_id, scanned_text, result, recorded_by) values ($1, $2, $3, $4, 'found', $5)", [auditId, placeId, itemId, text, t.admin.id]);
+
+  test("lr_delete_item keeps the audit line, without the item, and the text that was scanned", async () => {
+    const scope = await make("Audited scope");
+    const room = await placeIn(labA, "Audit room");
+    const finished = await audit(labA, "finished");
+    await line(finished, room, scope.item.id, scope.item.tag);
+    await t.owner.query("update items set last_verified_at = '2026-12-17', last_verified_audit_id = $1 where id = $2", [finished, scope.item.id]);
+    await archive(scope.item.id);
+    await purge("lr_delete_item", scope.item.id);
+    expect(await count("items", "id", scope.item.id)).toBe(0);
+    const kept = (await t.owner.query("select item_id, scanned_text from audit_lines where audit_id = $1", [finished])).rows;
+    expect(kept).toEqual([{ item_id: null, scanned_text: scope.item.tag }]);
+  });
+
+  test("lr_delete_place refuses a place named in audit lines or in audit places, and deletes one that is not", async () => {
+    const archivedPlace = async (name: string) => {
+      const id = await placeIn(labA, name);
+      await t.owner.query("update places set archived_at = now() where id = $1", [id]);
+      return id;
+    };
+    const finished = await audit(labA, "finished");
+    const viaLine = await archivedPlace("Named by a line");
+    await line(finished, viaLine, null, "Mystery-2");
+    const viaRoom = await archivedPlace("Named by a room");
+    await t.owner.query("insert into audit_places (audit_id, place_id, done_by) values ($1, $2, $3)", [finished, viaRoom, t.admin.id]);
+    for (const id of [viaLine, viaRoom]) {
+      await expect(purge("lr_delete_place", id)).rejects.toMatchObject({ cause: { message: expect.stringMatching(/named in an audit/) } });
+      expect(await count("places", "id", id)).toBe(1);
+    }
+    const free = await archivedPlace("Never audited");
+    await purge("lr_delete_place", free);
+    expect(await count("places", "id", free)).toBe(0);
+  });
+
+  test("an item registered under a text first scanned as Unexpected can still be deleted, and its line never answers for an unknown scan", async () => {
+    type Recorded = { line?: { id: string; result: string }; already?: { lineId: string } };
+    const site = (await addLab(t, "Follow-up lab")).lab.id;
+    const room = (await mutate<{ place: { id: string } }>(t.db, t.admin, "place.create", { labId: site, name: "Follow-up room" })).place.id;
+    const started = (await mutate<{ audit: { id: string } }>(t.db, t.admin, "audit.start", { labId: site })).audit;
+    const scan = (code: string) => mutate<Recorded>(t.db, t.admin, "audit.record", { auditId: started.id, placeId: room, code });
+    const register = (tag: string) => mutate<One>(t.db, t.admin, "item.create", { labId: site, kind: "equipment", name: `Kit ${tag}`, tracking: "individual", placeId: room, tag });
+    const remove = async (id: string) => {
+      await archive(id);
+      await mutate(t.db, t.admin, "item.delete", { id });
+      expect(await count("items", "id", id)).toBe(0);
+    };
+
+    // Scanned before it was registered: Unexpected. Registered under that text and scanned again (in another case): Found.
+    const unknown = await scan("NEW-7");
+    expect(unknown.line?.result).toBe("unexpected");
+    const followed = await register("NEW-7");
+    expect((await scan("new-7")).line?.result).toBe("found");
+    // Deleted later: its line keeps the text without the item, beside the Unexpected line of the same text.
+    await remove(followed.item.id);
+    expect((await t.owner.query("select item_id, result from audit_lines where audit_id = $1 and lower(scanned_text) = 'new-7' order by result", [started.id])).rows).toEqual([
+      { item_id: null, result: "found" },
+      { item_id: null, result: "unexpected" },
+    ]);
+    // Scanned again: the Unexpected line answers, not the deleted item's line.
+    expect((await scan("NEW-7")).already?.lineId).toBe(unknown.line!.id);
+
+    // A text only ever scanned as an item: once the item is deleted, scanning it again is Unexpected.
+    const once = await register("NEW-8");
+    expect((await scan("NEW-8")).line?.result).toBe("found");
+    await remove(once.item.id);
+    const later = await scan("NEW-8");
+    expect(later.already).toBeUndefined();
+    expect(later.line?.result).toBe("unexpected");
+  });
+
+  test("lr_delete_lab removes the site's audits, rooms and lines", async () => {
+    const doomed = (await addLab(t, "Audited lab")).lab.id;
+    const room = await placeIn(labB, "Room in another site");
+    const finished = await audit(doomed, "finished");
+    await audit(doomed, "cancelled");
+    await t.owner.query("insert into audit_places (audit_id, place_id, done_by, missing) values ($1, $2, $3, 0)", [finished, room, t.admin.id]);
+    await line(finished, room, null, "Mystery-1");
+    await mutate(t.db, t.admin, "lab.archive", { id: doomed });
+    await purge("lr_delete_lab", doomed);
+    expect(await count("labs", "id", doomed)).toBe(0);
+    expect(await count("audits", "lab_id", doomed)).toBe(0);
+    expect(await count("audit_places", "audit_id", finished)).toBe(0);
+    expect(await count("audit_lines", "audit_id", finished)).toBe(0);
+    expect(await count("places", "id", room)).toBe(1);
+  });
+});
+
 describe("lr_delete_custom_field", () => {
   test("takes the field's answers off items and keeps their other answers", async () => {
     const option = async (field: string, label: string, parentId?: string) => (await mutate<{ option: { id: string } }>(t.db, t.admin, "ref.create", { field, label, parentId })).option.id;

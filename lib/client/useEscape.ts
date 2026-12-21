@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 
 /**
  * Closes a side panel on Escape wherever the keyboard focus happens to be.
- * A modal dialog that is open on top (sign-in, conflict, command palette) keeps Escape for itself.
+ * A modal dialog that is open on top (a conflict, the command palette) keeps Escape for itself.
  */
 export function useEscape(onEscape: () => void, active = true) {
   const handler = useRef(onEscape);

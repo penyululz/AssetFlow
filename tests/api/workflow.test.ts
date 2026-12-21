@@ -3,7 +3,7 @@ import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_
 import { buildWeekReport, getRevision, reportHistory, reviewQueue } from "@/lib/server/reports";
 import { listReference } from "@/lib/server/reference";
 import type { Actor } from "@/lib/server/auth";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type Opened = { inspection: { id: string; version: number } };
@@ -21,8 +21,8 @@ const NEXT = weekAfter_(W);
 beforeAll(async () => {
   t = await openTestDb("lr3_flow");
   lab = (await addLab(t, "Electronics")).lab.id;
-  tech = await addUser(t, "technician", "Flow Tech", [lab]);
-  approver = await addUser(t, "approver", "Flow Approver");
+  tech = t.admin;
+  approver = t.admin;
   pc = (await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Flow PC", tracking: "individual" })).item.id;
   inspectionId = (await mutate<Opened>(t.db, tech, "inspection.open", { labId: lab, weekEnding: W })).inspection.id;
 });
@@ -68,9 +68,8 @@ describe("preview and submission use the same checks", () => {
 });
 
 describe("scenario R: review", () => {
-  test("only reviewers decide, never on their own submission; returning needs a comment; stale decisions are refused", async () => {
+  test("one's own submission can be decided; returning needs a comment; stale decisions are refused", async () => {
     expect((await reviewQueue(t.db, approver)).map((entry) => entry.inspectionId)).toContain(inspectionId);
-    expect((await failure(review(tech, "approved"))).status).toBe(403);
     expect((await failure(review(approver, "returned"))).issues[0]?.path).toBe("comment");
     const stale = await failure(mutate(t.db, approver, "inspection.review", { inspectionId, expectedVersion: 1, decision: "approved" }));
     expect(stale.code).toBe("VERSION_CONFLICT");
@@ -84,7 +83,7 @@ describe("scenario R: review", () => {
     expect((await submit()).revision).toBe(2);
     await review(approver, "approved", "Thanks");
     const history = (await reportHistory(t.db, approver, lab)).filter((entry) => entry.inspectionId === inspectionId);
-    expect(history.map((entry) => [entry.revision, entry.decision, entry.reviewer])).toEqual([[2, "approved", "Flow Approver"], [1, "returned", "Flow Approver"]]);
+    expect(history.map((entry) => [entry.revision, entry.decision, entry.reviewer])).toEqual([[2, "approved", "Local workspace"], [1, "returned", "Local workspace"]]);
     const first = await getRevision(t.db, approver, inspectionId, 1);
     expect(first.report.checklist!.items[1]!.note).toBe("Bench 3 covered in boxes");
     expect((await failure(review(approver, "approved"))).code).toBe("NOT_SUBMITTED");
@@ -93,7 +92,7 @@ describe("scenario R: review", () => {
     expect(await reportHistory(t.db, approver, lab, { weekEnding: NEXT })).toEqual([]);
   });
 
-  test("a person who submits a week cannot approve it, even as an administrator", async () => {
+  test("the person who submitted a week can approve it", async () => {
     const other = (await addLab(t, "Self Review Lab")).lab.id;
     const opened = await mutate<Opened>(t.db, t.admin, "inspection.open", { labId: other, weekEnding: W });
     await mutate(t.db, t.admin, "inspection.declare", { inspectionId: opened.inspection.id, noIncidents: true });
@@ -101,8 +100,8 @@ describe("scenario R: review", () => {
     const current = (await buildWeekReport(t.db, t.admin, other, W)).inspection!.version;
     await mutate(t.db, t.admin, "inspection.submit", { inspectionId: opened.inspection.id, expectedVersion: current });
     const after = (await buildWeekReport(t.db, t.admin, other, W)).inspection!.version;
-    const own = await failure(mutate(t.db, t.admin, "inspection.review", { inspectionId: opened.inspection.id, expectedVersion: after, decision: "approved" }));
-    expect(own.code).toBe("SELF_REVIEW");
+    await mutate(t.db, t.admin, "inspection.review", { inspectionId: opened.inspection.id, expectedVersion: after, decision: "approved" });
+    expect((await buildWeekReport(t.db, t.admin, other, W)).inspection!.status).toBe("approved");
   });
 });
 
@@ -135,11 +134,5 @@ describe("scenarios Q and S: a stored report never changes", () => {
   test("the database refuses to alter or delete a stored revision", async () => {
     await expect(t.owner.query("update report_revisions set snapshot = '{}'::jsonb")).rejects.toThrow();
     await expect(t.owner.query("delete from report_revisions")).rejects.toThrow();
-  });
-
-  test("a technician outside the lab cannot read its reports", async () => {
-    const outsider = await addUser(t, "technician", "Flow Outsider", [(await addLab(t, "Elsewhere")).lab.id]);
-    expect((await failure(getRevision(t.db, outsider, inspectionId, 2))).status).toBe(403);
-    expect((await reportHistory(t.db, outsider)).some((entry) => entry.inspectionId === inspectionId)).toBe(false);
   });
 });

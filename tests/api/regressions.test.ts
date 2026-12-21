@@ -7,8 +7,7 @@ import { sql } from "drizzle-orm";
 import { changesSince } from "@/lib/server/changes";
 import { AppError, errorResponse } from "@/lib/server/errors";
 import { homeSummary } from "@/lib/server/home";
-import { listUsers } from "@/lib/server/users";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 let labId: string;
@@ -41,29 +40,11 @@ describe("R6: the write path runs as the restricted role", () => {
   });
 });
 
-describe("R7: technicians without labs are visible", () => {
-  test("the administrator's Home and the Users list flag the technician", async () => {
-    const tech = await addUser(t, "technician", "Unassigned Una");
+describe("R7: Home offers every active site", () => {
+  test("the local workspace sees each active site and may add items", async () => {
     const home = await homeSummary(t.db, t.admin);
-    expect(home.techniciansWithoutLabs.map((u) => u.name)).toContain("Unassigned Una");
-    const users = await listUsers(t.db, t.admin);
-    expect(users.find((u) => u.id === tech.id)?.needsLabs).toBe(true);
-  });
-
-  test("the technician's Home says who can fix it and offers no lab", async () => {
-    const tech = await addUser(t, "technician", "Lonely Lee");
-    const home = await homeSummary(t.db, tech);
-    expect(home.labs).toEqual([]);
-    expect(home.canAddItems).toBe(false);
-    expect(home.administrators).toContain("Aisyah Admin");
-  });
-
-  test("assigning a lab clears the flag", async () => {
-    const tech = await addUser(t, "technician", "Fixed Farah");
-    await mutate(t.db, t.admin, "assignment.set", { userId: tech.id, labIds: [labId] });
-    const home = await homeSummary(t.db, t.admin);
-    expect(home.techniciansWithoutLabs.map((u) => u.name)).not.toContain("Fixed Farah");
-    expect((await homeSummary(t.db, tech)).canAddItems).toBe(true);
+    expect(home.labs.map((lab) => lab.id)).toContain(labId);
+    expect(home.canAddItems).toBe(true);
   });
 });
 
@@ -129,14 +110,5 @@ describe("R3: the change poll stays small", () => {
     expect(Buffer.byteLength(JSON.stringify(steady))).toBeLessThan(50_000);
     expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(50_000);
     expect(elapsed).toBeLessThan(300);
-  });
-
-  test("a technician's poll never mentions another lab", async () => {
-    const other = (await addLab(t, "Private Lab")).lab;
-    const tech = await addUser(t, "technician", "Scoped Sam", [labId]);
-    const start = await changesSince(t.db, tech, 0);
-    await mutate(t.db, t.admin, "item.create", { labId: other.id, kind: "tool", name: "Hidden", tracking: "individual" });
-    const next = await changesSince(t.db, tech, start.cursor);
-    expect(next.changes).toHaveLength(0);
   });
 });

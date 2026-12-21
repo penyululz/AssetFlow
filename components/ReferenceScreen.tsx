@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { forgetClassification } from "@/lib/client/reference";
 import type { RefField, RefOption } from "@/lib/client/types";
-import { useShell } from "./AppShell";
+import { useManagement } from "./AppShell";
 import { DeleteDialog } from "./DeleteDialog";
+import {FlowRow,ModuleIndex} from "./FlowUI";
+import {Button} from "./WorkspaceUI";
 import { Icon } from "./Icon";
 
 const PARENT_FIELD: Record<string, string> = { product_category: "product_group", product_type: "product_category" };
@@ -17,8 +19,10 @@ const failureText = (error: unknown) =>
     : "Could not confirm whether this was saved. Try again: the same request is sent, so it cannot be applied twice.";
 
 /** Administration of every list of choices: product hierarchy, licence facets, assessment and work options. */
-export function ReferenceScreen() {
-  const shell = useShell();
+export function ReferenceScreen({home,open,close}:{home?:SiteOptions;open?:(key:string)=>void;close?:()=>void}={}) {
+  const [browsing,browse]=useState(false);
+  useEffect(()=>{if(home)window.scrollTo(0,0);},[home,browsing]);
+  const shell = useManagement();
   const [fields, setFields] = useState<RefField[]>([]);
   const [options, setOptions] = useState<RefOption[] | null>(null);
   const [field, setField] = useState("product_type");
@@ -53,13 +57,13 @@ export function ReferenceScreen() {
 
   async function setArchived(option: RefOption, archived: boolean, viaUndo = false) {
     try {
-      await write(archived ? "ref.archive" : "ref.restore", { id: option.id }, newRequestId());
+      const result=await write<{option:RefOption}>(archived ? "ref.archive" : "ref.restore", { id: option.id, expectedVersion:option.version }, newRequestId());
       forgetClassification();
       await load();
       if (viaUndo) return;
       shell.toast(
         archived
-          ? { message: `Archived ${option.label}. Records that use it keep it; it is no longer offered for new ones.`, actionLabel: "Undo", onAction: () => void setArchived(option, false, true) }
+          ? { message: `Archived ${option.label}. Records that use it keep it; it is no longer offered for new ones.`, actionLabel: "Undo", onAction: () => void setArchived(result.option, false, true) }
           : { message: `Restored ${option.label}.` },
       );
     } catch (error) {
@@ -67,6 +71,25 @@ export function ReferenceScreen() {
     }
   }
 
+  if(home&&!browsing&&!loadError){
+    if(!options)return <p role="status" aria-busy="true">Loading reference lists…</p>;
+    const groups=[
+      ["product_type","Product types","box"],
+      ["functional_condition","Conditions","clipboard"],
+      ["issue_types","Issue types","wrench"],
+    ] as const;
+    return <ModuleIndex group="Settings" site={home.site?.name??"Workspace"} title="Reference lists"
+      subtitle="Manage the choices shown on equipment records." count={groups.length}
+      primary={home.manage.settings?"Asset defaults":undefined} run={()=>open?.("Assets and loans")}
+      related={<>
+        <FlowRow title="Custom fields" detail="Fields by product" icon="pencil" onClick={()=>open?.("Custom fields")}/>
+        <FlowRow title="Settings" detail="All categories" icon="gear" onClick={close}/>
+      </>}>
+      {groups.map(([key,title,icon])=><FlowRow key={key} title={title} icon={icon}
+        detail={options.filter(o=>o.field===key&&!o.archived).slice(0,3).map(o=>o.label).join(", ")||"Add a choice"}
+        onClick={()=>{setField(key);setSearch("");setParentFilter("");browse(true);}}/>)}
+    </ModuleIndex>;
+  }
   const current = fields.find((entry) => entry.key === field);
   const parentField = PARENT_FIELD[field];
   const parents = (options ?? []).filter((option) => option.field === parentField);
@@ -78,6 +101,10 @@ export function ReferenceScreen() {
 
   return (
     <div className="stack-lg">
+      {home&&<Button onClick={()=>{
+        if((adding||editing)&&!window.confirm("Discard this edit and return to reference lists?"))return;
+        setAdding(false);setEditing(null);browse(false);
+      }}>Reference lists</Button>}
       <header className="page-head">
         <div>
           <h1>Reference data</h1>
@@ -148,7 +175,7 @@ export function ReferenceScreen() {
 
       {options === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading reference data" />
-      ) : shown.length === 0 ? (
+      ) : loadError && shown.length === 0 ? null : shown.length === 0 ? (
         <div className="empty">
           <Icon name="stack" size={32} />
           <p>No choices match.</p>
@@ -208,9 +235,9 @@ export function ReferenceScreen() {
                           <button type="button" className="button small" onClick={() => void setArchived(option, false)} aria-label={`Restore ${option.label}`}>
                             <Icon name="undo" size={16} /> Restore
                           </button>
-                          <button type="button" className="button small danger" onClick={() => setDeleting(option)} aria-label={`Delete ${option.label}`}>
+                          {!shell.hosted && <button type="button" className="button small danger" onClick={() => setDeleting(option)} aria-label={`Delete ${option.label}`}>
                             <Icon name="trash" size={16} /> Delete
-                          </button>
+                          </button>}
                         </>
                       ) : (
                         <button type="button" className="button small" onClick={() => void setArchived(option, true)} aria-label={`Archive ${option.label}`}>
@@ -323,3 +350,5 @@ function OptionForm({ field, option, parents, parentField, defaultParent, onCanc
     </form>
   );
 }
+
+type SiteOptions = { site: { id: string; name: string } | null; manage: { settings: boolean } };

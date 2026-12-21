@@ -14,14 +14,20 @@ function parts(value: string | Date) {
   return { day: map.day!, month: MONTHS[Number(map.month) - 1]!, year: map.year!, time: `${map.hour}:${map.minute}` };
 }
 
-/** 09-Oct-2026, in the reporting time zone. */
+/** 09 Oct 2026, in the reporting time zone. */
 export function formatDate(value: string | Date): string {
   const p = parts(value);
-  return `${p.day}-${p.month}-${p.year}`;
+  return `${p.day} ${p.month} ${p.year}`;
 }
 
-/** 09-Oct-2026 14:05, in the reporting time zone. */
+/** 09 Oct 2026, 14:05, in the reporting time zone. */
 export function formatDateTime(value: string | Date): string {
   const p = parts(value);
-  return `${p.day}-${p.month}-${p.year} ${p.time}`;
+  return `${p.day} ${p.month} ${p.year}, ${p.time}`;
+}
+
+/** 22 Dec 2026, 14:05, as the shared screens show it. */
+export function shownTime(value: string | Date): string {
+  const p = parts(value);
+  return `${p.day} ${p.month} ${p.year}, ${p.time}`;
 }

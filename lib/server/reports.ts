@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { isDate, weekLabel } from "@/lib/domain/weeks";
-import { requireAdministrator, type LabRef, seesAllSites } from "./access";
+import { type LabRef } from "./labs";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
 import { getWeek, type WeekRow, type WeekView } from "./inspections";
-import { requireLabRead } from "./inventory";
 import { latestAssessments } from "./assessments";
 import { activityBetween, addDays, issuesOpenAsOf, workOrdersOpenAsOf, type ActivityLine, type OpenIssue, type OpenOrder } from "./asof";
 import type { ReportDetails } from "./report-details";
@@ -63,6 +62,9 @@ export type WeekReport = {
    * history. Gathered only when the week is submitted (see report-details.ts); previews and reports stored earlier have none.
    */
   details?: ReportDetails;
+  /** Absent on saved revisions made before inspection notes were available. */
+  inspectionNotes?: string | null;
+  notesVersion?: number;
   noIncidentsDeclared: boolean;
   checklist: { templateId: string; name: string; version: number; items: ChecklistAnswer[] } | null;
   summary: { status: "GOOD" | "WATCH" | "CRITICAL" | "UNAVAILABLE"; headline: string; attention: string[] };
@@ -113,10 +115,9 @@ export async function activeTemplate(tx: Tx, labId: string): Promise<{ id: strin
 
 export type ChecklistTemplate = { id: string; name: string; labId: string | null; lab: string | null; version: number; items: ChecklistItem[] };
 
-/** Every checklist in use, for checklist administration. Administrators only: it covers all labs. */
+/** Every checklist in use, for checklist administration: it covers all labs. */
 export async function listChecklistTemplates(tx: Tx, actor: Actor): Promise<ChecklistTemplate[]> {
   // Everyone else gets their own lab's checklist through the weekly report, which is checked against their labs.
-  requireAdministrator(actor, "view checklist administration");
   return rows<ChecklistTemplate>(
     await tx.execute(sql`
       select t.id, t.name, t.lab_id as "labId", l.code || ' – ' || l.name as lab, t.version, t.items
@@ -128,10 +129,12 @@ export async function listChecklistTemplates(tx: Tx, actor: Actor): Promise<Chec
  * An item nobody touched this week takes the result of its last complete check, marked as carried over and not
  * re-checked. Submitting stores exactly these rows, and copies the results into the week (see inspection.submit).
  * An item with no complete earlier result, or one checked only in part, is left as it is: it still needs checking.
+ * A complete result that cannot be confirmed by hand (a newer assessment, or a changed number checked out) is
+ * still carried over: a carried-over result is marked as not re-checked and never becomes the item's condition.
  */
 export function withCarriedOver(rows: WeekRow[]): WeekRow[] {
   return rows.map((row) =>
-    !row.departed && !row.current && row.previous?.canConfirm
+    !row.departed && !row.current && row.previous && (row.previous.complete ?? row.previous.canConfirm)
       ? { ...row, current: { groups: row.previous.groups, checkedAt: row.previous.checkedAt, checkedBy: row.previous.checkedBy, carried: true, autoCarried: true }, uncheckedQuantity: 0 }
       : row,
   );
@@ -158,10 +161,10 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
   }
   const week = { ...checked, rows: reportRows, totals };
   const state = week.inspection
-    ? rows<{ revision: number; no_incidents_declared: boolean; checklist_template_id: string | null }>(
-        await tx.execute(sql`select revision, no_incidents_declared, checklist_template_id from inspections where id = ${week.inspection.id}`),
+    ? rows<{ revision: number; inspection_notes: string | null; notes_version: number; no_incidents_declared: boolean; checklist_template_id: string | null }>(
+        await tx.execute(sql`select revision, inspection_notes, notes_version, no_incidents_declared, checklist_template_id from inspections where id = ${week.inspection.id}`),
       )[0]!
-    : { revision: 0, no_incidents_declared: false, checklist_template_id: null };
+    : { revision: 0, inspection_notes: null, notes_version: 0, no_incidents_declared: false, checklist_template_id: null };
 
   // Open at the end of the week, and what happened during it: both rebuilt for the report date, not read from today's rows.
   const openIssues = await issuesOpenAsOf(tx, labId, weekEnding);
@@ -257,7 +260,7 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
   }
   for (const order of workOrders) {
     if (order.overdue) warnings.push({ step: 2, message: `${order.ref} ${order.title} was due ${order.dueDate} and is ${order.status.toLowerCase()}.` });
-    if (!order.owner) warnings.push({ step: 2, message: `${order.ref} ${order.title} has no owner.` });
+    // No "has no owner" warning: an owner can no longer be given, so it could never be put right.
   }
 
   // Supervisor summary: fixed rules applied to the figures above.
@@ -277,7 +280,7 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
   }
   const assumed = week.rows.filter((row) => row.assumed).length;
   if (assumed > 0) {
-    warnings.push({ step: 1, message: `For ${assumed} ${assumed === 1 ? "item" : "items"}, which lab held it and how many units it had on this date are assumed from today's record: the date is before changes to items were kept.` });
+    warnings.push({ step: 1, message: `For ${assumed} ${assumed === 1 ? "item" : "items"}, which site held it and how many units it had on this date are assumed from today's record: the date is before changes to items were kept.` });
   }
   // Everything the stored report will say, in a fixed order: the lab, every item as it is named and described,
   // every result with who recorded it and when, issues, work, activity, the checklist with its answers.
@@ -291,6 +294,7 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     activity,
     assessments,
     checklist,
+    inspectionNotes: state.inspection_notes,
     declared: state.no_incidents_declared,
   };
   const token = createHash("sha256").update(JSON.stringify(facts)).digest("hex");
@@ -311,7 +315,9 @@ export async function buildWeekReport(tx: Tx, actor: Actor, labId: string, weekE
     workOrders,
     activity,
     assessments,
-    // The declaration only means something while there really is nothing: it lapses as soon as anything is recorded.
+    inspectionNotes: state.inspection_notes,
+    notesVersion: state.notes_version,
+    // A declaration lapses when the report includes activity.
     noIncidentsDeclared: state.no_incidents_declared && nothingToReport,
     checklist,
     summary: { status, headline, attention },
@@ -328,7 +334,6 @@ export type RevisionMeta = {
   ref: string;
   revision: number;
   submittedBy: string;
-  submittedById: string;
   submittedAt: string;
   decision: "approved" | "returned" | null;
   reviewer: string | null;
@@ -340,7 +345,7 @@ export type RevisionMeta = {
 
 const metaColumns = sql`
   r.inspection_id as "inspectionId", ins.lab_id as "labId", l.code || ' – ' || l.name as lab, to_char(ins.week_ending, 'YYYY-MM-DD') as "weekEnding",
-  l.code as "labCode", r.revision, su.name as "submittedBy", r.submitted_by as "submittedById", ${iso("r.submitted_at")} as "submittedAt",
+  l.code as "labCode", r.revision, su.name as "submittedBy", ${iso("r.submitted_at")} as "submittedAt",
   r.decision, rv.name as reviewer, ${iso("r.reviewed_at")} as "reviewedAt", r.comment, ins.version as "inspectionVersion", ins.status as "inspectionStatus"
   from report_revisions r join inspections ins on ins.id = r.inspection_id join labs l on l.id = ins.lab_id
   join users su on su.id = r.submitted_by left join users rv on rv.id = r.reviewer_id`;
@@ -349,18 +354,21 @@ const withRef = (row: Omit<RevisionMeta, "ref"> & { labCode: string }): Revision
   return { ...meta, ref: weekLabel(labCode, meta.weekEnding) };
 };
 
-/** Submitted weeks waiting for a decision. Technicians see those of their own labs; reviewers see all. */
-export async function reviewQueue(tx: Tx, actor: Actor): Promise<RevisionMeta[]> {
-  const scope = !seesAllSites(actor) ? sql`and ins.lab_id in (select lab_id from lab_assignments where user_id = ${actor.id})` : sql``;
+/** Limits a list to some sites ("all" in standalone). An empty list matches nothing. */
+export type Sites = string[] | "all";
+const within = (sites: Sites) =>
+  sites === "all" ? sql`` : sites.length ? sql`and ins.lab_id in (${sql.join(sites.map((lab) => sql`${lab}::uuid`), sql`, `)})` : sql`and false`;
+
+/** Submitted weeks waiting for a decision. */
+export async function reviewQueue(tx: Tx, actor: Actor, sites: Sites = "all"): Promise<RevisionMeta[]> {
   return rows<Omit<RevisionMeta, "ref"> & { labCode: string }>(
-    await tx.execute(sql`select ${metaColumns} where r.decision is null and ins.status = 'submitted' and r.revision = ins.revision ${scope} order by r.submitted_at`),
+    await tx.execute(sql`select ${metaColumns} where r.decision is null and ins.status = 'submitted' and r.revision = ins.revision ${within(sites)} order by r.submitted_at`),
   ).map(withRef);
 }
 
 /** Every submitted revision of the weeks a person may see, newest first. */
 /** Without `limit`, every matching revision is returned. */
-export async function reportHistory(tx: Tx, actor: Actor, labId?: string, options: { weekEnding?: string; after?: string; limit?: number } = {}): Promise<RevisionMeta[]> {
-  const scope = !seesAllSites(actor) ? sql`and ins.lab_id in (select lab_id from lab_assignments where user_id = ${actor.id})` : sql``;
+export async function reportHistory(tx: Tx, actor: Actor, labId?: string, options: { weekEnding?: string; after?: string; limit?: number; sites?: Sites } = {}): Promise<RevisionMeta[]> {
   const lab = labId ? sql`and ins.lab_id = ${labId}` : sql``;
   // One week's revisions are asked for directly, so an old week is never lost behind newer ones.
   const week = isDate(options.weekEnding) ? sql`and ins.week_ending = ${options.weekEnding}::date` : sql``;
@@ -370,14 +378,14 @@ export async function reportHistory(tx: Tx, actor: Actor, labId?: string, option
   const older = cursor ? sql`and (ins.week_ending, ins.id, r.revision) < (${cursor[1]}::date, ${cursor[2]}::uuid, ${Number(cursor[3])})` : sql``;
   const limit = options.limit ? sql`limit ${Math.min(Math.max(options.limit, 1), 501)}` : sql``;
   return rows<Omit<RevisionMeta, "ref"> & { labCode: string }>(
-    await tx.execute(sql`select ${metaColumns} where true ${scope} ${lab} ${week} ${older} order by ins.week_ending desc, ins.id desc, r.revision desc ${limit}`),
+    await tx.execute(sql`select ${metaColumns} where true ${lab} ${within(options.sites ?? "all")} ${week} ${older} order by ins.week_ending desc, ins.id desc, r.revision desc ${limit}`),
   ).map(withRef);
 }
 
 const HISTORY_PAGE = 100;
 /** One page of submitted reports, newest first, with the cursor for the next page (null on the last). */
-export async function reportHistoryPage(tx: Tx, actor: Actor, after?: string): Promise<{ rows: RevisionMeta[]; nextCursor: string | null }> {
-  const found = await reportHistory(tx, actor, undefined, { after, limit: HISTORY_PAGE + 1 });
+export async function reportHistoryPage(tx: Tx, actor: Actor, after?: string, sites: Sites = "all"): Promise<{ rows: RevisionMeta[]; nextCursor: string | null }> {
+  const found = await reportHistory(tx, actor, undefined, { after, limit: HISTORY_PAGE + 1, sites });
   if (found.length <= HISTORY_PAGE) return { rows: found, nextCursor: null };
   const shown = found.slice(0, HISTORY_PAGE);
   const last = shown.at(-1)!;
@@ -391,7 +399,6 @@ export async function getRevision(tx: Tx, actor: Actor, inspectionId: string, re
     await tx.execute(sql`select r.snapshot, ${metaColumns} where r.inspection_id = ${inspectionId} ${pick} order by r.revision desc limit 1`),
   )[0];
   if (!found) throw notFound("That report has not been submitted.");
-  await requireLabRead(tx, actor, found.labId);
   const { snapshot, ...meta } = found;
   return { meta: withRef(meta), report: snapshot };
 }

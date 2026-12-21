@@ -7,13 +7,13 @@
  * transaction of the change they report.
  */
 import { sql, type SQL } from "drizzle-orm";
+import { reminder } from "./maintenance";
 import { TERMINAL } from "@/lib/domain/work-status";
 import { todayIn } from "@/lib/domain/weeks";
-import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { getSettings } from "./settings";
-import { ticketCounts } from "./tickets";
+import { currentConditionJoin, currentHasGroup } from "./condition";
 
 export type AttentionLine = {
   key: string;
@@ -24,60 +24,37 @@ export type AttentionLine = {
   tone: "bad" | "warn" | "info";
 };
 
-
-
-/** Everything in the person's labs that is waiting for someone, with a link to the list that shows it. Only non-zero lines. */
+/** Everything that is waiting for someone, with a link to the list that shows it. Only non-zero lines. */
 export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
-  // Tickets first, for everyone, counted the same way the ticket queues count them.
-  const tickets = await ticketLines(tx, actor);
-  // A requester's account is told about its tickets and nothing about inventory, work or stock.
-  if (actor.role === "requester") return tickets;
-  return [...tickets, ...(await assetAttention(tx, actor))];
-}
-
-async function ticketLines(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
-  const counts = await ticketCounts(tx, actor);
-  const lines: AttentionLine[] = [];
-  const add = (key: string, count: number, label: string, href: string, tone: AttentionLine["tone"]) => count > 0 && lines.push({ key, count, label, href, tone });
-  if (counts.support) {
-    add("tickets_overdue", counts.overdue, "open tickets past their due date", "/tickets?view=overdue", "bad");
-    add("tickets_unassigned", counts.unassigned, "open tickets not yet given to anyone", "/tickets?view=unassigned", "warn");
-    add("tickets_assigned", counts.assigned, "open tickets assigned to you", "/tickets?view=assigned", "info");
-  }
-  const toConfirm = Number(rows<{ n: number }>(await tx.execute(sql`select count(*)::int as n from tickets where requester_id = ${actor.id} and status = 'resolved'`))[0]?.n ?? 0);
-  add("tickets_confirm", toConfirm, "of your tickets resolved and waiting for you to confirm", "/tickets?view=mine&status=resolved", "info");
-  return lines;
-}
-
-async function assetAttention(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
-  const labs = (await visibleLabs(tx, actor)).map((lab) => lab.id);
-  const all = seesAllSites(actor);
-  if (!all && labs.length === 0) return mine(tx, actor);
-  const inLabs = (column: string): SQL => (all ? sql`true` : sql`${sql.raw(column)} in (${sql.join(labs.map((id) => sql`${id}::uuid`), sql`, `)})`);
   const today = todayIn();
   const { licenceWarningDays } = await getSettings(tx);
   const one = async (query: SQL) => Number(rows<{ n: number }>(await tx.execute(query))[0]?.n ?? 0);
   const terminal = sql`(${sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `)})`;
   const openWork = sql`from work_orders w join items i on i.id = w.item_id join ref_options st on st.id = w.status_id join ref_options pr on pr.id = w.priority_id
-    where ${inLabs("i.lab_id")} and (st.seed_key is null or st.seed_key not in ${terminal})`;
+    where (st.seed_key is null or st.seed_key not in ${terminal})`;
   // The latest current assessment of each item, the same one the inventory list shows.
   const latest = sql`
     select i.id as item_id, i.kind, i.pool_revision, la.id as assessment_id, la.pool_revision as assessed_revision
     from items i left join lateral (
       select a.id, a.pool_revision from assessments a where a.item_id = i.id and a.superseded_at is null order by a.assessed_at desc, a.created_at desc, a.id desc limit 1) la on true
-    where ${inLabs("i.lab_id")} and i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply'`;
+    where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply'`;
 
   const lines: AttentionLine[] = [];
   const add = (key: string, count: number, label: string, href: string, tone: AttentionLine["tone"]) => count > 0 && lines.push({ key, count, label, href, tone });
 
+  add("maintenance_due", await one(sql`select count(*)::int as n from maintenance_schedules s
+    join items i on i.id = s.item_id join labs l on l.id = i.lab_id where ${reminder}`),
+    "maintenance schedules due or coming up", "/maintenance", "warn");
+  add("service_return", await one(sql`select count(*)::int as n from work_orders where downtime_since is not null`),
+    "items still out of service", "/maintenance", "warn");
   add("work_overdue", await one(sql`select count(*)::int as n ${openWork} and w.due_date < ${today}::date`), "work orders past their due date", "/actions", "bad");
   add("work_urgent", await one(sql`select count(*)::int as n ${openWork} and pr.seed_key in ('priority.critical', 'priority.high')`), "open work orders of high or critical priority", "/actions", "warn");
   add(
     "not_working",
     await one(sql`
-      select count(*)::int as n from (${latest}) x
-      where exists (select 1 from assessment_groups g join ref_options f on f.id = g.functional_condition_id where g.assessment_id = x.assessment_id and f.seed_key = 'functional_condition.not_working')`),
-    "items with units not working in their latest assessment",
+      select count(*)::int as n from items i ${currentConditionJoin}
+      where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply' and ${currentHasGroup(["functional_condition.not_working"])}`),
+    "items with units not working in their current condition",
     "/inventory",
     "bad",
   );
@@ -91,7 +68,7 @@ async function assetAttention(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
   );
   add(
     "checkouts_overdue",
-    await one(sql`select count(*)::int as n from checkouts c join items i on i.id = c.item_id where ${inLabs("i.lab_id")} and c.status = 'active' and c.due_date < ${today}::date`),
+    await one(sql`select count(*)::int as n from checkouts c join items i on i.id = c.item_id where c.status = 'active' and c.due_date < ${today}::date`),
     "checkouts past their due date",
     "/checkouts",
     "bad",
@@ -100,63 +77,42 @@ async function assetAttention(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
     "transfers_open",
     await one(sql`
       select count(*)::int as n from transfer_orders o
-      where o.status in ('in_transit', 'partially_received', 'closed_unresolved') and (${inLabs("o.from_lab_id")} or ${inLabs("o.to_lab_id")})`),
+      where o.status in ('in_transit', 'partially_received', 'closed_unresolved')`),
     "transfers with something not yet received or accounted for",
     "/transfers",
     "warn",
   );
   add(
     "licences_expiring",
-    await one(sql`select count(*)::int as n from licences c where ${inLabs("c.lab_id")} and c.archived_at is null and c.expiry_date is not null and c.expiry_date <= ${today}::date + ${licenceWarningDays}::int`),
+    await one(sql`select count(*)::int as n from licences c where c.archived_at is null and c.expiry_date is not null and c.expiry_date <= ${today}::date + ${licenceWarningDays}::int`),
     `licences expired or expiring within ${licenceWarningDays} days`,
     "/licences",
     "warn",
   );
   add(
     "purchases_late",
-    await one(sql`select count(*)::int as n from purchase_requests p where ${inLabs("p.lab_id")} and p.status in ('ordered', 'partly_received') and p.expected_date < ${today}::date`),
+    await one(sql`select count(*)::int as n from purchase_requests p where p.status in ('ordered', 'partly_received') and p.expected_date < ${today}::date`),
     "orders past their expected delivery date",
     "/purchases",
     "bad",
   );
   add(
     "purchases_to_order",
-    await one(sql`select count(*)::int as n from purchase_requests p where ${inLabs("p.lab_id")} and p.status = 'approved'`),
+    await one(sql`select count(*)::int as n from purchase_requests p where p.status = 'approved'`),
     "approved purchase requests not ordered yet",
     "/purchases",
     "info",
   );
-  if (all) {
-    add("reviews", await one(sql`select count(*)::int as n from inspections ins where ins.status = 'submitted' and ins.submitted_by <> ${actor.id}`), "weekly reports waiting for review", "/reports", "info");
-    add("purchases_to_decide", await one(sql`select count(*)::int as n from purchase_requests p where p.status = 'requested' and p.requester_id <> ${actor.id}`), "purchase requests waiting for a decision", "/purchases", "info");
-  } else {
-    add("returned", await one(sql`select count(*)::int as n from inspections ins where ${inLabs("ins.lab_id")} and ins.status = 'returned'`), "weekly reports returned for changes", "/reports", "warn");
-    add("requests_open", await one(sql`select count(*)::int as n from checkout_requests r join items i on i.id = r.item_id where ${inLabs("i.lab_id")} and r.status in ('pending', 'partly_fulfilled')`), "requests for equipment waiting to be handed out", "/checkouts", "info");
-  }
-  return [...lines, ...(await mine(tx, actor))];
-}
-
-/** Things waiting for this person in particular, whatever labs they are assigned to. */
-async function mine(tx: Tx, actor: Actor): Promise<AttentionLine[]> {
-  const waiting = Number(rows<{ n: number }>(await tx.execute(sql`select count(*)::int as n from checkouts where recipient_user_id = ${actor.id} and status = 'active' and acceptance = 'pending'`))[0]?.n ?? 0);
-  return waiting > 0 ? [{ key: "awaiting_me", count: waiting, label: "handovers waiting for you to confirm", href: "/checkouts", tone: "info" }] : [];
+  add("reviews", await one(sql`select count(*)::int as n from inspections ins where ins.status = 'submitted'`), "weekly reports waiting for review", "/reports", "info");
+  add("purchases_to_decide", await one(sql`select count(*)::int as n from purchase_requests p where p.status = 'requested'`), "purchase requests waiting for a decision", "/purchases", "info");
+  // Handovers recorded before acceptance was removed, still waiting: the same list as the Checkouts page's "awaiting" view.
+  add("awaiting_me", await one(sql`select count(*)::int as n from checkouts where status = 'active' and acceptance = 'pending'`), "handovers waiting to be confirmed", "/checkouts", "info");
+  return lines;
 }
 
 // ---- notifications ----------------------------------------------------------
 
 export type Notification = { id: string; kind: string; title: string; href: string; createdAt: string; read: boolean };
-
-/**
- * Tells one person about something that has just been saved. Call inside the transaction of the change.
- * `dedupeKey` identifies the event; the same event never produces a second message for the same person.
- * Nobody is notified of their own action.
- */
-export async function notify(tx: Tx, actor: Actor, userId: string | null | undefined, kind: string, title: string, href: string, dedupeKey: string): Promise<void> {
-  if (!userId || userId === actor.id) return;
-  await tx.execute(sql`
-    insert into notifications (user_id, kind, title, href, dedupe_key) values (${userId}, ${kind}, ${title.slice(0, 300)}, ${href}, ${dedupeKey})
-    on conflict (user_id, dedupe_key) do nothing`);
-}
 
 export async function listNotifications(tx: Tx, actor: Actor, after?: string): Promise<{ notifications: Notification[]; unread: number; nextCursor: string | null }> {
   const PAGE = 50;

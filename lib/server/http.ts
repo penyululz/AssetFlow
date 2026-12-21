@@ -1,102 +1,104 @@
-import { cookies, headers } from "next/headers";
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
-import { actorFromToken, SESSION_ABSOLUTE_DAYS, type Actor } from "./auth";
+import type { Permission } from "@/lib/domain/permissions";
+import { gate, type Resolved } from "@/lib/edition/request";
+import type { Actor } from "./auth";
 import { getDb, type Db } from "./db";
-import { accountsRequired, localWorkspaceActor } from "./local-workspace";
-import { loadTimeZone } from "./settings";
-import { AppError, errorResponse, forbidden, sessionExpired } from "./errors";
+import type { Where } from "./local-gate";
+import { labsWhere, requireAnywhere, type Principal } from "./principal";
+import { AppError, errorResponse, forbidden } from "./errors";
 
-export const SESSION_COOKIE = "lr3_session";
+/**
+ * What a route needs before it runs (spec 5.2 step 4):
+ * - "session": anyone signed in (in standalone, the local operator);
+ * - "unmapped": not yet checked for hosted use, so refused in a hosted workspace and allowed in standalone;
+ * - { permission }: that permission held at one site at least; the handler narrows lists with `labs()`.
+ * The readiness check alone uses `publicRoute`.
+ */
+export type Need = "session" | "unmapped" | { permission: Permission };
 
-type Context = { db: Db; actor: Actor; request: Request };
-type PublicContext = { db: Db; request: Request };
+type Context = {
+  where: Where;
+  db: Db;
+  actor: Actor;
+  principal: Principal;
+  request: Request;
+  labs: (permission: Permission) => "all" | string[];
+  /** The CSRF token for this session as it stands after this request (renewed or not); null in standalone. */
+  csrf: string | null;
+};
 
-const noStore = { "Cache-Control": "no-store" };
+const noStore = { "Cache-Control": "private, no-store" };
 
 function fail(error: unknown) {
   const { status, body } = errorResponse(error);
   return NextResponse.json(body, { status, headers: noStore });
 }
 
-/** A foreign hostname must never acquire the automatic local administrator, even after DNS rebinding. */
-function checkLocalHost(head: Headers) {
-  if (accountsRequired()) return;
-  const host = head.get("host") ?? "";
-  if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i.test(host)) {
-    throw forbidden("Open AssetFlow using its address on this computer.", "BAD_HOST");
-  }
-}
-
-/** Checks local authority on every request, and rejects writes sent by another site's page. */
-async function checkOrigin(request: Request) {
+/** Who is asking, after the host check. Pages and other server code start here; API routes use `route`. */
+export async function currentPrincipal(db: Db = getDb()): Promise<Principal> {
   const head = await headers();
-  checkLocalHost(head);
-  if (request.method === "GET" || request.method === "HEAD") return;
-  if (request.headers.get("sec-fetch-site") === "cross-site") throw forbidden("This request did not come from the AssetFlow page.", "BAD_ORIGIN");
-  const origin = request.headers.get("origin");
-  if (!origin) return; // native clients do not send Origin; browser cross-site requests were checked above
-  const host = head.get("host");
-  let originHost: string | null = null;
-  try {
-    originHost = new URL(origin).host;
-  } catch {
-    originHost = null;
-  }
-  if (!host || originHost !== host) throw forbidden("This request did not come from the AssetFlow page.", "BAD_ORIGIN");
+  const resolved = await gate.resolve(db, head, gate.where(head, null), true, null);
+  return resolved!.principal;
 }
 
-export async function currentActor(db: Db = getDb()): Promise<Actor | null> {
-  // Every page and request starts here, so the reporting time zone is put in force here, before anything counts
-  // a date, but only after the request has passed the host check: a refused request never reaches the database.
-  if (!accountsRequired()) {
-    checkLocalHost(await headers());
-    await loadTimeZone(db);
-    return localWorkspaceActor(db);
-  }
-  await loadTimeZone(db);
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  return actorFromToken(db, token);
+/** The person a change is recorded against. Kept for callers that need only that. */
+export async function currentActor(db: Db = getDb()): Promise<Actor> {
+  return (await currentPrincipal(db)).actor;
 }
 
-/** A route anyone may call (sign-in, first-run setup). */
-export async function publicRoute(request: Request, run: (context: PublicContext) => Promise<NextResponse | unknown>) {
-  try {
-    await checkOrigin(request);
-    const result = await run({ db: getDb(), request });
-    return result instanceof NextResponse ? result : NextResponse.json(result, { headers: noStore });
-  } catch (error) {
-    return fail(error);
-  }
+/** The handler's answer, never cached. The edition adds what the person's own browser must keep, if anything. */
+function respond(result: unknown, renewed: Resolved["renewed"]) {
+  const response = result instanceof NextResponse ? result : NextResponse.json(result, { headers: noStore });
+  response.headers.set("Cache-Control", "private, no-store");
+  gate.renew(response, renewed);
+  return response;
 }
 
-/** A route that needs a signed-in user. The session is rechecked on every call. */
-export async function route(
-  request: Request,
-  run: (context: Context) => Promise<NextResponse | unknown>,
-  /**
-   * `requester: true` marks a route as part of ticketing or of a person's own messages. Every other route refuses a
-   * requester's account outright, so a route added later is closed to requesters until someone opens it on purpose.
-   */
-  options: { allowPasswordChangePending?: boolean; requester?: boolean } = {},
-) {
+/** Every API route: the checkpoint of spec 5.2, in order, then the handler. */
+export async function route(request: Request, need: Need, run: (context: Context) => Promise<NextResponse | unknown>) {
+  let head: Headers | null = null;
+  let renewed: Resolved["renewed"] = null;
   try {
-    await checkOrigin(request);
+    head = await headers();
+    const where = gate.where(head, new URL(request.url).pathname);
+    gate.origin(request, head, where);
     const db = getDb();
-    const actor = await currentActor(db);
-    if (!actor) throw sessionExpired();
-    if (actor.role === "requester" && !options.requester) throw forbidden("Your account is for tickets. This part of AssetFlow is not open to it.", "REQUESTER");
-    if (actor.mustChangePassword && !options.allowPasswordChangePending && request.method !== "GET") {
-      throw new AppError(403, "PASSWORD_CHANGE_REQUIRED", "Choose your own password before making changes.");
-    }
-    const result = await run({ db, actor, request });
-    return result instanceof NextResponse ? result : NextResponse.json(result, { headers: noStore });
+    const resolved = (await gate.resolve(db, head, where, true, request))!;
+    const { principal } = resolved;
+    renewed = resolved.renewed;
+    if (principal.kind === "account" && need === "unmapped") throw forbidden("This part of AssetFlow is not available in a shared workspace yet.", "NOT_YET_AVAILABLE");
+    if (typeof need === "object") requireAnywhere(principal, need.permission);
+    const csrf = gate.csrf(head, principal, renewed);
+    const result = await run({ where, db, actor: principal.actor, principal, request, labs: (permission) => labsWhere(principal, permission), csrf });
+    return respond(result, renewed);
+  } catch (error) {
+    const response = fail(error);
+    if (error instanceof AppError && head) gate.refused(response, error, head);
+    // Renewal already invalidated the incoming cookie, even if the handler refused the request.
+    return respond(response, renewed);
+  }
+}
+
+/**
+ * The readiness check, and an edition's ways to start a session: answers without a session, and must return nothing
+ * about the workspace. In standalone it still opens the local workspace, which is how a first start creates it.
+ */
+export async function publicRoute(request: Request, run: (context: { db: Db; principal: Principal | null; request: Request; where: Where }) => Promise<NextResponse | unknown>) {
+  try {
+    const head = await headers();
+    const path = new URL(request.url).pathname;
+    const where = gate.where(head, path);
+    gate.origin(request, head, where);
+    const db = getDb();
+    if (request.method === "GET" && path === "/api/ready" && (await gate.readyWithoutOpening(db)))
+      return respond(await run({ db, principal: null, request, where }), null);
+    const resolved = await gate.resolve(db, head, where, false, null);
+    return respond(await run({ db, principal: resolved?.principal ?? null, request, where }), null);
   } catch (error) {
     return fail(error);
   }
 }
-
-/** A route any signed-in person may call, a requester included: ticketing, their own messages, their own password. */
-export const memberRoute: typeof route = (request, run, options = {}) => route(request, run, { ...options, requester: true });
 
 // Larger inputs (workbooks and evidence) use the separately bounded multipart reader.
 export const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
@@ -128,22 +130,6 @@ export async function readJson(request: Request): Promise<Record<string, unknown
   } catch {
     return {};
   }
-}
-
-export async function setSessionCookie(response: NextResponse, token: string) {
-  // The application is reached only from this computer's own window, over 127.0.0.1. The cookie never travels on a network.
-  response.cookies.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    // Only ever served over http on this computer (127.0.0.1), so the cookie cannot be "secure"-only.
-    secure: false,
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_ABSOLUTE_DAYS * 24 * 60 * 60,
-  });
-}
-
-export async function clientIp(): Promise<string> {
-  return "local"; // every request comes from this computer
 }
 
 export type UploadLimits = { maxBodyBytes: number; maxFileBytes: number; maxFiles: number; maxFields: number; maxFieldBytes: number };

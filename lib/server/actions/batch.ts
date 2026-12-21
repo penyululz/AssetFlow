@@ -1,12 +1,11 @@
 import { sql } from "drizzle-orm";
 import type { Actor } from "../auth";
-import { requireLabWrite } from "../access";
 import type { Tx } from "../db";
 import { AppError, validation, type Issue } from "../errors";
 import type { ItemRow } from "../inventory";
-import { parseItemCreate, runItemCreate, tagOwner, type ItemCreateInput } from "./item-create";
+import { assetNumberHolder, assetNumberTaken, parseItemCreate, runItemCreate, tagOwner, type ItemCreateInput } from "./item-create";
 
-const ROW_FIELDS = ["tag", "serial", "ipAddress", "anydeskId", "location", "notes"] as const;
+const ROW_FIELDS = ["tag", "serial", "ipAddress", "anydeskId", "location", "notes", "assetNumber"] as const;
 
 /** Rows that failed their own checks are null; their problems are in `issues` and reported together with tag clashes. */
 export type BatchInput = { labId: string; rows: (ItemCreateInput | null)[]; issues: Issue[] };
@@ -25,16 +24,22 @@ export function parseBatchCreate(payload: unknown): BatchInput {
   const issues: Issue[] = [];
   const parsed: (ItemCreateInput | null)[] = [];
   const seenTags = new Map<string, number>();
+  const seenNumbers = new Set<string>();
   list.forEach((entry, index) => {
     const row = (entry ?? {}) as Record<string, unknown>;
     const overrides = Object.fromEntries(ROW_FIELDS.filter((key) => typeof row[key] === "string" && (row[key] as string).trim()).map((key) => [key, row[key]]));
     try {
-      const input = parseItemCreate({ ...shared, tag: undefined, serial: undefined, ipAddress: undefined, anydeskId: undefined, ...overrides, tracking: "individual", quantity: undefined });
+      const input = parseItemCreate({ ...shared, tag: undefined, assetNumber: undefined, serial: undefined, ipAddress: undefined, anydeskId: undefined, ...overrides, tracking: "individual", quantity: undefined });
       parsed.push(input);
       if (input.tag) {
         const key = input.tag.toLowerCase();
         if (seenTags.has(key)) issues.push({ path: "tag", message: `Tag ${input.tag} is used twice in this batch.`, row: index });
         else seenTags.set(key, index);
+      }
+      if (input.assetNumber) {
+        const key = input.assetNumber.toLowerCase().replace(/\s+/g, "");
+        if (seenNumbers.has(key)) issues.push({ path: "assetNumber", message: `Asset number ${input.assetNumber} is used twice in this batch.`, row: index });
+        else seenNumbers.add(key);
       }
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
@@ -54,12 +59,16 @@ export function parseBatchCreate(payload: unknown): BatchInput {
 
 export async function runBatchCreate(tx: Tx, actor: Actor, input: BatchInput): Promise<{ items: ItemRow[] }> {
   // Tags already in use are found for every row before the first insert, so the answer lists them all.
-  await requireLabWrite(tx, actor, input.labId);
   const issues: Issue[] = [...input.issues];
   for (const [index, row] of input.rows.entries()) {
     if (!row?.tag) continue;
     const owner = await tagOwner(tx, row.tag);
     if (owner) issues.push({ path: "tag", message: `Tag ${row.tag} is already used by ${owner.name} in ${owner.lab}.`, row: index });
+  }
+  for (const [index, row] of input.rows.entries()) {
+    if (!row?.assetNumber) continue;
+    const holder = await assetNumberHolder(tx, row.assetNumber);
+    if (holder) issues.push(assetNumberTaken(row.assetNumber, holder, index));
   }
   if (issues.length) throw validation(issues);
 

@@ -1,7 +1,6 @@
 /** Recording and amending dated assessments. */
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
-import { requireLabWrite } from "../access";
 import { readAssessment } from "../assessments";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
@@ -147,7 +146,6 @@ async function lockItem(tx: Tx, actor: Actor, itemId: string): Promise<Item> {
     await tx.execute(sql`select id, lab_id, quantity, tracking, kind, pool_revision, version, (archived_at is null and lifecycle = 'active') as usable from items where id = ${itemId} for update`),
   )[0];
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabWrite(tx, actor, item.lab_id);
   // Physical and functional condition mean something for equipment and tools. They are not invented for supplies.
   if (item.kind === "supply") throw validation([{ path: "itemId", message: "Supplies are counted, not assessed. Record a stock movement instead." }]);
   if (!item.usable) throw validation([{ path: "itemId", message: "This item is archived or no longer in service, so it cannot be assessed." }]);
@@ -256,7 +254,6 @@ export async function runAssessmentAttach(tx: Tx, actor: Actor, input: AttachInp
   if (!pointer) throw notFound("That assessment no longer exists.");
   // The item is locked, as for every assessment write, so the lab cannot change under the permission check.
   const item = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from items where id = ${pointer.item_id} for update`))[0]!;
-  await requireLabWrite(tx, actor, item.lab_id);
   const file = rows<{ purpose: string; created_by: string }>(await tx.execute(sql`select purpose, created_by from files where id = ${input.fileId}`))[0];
   // Only a file this person uploaded as evidence: a file ID learnt some other way cannot be attached.
   if (!file || file.purpose !== "assessment" || file.created_by !== actor.id) throw validation([{ path: "fileId", message: "Choose a photo or a PDF to attach." }]);
@@ -290,7 +287,6 @@ export async function runAssessmentDetach(tx: Tx, actor: Actor, input: DetachInp
   )[0];
   if (!pointer) throw notFound("That attachment no longer exists.");
   const item = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from items where id = ${pointer.item_id} for update`))[0]!;
-  await requireLabWrite(tx, actor, item.lab_id);
   const changed = rows(await tx.execute(sql`update assessment_attachments set removed_at = now(), removed_by = ${actor.id}, remove_reason = ${input.reason} where id = ${input.id} and removed_at is null returning id`));
   if (changed.length === 0) throw conflict("ALREADY_REMOVED", "That attachment has already been removed.");
   await audit(tx, actor, "assessment.detach", pointer.assessment_id, item.lab_id, { attachmentId: input.id, reason: input.reason });

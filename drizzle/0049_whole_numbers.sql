@@ -1,0 +1,2 @@
+ALTER TABLE "custom_fields" DROP CONSTRAINT "custom_fields_kind_ck";--> statement-breakpoint
+ALTER TABLE "custom_fields" ADD CONSTRAINT "custom_fields_kind_ck" CHECK ("custom_fields"."kind" in ('text','number','whole','date','yes_no','choice'));

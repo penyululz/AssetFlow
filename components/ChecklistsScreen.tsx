@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import type { ChecklistItem } from "@/lib/client/types";
-import { useShell } from "./AppShell";
+import { useManagement } from "./AppShell";
+import {FlowRow,ModuleIndex} from "./FlowUI";
+import {Button} from "./WorkspaceUI";
 import { Icon } from "./Icon";
 
 type Template = { id: string; name: string; labId: string | null; lab: string | null; version: number; items: ChecklistItem[] };
@@ -12,9 +14,11 @@ type Line = { text: string; required: boolean };
 
 const failureText = saveFailureText;
 
-/** Administrators set the weekly checklist: one shared list, and optionally a different one per lab. */
-export function ChecklistsScreen() {
-  const shell = useShell();
+/** The weekly checklist is set here: one shared list, and optionally a different one per lab. */
+export function ChecklistsScreen({home,close}:{home?:SiteOptions;close?:()=>void}={}) {
+  const [all,manageAll]=useState(false);
+  const [line,focusLine]=useState<number>();
+  const shell = useManagement();
   const [templates, setTemplates] = useState<Template[] | null>(null);
   // The open editor and what has been typed in it are kept, so leaving this page does not lose an unsaved checklist.
   const editingKept = useKept<{ labId: string; from?: Template } | null>(shell.user.id, "checklists:editing", null);
@@ -34,17 +38,46 @@ export function ChecklistsScreen() {
   useEffect(() => void load(), [load]);
   // A save that finished after its form was closed and opened again still shows up here.
   useSaveSettled(load);
+  useEffect(()=>{
+    if(!home)return;
+    window.scrollTo(0,0);
+    if(editing&&line!==undefined)document.getElementById("check-text-"+line)?.focus();
+  },[home,editing,line,all]);
+
+  if(home&&!all&&!editing&&!error){
+    if(!templates)return <p role="status" aria-busy="true">Loading checklist templates…</p>;
+    const site=home.site;
+    const template=templates.find(t=>t.labId===site?.id)??templates.find(t=>!t.labId);
+    const items=template?.items??[];
+    function edit(index?:number){
+      focusLine(index);
+      setEditing({labId:template?template.labId??"":site?.id??"",from:template});
+    }
+    const inspection=home.inspectionSites.find(s=>s.id===site?.id);
+    return <ModuleIndex group="Settings" site={site?.name??"Workspace"} title="Checklist templates"
+      subtitle={(template?.name??"No template yet")+" · Weekly inspection."} primary={template?"Edit defaults":"New checklist"}
+      run={()=>edit()} list="Inspection template" count={items.length} related={<>
+        {inspection&&<FlowRow title="Open inspection" detail="Use this checklist" icon="clipboard" href={"/inspections?lab="+inspection.id}/>}
+        <FlowRow title="All templates" detail="Shared defaults and site versions" icon="stack" onClick={()=>{focusLine(undefined);manageAll(true);}}/>
+        <FlowRow title="Settings" detail="Back to all categories" icon="gear" onClick={close}/>
+      </>}>
+      {items.map((item,i)=><FlowRow key={item.key} title={item.text} icon={i===1?"building":i===2?"monitor":"check"}
+        detail={item.required?"Required":"Optional"} onClick={()=>edit(i)}/>)}
+      {!items.length&&<p>Add checks to use in future inspections.</p>}
+    </ModuleIndex>;
+  }
 
   return (
     <div className="stack-lg">
+      {home&&all&&!editing&&<Button onClick={()=>manageAll(false)}>Checklist templates</Button>}
       <header className="page-head">
         <div>
           <h1>Checklists</h1>
           <p className="muted">The checks answered in step 3 of each weekly report. Saving makes a new version; weeks already answered keep the version they used.</p>
         </div>
-        <button type="button" className="button primary" onClick={() => setEditing({ labId: "" })}>
+        {(!home||!editing)&&<button type="button" className="button primary" onClick={() => setEditing({ labId: "" })}>
           <Icon name="plus" /> New checklist
-        </button>
+        </button>}
       </header>
       {error && (
         <p className="notice" role="status">
@@ -54,6 +87,7 @@ export function ChecklistsScreen() {
       {editing && (
         <TemplateForm
           key={editing.from?.id ?? "new"}
+          templates={templates ?? []}
           labs={shell.summary.labs}
           labId={editing.labId}
           from={editing.from}
@@ -65,9 +99,9 @@ export function ChecklistsScreen() {
           }}
         />
       )}
-      {templates === null ? (
+      {home&&editing?null:templates === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading checklists" />
-      ) : templates.length === 0 ? (
+      ) : error && templates.length === 0 ? null : templates.length === 0 ? (
         <div className="empty">
           <Icon name="check" size={32} />
           <p>No checklist yet. Without one, step 3 of the weekly report has nothing to answer.</p>
@@ -100,8 +134,8 @@ export function ChecklistsScreen() {
   );
 }
 
-function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: string; code: string; name: string }[]; labId: string; from?: Template; onCancel: () => void; onSaved: (version: number) => void }) {
-  const shell = useShell();
+function TemplateForm({ templates, labs, labId, from, onCancel, onSaved }: { templates:Template[]; labs: { id: string; code: string; name: string }[]; labId: string; from?: Template; onCancel: () => void; onSaved: (version: number) => void }) {
+  const shell = useManagement();
   const key = `checklist:${from?.id ?? "new"}`;
   const kept = useKept(shell.user.id, key, {
     name: from?.name ?? "Weekly site checklist",
@@ -123,7 +157,7 @@ function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: st
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    const outcome = await saver.save<{ template: { version: number } }>("checklist.saveTemplate", { name, labId: lab || null, items: lines.filter((line) => line.text.trim()) }, kept);
+    const outcome = await saver.save<{ template: { version: number } }>("checklist.saveTemplate", { name, labId: lab || null, expectedVersion:from?.version??templates.find(t=>t.labId===(lab||null))?.version ?? 0, items: lines.filter((line) => line.text.trim()) }, kept);
     if (!outcome.ok) return;
     if (outcome.keptNewer) shell.toast({ message: `Saved as version ${outcome.result.template.version}. What you changed after pressing Save is still here and has not been saved.` });
     else onSaved(outcome.result.template.version);
@@ -188,3 +222,5 @@ function TemplateForm({ labs, labId, from, onCancel, onSaved }: { labs: { id: st
     </form>
   );
 }
+
+type SiteOptions = { site: { id: string; name: string } | null; inspectionSites: { id: string }[] };

@@ -38,6 +38,8 @@
   ],
   "exclude": [
     "node_modules",
+    "build",
+    "pro",
     "desktop",
     "dist",
     ".tools",

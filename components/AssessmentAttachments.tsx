@@ -214,7 +214,7 @@ export function AttachForm({ assessment, onChanged }: { assessment: Assessment; 
       {form.problem}
       <div className="actions">
         <button type="submit" className="button small" disabled={form.busy || sending}>
-          <Icon name="plus" size={16} /> {sending ? "Sending…" : form.busy ? "Attaching…" : "Attach"}
+          <Icon name="attachment" size={16} /> {sending ? "Sending…" : form.busy ? "Attaching…" : "Attach"}
         </button>
         {sending && (
           <button

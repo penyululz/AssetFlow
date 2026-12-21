@@ -1,18 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { fridayOnOrAfter, previousFriday, todayIn } from "../../lib/domain/weeks";
-import { ADMIN, apiAs, createLab, createStaff, mutate, ownerPool, signIn, unique } from "./helpers";
+import { api, createLab, mutate, ownerPool, unique } from "./helpers";
 
 type Item = { item: { id: string; tag: string } };
 const friday = fridayOnOrAfter(todayIn());
 
 test("the weekly report is completed step by step, unsaved answers survive moving between steps, and it is submitted, approved, exported and rolled into a period report", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  const projector = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Projector"), tracking: "individual" });
-  await mutate(admin, "checklist.saveTemplate", { name: "Weekly lab checklist", labId: lab.id, items: [{ text: "Gas taps closed" }, { text: "Benches clear" }] });
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const projector = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Projector"), tracking: "individual" });
+  await mutate(local, "checklist.saveTemplate", { name: "Weekly lab checklist", labId: lab.id, items: [{ text: "Gas taps closed" }, { text: "Benches clear" }] });
 
-  await signIn(page, tech.login, tech.password);
   await page.goto(`/labs/${lab.id}/week/${friday}`);
   const steps = page.getByRole("navigation", { name: "Steps of the weekly report" });
   const step = (name: string) => steps.getByRole("button", { name });
@@ -53,9 +51,9 @@ test("the weekly report is completed step by step, unsaved answers survive movin
   await page.getByRole("button", { name: "Submit for review" }).click();
   await expect(page.getByTestId("week-status")).toContainText("Waiting for review");
 
-  // An administrator approves it; the stored report can be downloaded in both formats.
-  const current = (await (await admin.get(`/api/labs/${lab.id}/week/${friday}/report`)).json()) as { report: { inspection: { id: string; version: number } } };
-  await mutate(admin, "inspection.review", { inspectionId: current.report.inspection.id, expectedVersion: current.report.inspection.version, decision: "approved", comment: "Thanks" });
+  // The week is approved; the stored report can be downloaded in both formats.
+  const current = (await (await local.get(`/api/labs/${lab.id}/week/${friday}/report`)).json()) as { report: { inspection: { id: string; version: number } } };
+  await mutate(local, "inspection.review", { inspectionId: current.report.inspection.id, expectedVersion: current.report.inspection.version, decision: "approved", comment: "Thanks" });
   await page.goto(`/reports/${current.report.inspection.id}`);
   await expect(page.getByTestId("report")).toContainText("Gas taps closed");
   for (const [label, type] of [["Download PDF", "application/pdf"], ["Download Excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]] as const) {
@@ -79,25 +77,19 @@ test("the weekly report is completed step by step, unsaved answers survive movin
   const excel = await page.request.get(`/api/reports/period/export?lab=${lab.id}&from=${friday.slice(0, 8)}01&to=${friday}&format=xlsx`);
   expect(excel.status()).toBe(200);
 
-  // A technician cannot read checklist administration through the API.
-  const own = await apiAs(playwright.request, baseURL!, tech.login, tech.password);
-  expect((await own.get("/api/checklists")).status()).toBe(403);
-  await own.dispose();
-  await admin.dispose();
+  await local.dispose();
 });
 
 test("a work order's status is moved on from step 2 of the weekly report, with the same rules as Issues and work orders", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Panel PC"), tracking: "individual" });
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const pc = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Panel PC"), tracking: "individual" });
   const owner = ownerPool();
   const opt = Object.fromEntries((await owner.query("select seed_key, id from ref_options where seed_key in ('required_actions.needs_inspection', 'priority.high')")).rows.map((row) => [row.seed_key, row.id]));
   const title = unique("Check the panel cable");
-  await mutate(admin, "workorder.create", { itemId: pc.item.id, title, actionIds: [opt["required_actions.needs_inspection"]], priorityId: opt["priority.high"] });
-  await admin.dispose();
+  await mutate(local, "workorder.create", { itemId: pc.item.id, title, actionIds: [opt["required_actions.needs_inspection"]], priorityId: opt["priority.high"] });
+  await local.dispose();
 
-  await signIn(page, tech.login, tech.password);
   await page.goto(`/labs/${lab.id}/week/${friday}`);
   await page.getByRole("navigation", { name: "Steps of the weekly report" }).getByRole("button", { name: "Maintenance and incidents" }).click();
   const order = page.getByTestId("step2-work-orders").locator("> li", { hasText: title });
@@ -125,27 +117,25 @@ test("a work order's status is moved on from step 2 of the weekly report, with t
 });
 
 test("a week where nothing was touched is submitted with last week's results carried over and marked as not re-checked", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Faulty PC"), tracking: "individual" });
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const pc = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Faulty PC"), tracking: "individual" });
   // Last week's result can only be recorded for equipment the site had last week, so the PC is dated back.
   const owner = ownerPool();
   await owner.query("update item_state_history set valid_from = now() - interval '60 days' where item_id = $1", [pc.item.id]);
   const powerIssue = (await owner.query("select id from ref_options where seed_key = 'issue_types.power_issue'")).rows[0].id as string;
   await owner.end();
   const lastFriday = previousFriday(friday);
-  const earlier = await mutate<{ inspection: { id: string } }>(admin, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
-  await mutate(admin, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
-  await mutate(admin, "issue.create", { itemId: pc.item.id, summary: "Fan noise", issueTypeIds: [powerIssue], affectedQuantity: 1, firstIdentified: lastFriday });
+  const earlier = await mutate<{ inspection: { id: string } }>(local, "inspection.open", { labId: lab.id, weekEnding: lastFriday });
+  await mutate(local, "inspection.observe", { expectedRevision: 0, inspectionId: earlier.inspection.id, itemId: pc.item.id, groups: [{ quantity: 1, presence: "present", condition: "needs_repair", note: "Fan noise" }] });
+  await mutate(local, "issue.create", { itemId: pc.item.id, summary: "Fan noise", issueTypeIds: [powerIssue], affectedQuantity: 1, firstIdentified: lastFriday });
   // This week: only the checklist is answered; the PC is not touched.
-  await mutate(admin, "checklist.saveTemplate", { name: "Carry checklist", labId: lab.id, items: [{ text: "Room locked" }] });
-  const week = await mutate<{ inspection: { id: string } }>(admin, "inspection.open", { labId: lab.id, weekEnding: friday });
-  const shown = (await (await admin.get(`/api/labs/${lab.id}/week/${friday}/report`)).json()) as { report: { checklist: { templateId: string } } };
-  await mutate(admin, "inspection.answer", { inspectionId: week.inspection.id, templateId: shown.report.checklist.templateId, itemKey: "c1", expectedVersion: 0, result: "pass", note: null });
-  await admin.dispose();
+  await mutate(local, "checklist.saveTemplate", { name: "Carry checklist", labId: lab.id, items: [{ text: "Room locked" }] });
+  const week = await mutate<{ inspection: { id: string } }>(local, "inspection.open", { labId: lab.id, weekEnding: friday });
+  const shown = (await (await local.get(`/api/labs/${lab.id}/week/${friday}/report`)).json()) as { report: { checklist: { templateId: string } } };
+  await mutate(local, "inspection.answer", { inspectionId: week.inspection.id, templateId: shown.report.checklist.templateId, itemKey: "c1", expectedVersion: 0, result: "pass", note: null });
+  await local.dispose();
 
-  await signIn(page, tech.login, tech.password);
   await page.goto(`/labs/${lab.id}/week/${friday}`);
   const row = page.getByTestId("inspect-list").locator(`> li[data-item="${pc.item.tag}"]`);
   await expect(row.getByTestId("result")).toContainText("Not checked this week");

@@ -18,19 +18,21 @@ export default defineConfig({
   },
   webServer: {
     command: "npx tsx tests/e2e/server.ts",
-    url: `http://127.0.0.1:${port}/api/setup`,
+    url: `http://127.0.0.1:${port}/api/ready`,
     timeout: 180_000,
     reuseExistingServer: false,
   },
   projects: [
-    { name: "first-run", testMatch: /first-run\.setup\.ts/, use: { viewport: { width: 1280, height: 800 } } },
-    { name: "desktop-1280", dependencies: ["first-run"], testMatch: /.*\.spec\.ts/, use: { viewport: { width: 1280, height: 800 } } },
+    // The first-run check needs the empty database, so it runs alone and first; every other project waits for it.
+    { name: "first-run", testMatch: /first-run\.spec\.ts/, use: { viewport: { width: 1280, height: 800 } } },
+    { name: "desktop-1280", dependencies: ["first-run"], testMatch: /.*\.spec\.ts/, testIgnore: /first-run\.spec\.ts/, use: { viewport: { width: 1280, height: 800 } } },
     // Tablet: the layout and accessibility checks only.
-    { name: "tablet-768", dependencies: ["first-run"], testMatch: /.*\.spec\.ts/, grep: /accessibility|§0/, use: { viewport: { width: 768, height: 1024 }, hasTouch: true } },
+    { name: "tablet-768", dependencies: ["first-run"], testMatch: /.*\.spec\.ts/, testIgnore: /first-run\.spec\.ts/, grep: /accessibility|§0/, use: { viewport: { width: 768, height: 1024 }, hasTouch: true } },
     {
       name: "phone-360",
       dependencies: ["first-run"],
       testMatch: /.*\.spec\.ts/,
+      testIgnore: /first-run\.spec\.ts/,
       use: { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true },
     },
   ],

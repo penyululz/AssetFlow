@@ -1,0 +1,2 @@
+ALTER TABLE "transfer_resolutions" DROP CONSTRAINT "transfer_resolutions_kind_ck";--> statement-breakpoint
+ALTER TABLE "transfer_resolutions" ADD CONSTRAINT "transfer_resolutions_kind_ck" CHECK ("transfer_resolutions"."kind" in ('returned_to_sender','never_dispatched','written_off','reported_lost','found_at_destination'));

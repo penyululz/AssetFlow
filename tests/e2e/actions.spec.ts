@@ -1,20 +1,18 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createStaff, expectNoSidewaysScroll, mutate, ownerPool, signIn, unique } from "./helpers";
+import { api, createLab, expectNoSidewaysScroll, mutate, ownerPool, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
 type Item = { item: { id: string; tag: string } };
 
 test("an issue is reported, work is ordered, blocked, tested and completed; the issue stays open until it is resolved separately", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
   const name = unique("Faulty Laptop");
-  const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "individual" });
-  await admin.dispose();
+  const pc = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name, tracking: "individual" });
+  await local.dispose();
 
-  await signIn(page, tech.login, tech.password);
   await page.goto(`/inventory/${pc.item.id}`);
   await page.getByRole("tab", { name: "Issues and work" }).click();
   await expect(page.getByText("No issues recorded for this item.")).toBeVisible();
@@ -80,9 +78,10 @@ test("an issue is reported, work is ordered, blocked, tested and completed; the 
   // The Actions screen lists the same work; a finished order appears when "Open only" is off.
   await page.goto("/actions");
   await expect(page.getByTestId("issue-summary")).toContainText("open");
-  await expect(page.getByTestId("work-orders").locator("> li", { hasText: "Replace the battery" })).toHaveCount(0);
+  // Every site is listed, so look only at this test's own item: other runs leave orders with the same text.
+  await expect(page.getByTestId("work-orders").locator("> li", { hasText: "Replace the battery" }).filter({ hasText: name })).toHaveCount(0);
   await page.getByLabel("Open only").uncheck();
-  const listed = page.getByTestId("work-orders").locator("> li", { hasText: "Replace the battery" });
+  const listed = page.getByTestId("work-orders").locator("> li", { hasText: "Replace the battery" }).filter({ hasText: name });
   await expect(listed).toContainText(name);
   await listed.getByRole("button", { name: "Reopen" }).click();
   await listed.getByLabel("Why is it being reopened?").fill("Battery failing again");
@@ -91,15 +90,14 @@ test("an issue is reported, work is ordered, blocked, tested and completed; the 
 });
 
 test("accessibility: Actions and an item's Issues and work tab have no WCAG 2.2 AA violations that axe can detect", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const pc = await mutate<Item>(admin, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe Issue PC"), tracking: "individual" });
-  const reference = await (await admin.get("/api/reference?field=issue_types,required_actions,priority")).json();
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const pc = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe Issue PC"), tracking: "individual" });
+  const reference = await (await local.get("/api/reference?field=issue_types,required_actions,priority")).json();
   const opt = (key: string) => reference.options.find((option: { seedKey: string; id: string }) => option.seedKey === key).id;
-  const made = await mutate<{ issue: { id: string } }>(admin, "issue.create", { itemId: pc.item.id, summary: "No display", issueTypeIds: [opt("issue_types.display_issue")], affectedQuantity: 1 });
-  await mutate(admin, "workorder.create", { itemId: pc.item.id, issueId: made.issue.id, title: "Check the panel cable", actionIds: [opt("required_actions.needs_inspection")], priorityId: opt("priority.critical"), dueDate: "2026-01-02" });
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+  const made = await mutate<{ issue: { id: string } }>(local, "issue.create", { itemId: pc.item.id, summary: "No display", issueTypeIds: [opt("issue_types.display_issue")], affectedQuantity: 1 });
+  await mutate(local, "workorder.create", { itemId: pc.item.id, issueId: made.issue.id, title: "Check the panel cable", actionIds: [opt("required_actions.needs_inspection")], priorityId: opt("priority.critical"), dueDate: "2026-01-02" });
+  await local.dispose();
   const scan = async (label: string) => {
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);

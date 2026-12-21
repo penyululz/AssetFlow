@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { deletePlan } from "@/lib/server/delete";
-import { addLab, addUser, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { storeFile } from "@/lib/server/files";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
-// Delete for good, through the normal write path: only on archived things, only by an administrator,
+// Delete for good, through the normal write path: only on archived things, from the local workspace,
 // refused with a reason while something else depends on the thing, and recorded in the audit trail.
 
 type One = { item: { id: string; version: number; tag: string } };
@@ -23,16 +27,22 @@ const rowsOf = async (table: string, id: string) => Number((await t.owner.query(
 const option = async (field: string, label: string, parentId?: string) =>
   (await mutate<{ option: { id: string; version: number } }>(t.db, t.admin, "ref.create", { field, label, parentId })).option;
 
+let filesDir: string;
 beforeAll(async () => {
+  filesDir = mkdtempSync(path.join(os.tmpdir(), "lr3-delete-files-"));
+  process.env.LR3_FILES_DIR = filesDir;
   t = await openTestDb("lr3_delete");
   lab = (await addLab(t, "Delete Site")).lab.id;
   other = (await addLab(t, "Other Site")).lab.id;
   for (const row of (await t.owner.query("select seed_key, id from ref_options where seed_key is not null")).rows) opt[row.seed_key] = row.id;
 });
-afterAll(async () => t.close());
+afterAll(async () => {
+  await t.close();
+  rmSync(filesDir, { recursive: true, force: true });
+});
 
 describe("items", () => {
-  test("an administrator deletes an archived item, and one audit entry says so", async () => {
+  test("the local workspace deletes an archived item, and one audit entry says so", async () => {
     const made = await make("Unwanted scope");
     await mutate(t.db, t.admin, "issue.create", { itemId: made.item.id, summary: "Dead", issueTypeIds: [opt["issue_types.power_issue"]], affectedQuantity: 1 });
     const item = (await mutate<One>(t.db, t.admin, "item.archive", { id: made.item.id })).item;
@@ -49,15 +59,6 @@ describe("items", () => {
     const restored = (await mutate<One>(t.db, t.admin, "item.restore", { id: item.id })).item;
     const refused = await failure(mutate(t.db, t.admin, "item.delete", { id: item.id, expectedVersion: restored.version }));
     expect(refused.code).toBe("NOT_ARCHIVED");
-    expect(await rowsOf("items", item.id)).toBe(1);
-  });
-
-  test("refuses a technician", async () => {
-    const tech = await addUser(t, "technician", "Delete Tech", [lab]);
-    const item = await archived("Tech target");
-    const refused = await failure(mutate(t.db, tech, "item.delete", { id: item.id }));
-    expect(refused.status).toBe(403);
-    expect(refused.message).toBe("Only an administrator can delete records.");
     expect(await rowsOf("items", item.id)).toBe(1);
   });
 
@@ -92,6 +93,26 @@ describe("places", () => {
   });
 });
 
+describe("places named in an audit", () => {
+  test("the plan gives the reason and the delete is refused", async () => {
+    type P = { place: { id: string; version: number } };
+    const place = (await mutate<P>(t.db, t.admin, "place.create", { labId: lab, name: "Audited store" })).place;
+    const shut = (await mutate<P>(t.db, t.admin, "place.archive", { id: place.id, expectedVersion: place.version })).place;
+    const audit = (await t.owner.query("insert into audits (lab_id, status, started_by) values ($1, 'finished', $2) returning number", [lab, t.admin.id])).rows[0];
+    const first = (await t.owner.query("select id from audits where lab_id = $1 and number = $2", [lab, audit.number])).rows[0].id;
+    await t.owner.query("insert into audit_places (audit_id, place_id, done_by) values ($1, $2, $3)", [first, shut.id, t.admin.id]);
+    // A later audit naming it too: the lowest number is the one quoted.
+    const later = (await t.owner.query("insert into audits (lab_id, status, started_by) values ($1, 'cancelled', $2) returning id", [lab, t.admin.id])).rows[0].id;
+    await t.owner.query("insert into audit_lines (audit_id, place_id, scanned_text, result, recorded_by) values ($1, $2, 'X-1', 'unexpected', $3)", [later, shut.id, t.admin.id]);
+    const text = `This place is named in audit AU-${String(audit.number).padStart(5, "0")}, so it is kept. It can stay archived.`;
+    expect((await deletePlan(t.db, t.admin, "place", shut.id)).refusal).toBe(text);
+    const refused = await failure(mutate(t.db, t.admin, "place.delete", { id: shut.id, expectedVersion: shut.version }));
+    expect(refused.code).toBe("DELETE_REFUSED");
+    expect(refused.message).toBe(text);
+    expect(await rowsOf("places", shut.id)).toBe(1);
+  });
+});
+
 describe("sites", () => {
   test("refuses a site that still has items", async () => {
     const site = (await addLab(t, "Busy Site")).lab.id;
@@ -99,6 +120,19 @@ describe("sites", () => {
     await mutate(t.db, t.admin, "lab.archive", { id: site });
     const refused = await failure(mutate(t.db, t.admin, "lab.delete", { id: site }));
     expect(refused.message).toBe("This site still has 1 item, archived ones included. Delete it first.");
+  });
+
+  test("refuses a site whose places an audit names, naming the audit, so it does not send the user to delete them", async () => {
+    type P = { place: { id: string; version: number } };
+    const site = (await addLab(t, "Audited Site")).lab.id;
+    const place = (await mutate<P>(t.db, t.admin, "place.create", { labId: site, name: "Audited room" })).place;
+    await mutate(t.db, t.admin, "place.archive", { id: place.id, expectedVersion: place.version });
+    const audit = (await t.owner.query("insert into audits (lab_id, status, started_by) values ($1, 'finished', $2) returning id, number", [site, t.admin.id])).rows[0];
+    await t.owner.query("insert into audit_places (audit_id, place_id, done_by) values ($1, $2, $3)", [audit.id, place.id, t.admin.id]);
+    await mutate(t.db, t.admin, "lab.archive", { id: site });
+    const text = `This site still has 1 place, archived ones included. A place named in audit AU-${String(audit.number).padStart(5, "0")} is kept, so this site is kept too. It can stay archived.`;
+    expect((await deletePlan(t.db, t.admin, "lab", site)).refusal).toBe(text);
+    expect((await failure(mutate(t.db, t.admin, "lab.delete", { id: site }))).message).toBe(text);
   });
 
   test("refuses a site with history of items now elsewhere", async () => {
@@ -167,7 +201,10 @@ describe("licences and custom fields", () => {
 test("the plan lists what goes and changes nothing", async () => {
   const made = await make("Planned scope");
   await mutate(t.db, t.admin, "issue.create", { itemId: made.item.id, summary: "Flicker", issueTypeIds: [opt["issue_types.power_issue"]], affectedQuantity: 1 });
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 3)]);
+  const file = await storeFile(t.db, t.admin, { name: "front.png", bytes: png, purpose: "item" });
+  await mutate(t.db, t.admin, "item.attachment.add", { itemId: made.item.id, fileId: file.id, kind: "photo" });
   const live = await deletePlan(t.db, t.admin, "item", made.item.id);
-  expect(live).toMatchObject({ refusal: "Archive it first. Only archived things can be deleted.", removes: [{ what: "issues", count: 1 }] });
+  expect(live).toMatchObject({ refusal: "Archive it first. Only archived things can be deleted.", removes: [{ what: "issues", count: 1 }, { what: "photos and documents", count: 1 }] });
   expect(await rowsOf("items", made.item.id)).toBe(1);
 });

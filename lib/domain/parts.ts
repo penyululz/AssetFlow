@@ -1,14 +1,13 @@
 /**
- * Parts of the app a site may not use, which an administrator can take out of the menu under Settings.
+ * Parts of the app a site may not use, which can be taken out of the menu under Settings.
  * Hiding a part only takes it out of the menu, the command palette and the Maintenance page's links:
  * its records are kept, its pages still open from a link, and anything overdue in it is still reported under Needs attention.
  * The core of the app (sites, places, inventory, inspections, issues and work orders, reports) cannot be hidden.
  */
 export const OPTIONAL_PARTS = [
-  { key: "tickets", label: "Tickets", href: "/tickets", hint: "Support requests raised by staff." },
   { key: "transfers", label: "Transfers", href: "/transfers", hint: "Moving items between sites." },
-  { key: "checkouts", label: "Checkouts", href: "/checkouts", hint: "Lending equipment to people." },
-  { key: "procurement", label: "Procurement", href: "/purchases", hint: "Purchase requests and deliveries." },
+  { key: "checkouts", label: "Loans", href: "/checkouts", hint: "Lending equipment to people." },
+  { key: "procurement", label: "Purchases", href: "/purchases", hint: "Purchase requests and deliveries." },
   { key: "licences", label: "Licences", href: "/licences", hint: "Software licences and their seats." },
 ] as const;
 

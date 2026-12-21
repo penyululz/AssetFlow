@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
 import { reportToExcel, reportToPdf, safeCell } from "@/lib/server/export";
 import { buildWeekReport, getRevision } from "@/lib/server/reports";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 let t: TestDb;
@@ -15,7 +15,7 @@ const W = weekOf_(today_());
 beforeAll(async () => {
   t = await openTestDb("lr3_export");
   lab = (await addLab(t, "Electronics")).lab.id;
-  const tech = await addUser(t, "technician", "Export Tech", [lab]);
+  const tech = await formerStaff(t, "Export Tech");
   const group = await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Workstation", tracking: "group", quantity: 25 });
   const risky = await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "=HYPERLINK(\"http://x\",\"click\")", tracking: "individual" });
   inspectionId = (await mutate<{ inspection: { id: string } }>(t.db, tech, "inspection.open", { labId: lab, weekEnding: W })).inspection.id;
@@ -25,6 +25,7 @@ beforeAll(async () => {
   });
   await mutate(t.db, tech, "inspection.observe", { inspectionId, itemId: risky.item.id, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
   await mutate(t.db, tech, "inspection.declare", { inspectionId, noIncidents: true });
+  await mutate(t.db,tech,"inspection.notes",{inspectionId,expectedVersion:0,note:"Keyboard replacement on Friday"});
   const version = (await buildWeekReport(t.db, tech, lab, W)).inspection!.version;
   await mutate(t.db, tech, "inspection.submit", { inspectionId, expectedVersion: version });
 });
@@ -48,15 +49,16 @@ describe("scenario Y: exports come from the stored report and agree with it", ()
     const { meta, report } = await getRevision(t.db, t.admin, inspectionId);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((await reportToExcel(meta, report)) as unknown as ArrayBuffer);
-    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Asset_Register", `WEEK ${W}`, "Equipment", "Asset details", "Issues", "Issue history", "Work orders", "Work order progress", "Activity", "Assessments", "Checklist"]);
+    expect(book.worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Asset_Register", `WEEK ${W}`, "Inspection results", "Asset details", "Issues", "Issue history", "Work orders", "Work order progress", "Activity", "Assessments", "Checklist"]);
 
     const summary = Object.fromEntries(book.getWorksheet("Summary")!.getSheetValues().slice(1).map((row) => [(row as unknown[])[1], (row as unknown[])[2]]));
     expect(summary["Availability (%)"]).toBe(report.availability.percent);
     expect(summary["Working and present (units)"]).toBe(20);
     expect(summary["Registered units"]).toBe(26);
     expect(summary["Report"]).toBe(meta.ref);
+    expect(summary["Inspection notes"]).toBe("Keyboard replacement on Friday");
 
-    const equipment = book.getWorksheet("Equipment")!;
+    const equipment = book.getWorksheet("Inspection results")!;
     const rows = equipment.getSheetValues().slice(2) as unknown[][];
     const units = rows.reduce((sum, row) => sum + Number(row[4]), 0);
     expect(units).toBe(report.progress.checkedUnits);
@@ -69,6 +71,21 @@ describe("scenario Y: exports come from the stored report and agree with it", ()
     expect(texts.some((value) => value.startsWith("'=HYPERLINK"))).toBe(true);
     expect(texts.some((value) => value.startsWith("'+cmd"))).toBe(true);
     expect(equipment.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
+  });
+
+  test("the workbook suits any kind of asset: computer columns appear only when a computer was recorded", async () => {
+    const { meta, report } = await getRevision(t.db, t.admin, inspectionId);
+    const headings = async (one: typeof report) => {
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load((await reportToExcel(meta, one)) as unknown as ArrayBuffer);
+      return (book.getWorksheet("Asset_Register")!.getRow(1).values as string[]).slice(1);
+    };
+    const plain = await headings(report);
+    expect(plain.slice(0, 3)).toEqual(["Site", "Item", "Asset ID"]);
+    expect(plain.slice(-2)).toEqual(["Used for", "Notes"]);
+    expect(plain).not.toContain("CPU");
+    const details = { ...report.details!, items: report.details!.items.map((item, index) => (index ? item : { ...item, cpu: "Core i5" })) };
+    expect(await headings({ ...report, details })).toEqual([...plain, "CPU", "RAM", "Storage", "Operating system", "IP address"]);
   });
 
   test("the PDF is produced for the same revision", async () => {
@@ -87,7 +104,7 @@ describe("scenario Y: exports come from the stored report and agree with it", ()
     expect(pages).toBeGreaterThan(10);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((await reportToExcel(meta, big)) as unknown as ArrayBuffer);
-    expect(book.getWorksheet("Equipment")!.rowCount).toBe(1 + 500 * 3);
+    expect(book.getWorksheet("Inspection results")!.rowCount).toBe(1 + 500 * 3);
   });
 
   test("safeCell leaves numbers and ordinary text alone", () => {

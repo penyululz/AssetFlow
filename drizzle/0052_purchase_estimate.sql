@@ -1,0 +1,3 @@
+ALTER TABLE "purchase_requests" ADD COLUMN "estimate_minor" bigint;--> statement-breakpoint
+ALTER TABLE "purchase_requests" ADD COLUMN "estimate_currency" text;--> statement-breakpoint
+ALTER TABLE "purchase_requests" ADD CONSTRAINT "purchase_requests_estimate_ck" CHECK (("purchase_requests"."estimate_minor" is null) = ("purchase_requests"."estimate_currency" is null) and ("purchase_requests"."estimate_minor" is null or "purchase_requests"."estimate_minor" >= 0));

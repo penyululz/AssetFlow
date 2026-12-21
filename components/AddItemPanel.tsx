@@ -53,6 +53,7 @@ function toPayload(draft: Draft) {
   const { groupQuantity, openingQuantity, tracking, stockUnit, ...rest } = draft;
   return {
     ...rest,
+    personId: supply ? "" : rest.personId,
     tracking: supply ? undefined : tracking,
     quantity: supply ? openingQuantity : tracking === "group" ? groupQuantity : undefined,
     stockUnit: supply ? stockUnit : undefined,
@@ -60,7 +61,7 @@ function toPayload(draft: Draft) {
 }
 
 const isDirty = (draft: Draft) =>
-  Boolean(draft.name || draft.tag || draft.serial || draft.model || draft.location || draft.notes || draft.ipAddress || draft.anydeskId || draft.productTypeId || draft.placeId);
+  Boolean(draft.name || draft.tag || draft.serial || draft.brand || draft.model || draft.assetNumber || draft.personId || draft.location || draft.notes || draft.ipAddress || draft.anydeskId || draft.productTypeId || draft.placeId);
 
 export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const shell = useShell();
@@ -102,7 +103,9 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
     if (!open) return;
     opener.current = document.activeElement;
     setDraftKept(false);
-    setDraftState(getDraft<Draft>(user.id, FORM) ?? emptyDraft(labs, summary.lastUsed));
+    // A draft kept before brand, asset number and person in charge existed lacks them.
+    const kept = getDraft<Draft>(user.id, FORM);
+    setDraftState(kept ? { ...emptyDetails(), ...kept } : emptyDraft(labs, summary.lastUsed));
     setShowForm(true);
     setSaved(null);
     setFailure(null);
@@ -179,7 +182,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
       setSavedCount((count) => count + 1);
       clearDraft(user.id, FORM);
       if (addAnother) {
-        setDraftState({ ...draft, tag: "", serial: "", ipAddress: "", anydeskId: "" });
+        setDraftState({ ...draft, tag: "", serial: "", assetNumber: "", ipAddress: "", anydeskId: "" });
         setShowForm(true);
         requestAnimationFrame(() => {
           const tag = document.getElementById(fieldId("tag"));
@@ -276,11 +279,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
             </button>
           </header>
 
-          {summary.addItemBlock ? (
-            <div className="panel-body">
-              <BlockedNotice />
-            </div>
-          ) : labs.length === 0 ? (
+          {labs.length === 0 ? (
             <FirstLab
               onCreated={(created) => {
                 update({ labId: created.id });
@@ -511,20 +510,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
   );
 }
 
-function BlockedNotice() {
-  const { summary } = useShell();
-  const admins = summary.administrators.length ? summary.administrators.join(", ") : "An administrator";
-  return (
-    <p className="notice" data-testid="add-item-blocked">
-      <Icon name="info" />
-      {summary.addItemBlock === "approver-read-only"
-        ? `Inventory is read-only for your role. ${admins} can add items.`
-        : `You have no site assigned. ${admins} can assign you.`}
-    </p>
-  );
-}
-
-/** Administrator with no labs yet: create the first lab here, then carry straight on to the item. */
+/** No sites yet: create the first one here, then carry straight on to the item. */
 function FirstLab({ onCreated }: { onCreated: (lab: LabRef) => void }) {
   const shell = useShell();
   const id = useId();
@@ -585,4 +571,77 @@ function FirstLab({ onCreated }: { onCreated: (lab: LabRef) => void }) {
       </footer>
     </form>
   );
+}
+
+import { useWorkspaceData, useWorkspaceWrite } from "./WorkspaceData";
+import { Button, Card, Field } from "./WorkspaceUI";
+import type { Asset } from "./InventoryScreen";
+import type { CustomField } from "@/lib/server/custom-fields";
+
+type Choices={types:{id:string;label:string}[];places:{id:string;path:string}[];fields:CustomField[]};
+type AssetSave={item?:Asset;items?:Asset[]};
+
+/** Hosted editor sends only the visible fields. Keep the draft and request identity in this tab. */
+export function SharedAssetForm({lab,close,saved}:{
+  lab:string;close:()=>void;saved:()=>void;
+}){
+  const [type,choose]=useState("");
+  const [place,setPlace]=useState("");
+  const [kind,setKind]=useState<Kind>("equipment");
+  const [tracking,track]=useState<Asset["tracking"]>("individual");
+  const [name,setName]=useState("");
+  const {data,fallback}=useWorkspaceData<Choices>("/api/asset-options?lab="+lab+"&type="+type);
+  const {busy,save,feedback}=useWorkspaceWrite<AssetSave>();
+  const row=(i:number)=><div className="ws-filter" key={i}>
+    <Field name={"tag"+i} label="Asset tag" placeholder="Automatic"/>
+    <Field name={"number"+i} label="Asset number"/>
+    <Field name={"serial"+i} label="Serial number"/>
+  </div>;
+  return <Card title="Add asset">
+    {feedback}
+    <form className="ws-stack" onSubmit={e=>{
+      e.preventDefault();
+      if(!data || busy) return;
+      const values=new FormData(e.currentTarget);
+      const value=(key:string)=>String(values.get(key)??"").trim();
+      const identifiers=(i:number)=>({tag:value("tag"+i),assetNumber:value("number"+i),serial:value("serial"+i)});
+      const shared={name,brand:value("brand"),model:value("model"),location:value("location"),placeId:value("placeId"),
+        ...(tracking==="group" || kind==="supply" ? {quantity:Number(value("quantity"))}: {})};
+      const create={...shared,labId:lab,kind,tracking,stockUnit:value("unit"),productTypeId:type,
+        custom:Object.fromEntries(data.fields.map(f=>[f.id,value(f.id)]))};
+      save("item.create",{...create,...identifiers(0)},saved);
+    }}>
+      <Field label="Asset name" value={name} onChange={e=>setName(e.target.value)} maxLength={120} required/>
+      <div className="ws-row">
+        <label className="ws-field">Asset kind<select value={kind} onChange={e=>{setKind(e.target.value as Kind);track("individual");}}>
+          <option value="equipment">Equipment</option><option value="tool">Tool</option><option value="supply">Supply</option>
+        </select></label>
+        {kind!=="supply" && <label className="ws-field">Tracking<select value={tracking} onChange={e=>track(e.target.value as Asset["tracking"])}>
+          <option value="individual">Individual</option><option value="group">Group</option>
+        </select></label>}
+        {kind==="supply" && <Field label="Stock unit" name="unit" required/>}
+      </div>
+      {(tracking==="group" || (kind==="supply")) && <Field type="number" min={kind==="supply"?0:1} name="quantity" label="Quantity" required defaultValue={1}/>}
+      <div className="ws-filter"><Field name="brand" label="Brand"/>
+        <Field name="model" label="Model"/>
+        <Field name="location" label="Location"/></div>
+      {!data ? fallback : <>
+        <label className="ws-field">Place<select name="placeId" value={place} onChange={e=>setPlace(e.target.value)}>
+          <option value="">Unknown</option><option value="site">Anywhere in the site</option>
+          {data.places.map(p=><option key={p.id} value={p.id}>{p.path}</option>)}
+        </select></label>
+          <label className="ws-field">Product type<select value={type} onChange={e=>choose(e.target.value)}>
+            <option value="">Unclassified</option>{data.types.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
+          </select></label>
+          {data.fields.map(f=>["yes_no","choice"].includes(f.kind)?<label className="ws-field" key={f.id}>{f.label}
+            <select name={f.id} required={f.required}><option value="">Choose</option>
+              {(f.kind==="yes_no"?["yes","no"]:f.choices).map(c=><option key={c}>{c}</option>)}</select></label>:
+            <Field key={f.id} label={f.label} name={f.id} required={f.required} type={f.kind==="date"?"date":"text"}/>)}
+      </>}
+      {row(0)}
+      <div className="ws-row"><Button disabled={busy} onClick={close}>Cancel</Button>
+        <button type="submit" className="ws-action ws-primary" disabled={busy || !data}>Save asset</button>
+      </div>
+    </form>
+  </Card>;
 }

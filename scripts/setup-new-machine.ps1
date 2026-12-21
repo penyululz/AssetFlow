@@ -5,7 +5,7 @@
     powershell -ExecutionPolicy Bypass -File scripts\setup-new-machine.ps1 -Full    # also the full test suites and build
 
   Steps (each says what it found; the script stops at the first failure):
-   1. the portable tools in .tools (Node 24, MinGit, PostgreSQL 17), extracted from .tools\downloads if missing
+   1. the portable tools in .tools (pinned Node and npm, MinGit, PostgreSQL 17), extracted from .tools\downloads if missing
    2. the Git repository and its state
    3. warnings: a cloud-synced project folder, low memory
    4. npm ci for the application and for desktop\ (needs the Internet once: packages, Electron, Chromium)
@@ -32,14 +32,17 @@ function Run($what, [scriptblock]$command) {
 
 Step "1. Portable tools in .tools"
 $tools = @(
-  @{ Name = "Node.js";    Exe = ".tools\node\node.exe";         Zip = "node-v24.21.0-win-x64.zip";                   Into = ".tools\node";  Url = "https://nodejs.org/dist/v24.21.0/node-v24.21.0-win-x64.zip" },
+  @{ Name = "Node.js"; Exe = ".tools\node\node.exe"; Zip = "node-v26.15.0-win-x64.zip"; Into = ".tools\node"; Url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip"; Sha256 = "879421A4C4FC4C77A55C8E12AC1E1DADB3C4D4A52292D89D86A853468BA97F53" },
   @{ Name = "Git";        Exe = ".tools\git\cmd\git.exe";       Zip = "MinGit-2.56.0.2-64-bit.zip";                  Into = ".tools\git";   Url = "https://github.com/git-for-windows/git/releases (MinGit 2.56.0.2 64-bit)" },
-  @{ Name = "PostgreSQL"; Exe = ".tools\pgsql\bin\postgres.exe"; Zip = "postgresql-17.11-1-windows-x64-binaries.zip"; Into = ".tools";       Url = "https://www.enterprisedb.com/download-postgresql-binaries (17.11, Windows x64 zip)" }
+  @{ Name = "PostgreSQL"; Exe = ".tools\pgsql\bin\postgres.exe"; Zip = "postgresql-17.12-1-windows-x64-binaries.zip"; Into = ".tools";       Url = "https://www.enterprisedb.com/download-postgresql-binaries (17.12, Windows x64 zip)"; Sha256 = "A2CD8A774389347B70BE7748AC4A37EF43CB6EE539C5FC3E85AE264B15E4A04C" }
 )
 foreach ($tool in $tools) {
   if (-not (Test-Path $tool.Exe)) {
     $zip = Join-Path ".tools\downloads" $tool.Zip
     if (-not (Test-Path $zip)) { throw "$($tool.Name) is missing: $($tool.Exe). Download $($tool.Url) into .tools\downloads\$($tool.Zip) and run this again." }
+    if ($tool.Sha256 -and (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne $tool.Sha256) {
+      throw "Checksum mismatch for $zip. Get a fresh copy from $($tool.Url)."
+    }
     Warn "$($tool.Name) not found; extracting $zip"
     New-Item -ItemType Directory -Force $tool.Into | Out-Null
     # Windows' own tar reads zips far faster than Expand-Archive. The Node zip has a versioned top folder the
@@ -53,10 +56,17 @@ foreach ($tool in $tools) {
   }
 }
 $env:Path = "$root\.tools\node;$root\.tools\git\cmd;$env:Path"
-Ok "node $(node -v)"
+$nodePin = (Get-Content -Raw .node-version).Trim()
+if ((& .tools\node\node.exe -v) -ne "v$nodePin") { throw "Expected Node $nodePin. Move the old .tools\node folder aside and rerun setup with the pinned zip." }
+$npmPin = (Get-Content -Raw package.json | ConvertFrom-Json).packageManager -replace '^npm@', ''
+if ((& .tools\node\npm.cmd --version) -ne $npmPin) {
+  if ($SkipInstall) { throw "Expected npm $npmPin. Run setup without -SkipInstall." }
+  Run "Portable npm" { & .tools\node\npm.cmd install -g "npm@$npmPin" --prefix "$root\.tools\node" --ignore-scripts --no-audit --no-fund }
+  if ((& .tools\node\npm.cmd --version) -ne $npmPin) { throw "Could not install portable npm $npmPin." }
+}
+Ok "node $nodePin, npm $npmPin"
 Ok "$(git --version)"
 Ok "$(& .tools\pgsql\bin\postgres.exe --version)"
-if ((node -v) -notmatch '^v24\.') { Warn "Node is not version 24; the project is built and tested on 24.21.0." }
 
 Step "2. Git repository"
 if (-not (Test-Path ".git")) { throw "There is no .git folder. Copy the whole project folder, including the hidden .git folder (scripts\pack-for-move.ps1 does)." }

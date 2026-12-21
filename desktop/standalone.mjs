@@ -9,9 +9,10 @@
  * default) from the File menu, and a daily automatic one goes to Documents\Asset Management backups\Automatic
  * (and to the linked Google Drive, if there is one; the engine does that, not this window).
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from "electron";
+import { extraMenu, chooseWorkspace, openUtility } from "./edition.mjs";
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 // Nothing in this program uses a network. The browser engine underneath is told not to either: no update
@@ -25,6 +26,30 @@ const node = existsSync(path.join(install, "runtime", "node", "node.exe")) ? pat
 const cli = path.join(install, "engine-dist", "cli.mjs");
 const dataDir = process.env.AM_DATA_DIR ?? path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath("home"), "AppData", "Local"), "AssetManagement");
 const env = { ...process.env, AM_DATA_DIR: dataDir, AM_INSTALL_DIR: install };
+
+// Serve only the bundled dialog resources, without granting access to file URLs.
+protocol.registerSchemesAsPrivileged([{ scheme: "assetflow", privileges: { standard: true, secure: true } }]);
+const splashURL = "assetflow://ui/starting.html";
+const passwordURL = "assetflow://ui/password.html";
+const recoveryURL="assetflow://ui/recovery.html";
+const resources = new Map([
+  ["assetflow://ui/recovery.css",["recovery.css","text/css"]],
+  ...["gear.svg","archive.svg","key.svg","warning.svg","check.svg","info.svg","logo.png"].map(file=>
+    ["assetflow://ui/public/branding/assetflow-ui/"+file,["public/branding/assetflow-ui/"+file,file.endsWith(".png")?"image/png":"image/svg+xml"]]),
+  ...["MonaSans-Regular.woff2","MonaSans-SemiBold.woff2"].map(file=>
+    ["assetflow://ui/public/fonts/mona-sans/"+file,["public/fonts/mona-sans/"+file,"font/woff2"]]),
+  [recoveryURL,["recovery.html","text/html"]],
+  ["assetflow://ui/recovery.js",["recovery.js","text/javascript"]],
+  [splashURL, ["starting.html", "text/html"]],
+  [passwordURL, ["password.html", "text/html"]],
+  ["assetflow://ui/password.js", ["password.js", "text/javascript"]],
+]);
+
+function loadDialog(window, url) {
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  void window.loadURL(url);
+}
 
 let engine = null; // the running "standalone" command
 let origin = null; // where the application is, once it is ready
@@ -61,7 +86,11 @@ function startEngine(onStatus) {
         for (const line of lines) {
           if (line.trim()) said = [...said.slice(-11), line.trim()];
           if (line.startsWith("STATUS ")) onStatus(line.slice(7));
-          if (line.startsWith("READY ")) resolve(line.slice(6).trim());
+          if (line.startsWith("READY ")) {
+            const address = line.slice(6).trim();
+            if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(address)) resolve(address);
+            else reject(new Error("The local engine returned an unexpected address."));
+          }
           if (line.startsWith("FAILED ")) reject(new Error(line.slice(7)));
         }
       };
@@ -109,18 +138,20 @@ function runCommand(args, input = "") {
   return new Promise((resolve) => {
     const child = spawn(node, [cli, ...args], { env, windowsHide: true });
     child.stdin.end(input);
+    let stdout = "";
     let output = "";
-    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {stdout+=chunk;output+=chunk;});
     child.stderr.on("data", (chunk) => (output += chunk));
     child.on("error", (error) => resolve({ ok: false, output: error.message }));
-    child.on("exit", (code) => resolve({ ok: code === 0, output: output.trim() }));
+    child.on("close", (code) => resolve({ ok: code === 0, output: output.trim(),stdout:stdout.trim() }));
   });
 }
 
 function showSplash() {
   splash = new BrowserWindow({ width: 460, height: 260, resizable: false, minimizable: false, maximizable: false, title: "AssetFlow", autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   splash.setMenu(null);
-  void splash.loadFile(path.join(import.meta.dirname, "ui", "starting.html"));
+  loadDialog(splash, splashURL);
   splash.on("closed", () => {
     splash = null;
     // Closed while still starting: the person has changed their mind.
@@ -131,28 +162,34 @@ const status = (text) => {
   if (splash && !splash.isDestroyed()) void splash.webContents.executeJavaScript(`document.getElementById("status").textContent = ${JSON.stringify(text)}`).catch(() => undefined);
 };
 
-function showMain() {
-  if (quitting) return;
-  main = new BrowserWindow({ width: 1320, height: 880, minWidth: 360, minHeight: 480, title: "AssetFlow", autoHideMenuBar: false, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+function restrictNavigation(window) {
   const stay = (target) => {
     try {
-      return new URL(target).origin === origin;
+      const url = new URL(target);
+      return url.protocol === "http:" && url.origin === origin && !url.username && !url.password;
     } catch {
       return false;
     }
   };
   // The window shows the application and nothing else. A link to anywhere else goes nowhere: there is no
   // "anywhere else" for an offline program.
-  main.webContents.on("will-navigate", (event, target) => {
+  window.webContents.on("will-navigate", (event, target) => {
     if (!stay(target)) event.preventDefault();
   });
-  main.webContents.setWindowOpenHandler(({ url }) => {
+  window.webContents.on("did-create-window", restrictNavigation);
+  window.webContents.setWindowOpenHandler(({ url }) => {
     if (stay(url)) return { action: "allow" };
     // The one exception: Google's sign-in page, when linking Google Drive under Settings. It opens in the
     // computer's own browser, never in this window, so this window's network lock stays as it is.
-    if (isGoogleSignIn(url)) void shell.openExternal(url);
+    if (window === main && isGoogleSignIn(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
+}
+
+function showMain() {
+  if (quitting) return;
+  main = new BrowserWindow({ width: 1320, height: 880, minWidth: 360, minHeight: 480, title: "AssetFlow", autoHideMenuBar: false, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  restrictNavigation(main);
   main.once("ready-to-show", () => {
     main.show();
     if (splash && !splash.isDestroyed()) splash.destroy();
@@ -182,34 +219,53 @@ async function backUp() {
   const folder = path.join(chosen.filePaths[0], `Asset Management backup ${stamp()}`);
   const result = await runCommand(["standalone-backup", folder]);
   if (!result.ok) return void dialog.showMessageBox(main, { type: "error", message: "The backup was not made.", detail: result.output || "Nothing was changed." });
-  const answer = await dialog.showMessageBox(main, { type: "info", message: "Backup made.", detail: `${folder}\n\nIt holds all the records and uploaded files as they are now. Copy the whole folder somewhere safe, such as a USB drive.`, buttons: ["OK", "Show the folder"], defaultId: 0 });
+  const answer = await dialog.showMessageBox(main, { type: "info", message: "Backup made.", detail: `${folder}\n\nIt holds all the records and uploaded files as they are now. Copy the whole folder somewhere safe, such as a USB drive.`, buttons: ["OK", "Show the folder","Test restore"], defaultId: 0 });
   if (answer.response === 1) shell.showItemInFolder(folder);
+  if (answer.response === 2) await restoreBackup(folder);
 }
 
 /** Google's sign-in page for installed programs, and nothing else from Google. */
 function isGoogleSignIn(target) {
   try {
     const url = new URL(target);
-    return url.protocol === "https:" && url.host === "accounts.google.com" && url.pathname === "/o/oauth2/v2/auth";
+    return url.protocol === "https:" && !url.username && !url.password && url.host === "accounts.google.com" && url.pathname === "/o/oauth2/v2/auth";
   } catch {
     return false;
   }
+}
+
+/** A shortcut cancels the modal and opens one known page in the main window. */
+function backupShortcuts(prompt,url){
+  const pages=new Map([["overview","/settings?backups=overview"],["history","/settings?backups=history"],
+    ["options","/settings?backups=options"],["settings","/settings?view=local"]]);
+  const navigate=(event,key)=>{
+    const target=pages.get(key);
+    const frame=event.senderFrame;
+    if(!target||!origin||quitting||!frame||prompt.isDestroyed()||event.sender!==prompt.webContents||
+      frame!==prompt.webContents.mainFrame||frame.url!==url)return;
+    prompt.close();
+    void main.loadURL(new URL(target,origin).href);
+  };
+  ipcMain.on("assetflow-backup-page",navigate);
+  prompt.once("closed",()=>ipcMain.removeListener("assetflow-backup-page",navigate));
 }
 
 /** Asks for the backup password in a small window of its own. Resolves to null if it is closed instead. */
 function askPassword() {
   return new Promise((resolve) => {
     const prompt = new BrowserWindow({
-      parent: main, modal: true, width: 460, height: 300, resizable: false, minimizable: false, maximizable: false, title: "Backup password", autoHideMenuBar: true, show: false,
+      parent: main, modal: true, width: 1440, height: 960, resizable: true, minimizable: false, maximizable: false, title: "Backup password", autoHideMenuBar: true, show: false,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(import.meta.dirname, "ui", "password-preload.cjs") },
     });
     prompt.setMenu(null);
     let answered = false;
     const answer = (event, value) => {
-      if (event.sender !== prompt.webContents) return;
+      if (prompt.isDestroyed() || event.sender !== prompt.webContents || typeof value !== "string") return;
+      const frame = event.senderFrame;
+      if (!frame || frame !== prompt.webContents.mainFrame || frame.url !== passwordURL) return;
       answered = true;
       ipcMain.removeListener("assetflow-password", answer);
-      resolve(typeof value === "string" && value ? value : null);
+      resolve(value || null);
       if (!prompt.isDestroyed()) prompt.close();
     };
     ipcMain.on("assetflow-password", answer);
@@ -218,40 +274,107 @@ function askPassword() {
       if (!answered) resolve(null);
     });
     prompt.once("ready-to-show", () => prompt.show());
-    void prompt.loadFile(path.join(import.meta.dirname, "ui", "password.html"));
+    backupShortcuts(prompt,passwordURL);
+    loadDialog(prompt, passwordURL);
   });
 }
 
-/** Unlocks a backup downloaded from Google Drive into a folder that File → Put a backup back… can use. */
-async function unlockDriveBackup() {
-  const chosen = await dialog.showOpenDialog(main, { title: "Choose the backup downloaded from Google Drive", defaultPath: app.getPath("downloads"), filters: [{ name: "Locked AssetFlow backup", extensions: ["afbackup"] }], properties: ["openFile"], buttonLabel: "Unlock" });
-  if (chosen.canceled || !chosen.filePaths[0]) return;
-  const file = chosen.filePaths[0];
-  const password = await askPassword();
-  if (!password) return;
-  mkdirSync(backupsFolder(), { recursive: true });
-  let folder = path.join(backupsFolder(), `Unlocked ${path.basename(file, path.extname(file))}`);
-  if (existsSync(folder)) folder = `${folder} ${stamp()}`;
-  const result = await runCommand(["standalone-unlock", file, folder], password);
-  if (!result.ok) return void dialog.showMessageBox(main, { type: "error", message: "The backup was not unlocked.", detail: result.output || "Nothing was changed." });
-  const answer = await dialog.showMessageBox(main, { type: "info", message: "Backup unlocked.", detail: `${folder}\n\nTo use it, choose File → Put a backup back… and pick this folder.`, buttons: ["OK", "Show the folder"], defaultId: 0 });
-  if (answer.response === 1) shell.showItemInFolder(folder);
+/** Only the main process keeps paths, private recovery receipts and command arguments. */
+function recoveryDialog(model,allowed){
+  return new Promise((resolve,reject)=>{
+    const prompt=new BrowserWindow({parent:main,modal:true,width:1440,height:960,title:"Backup recovery",show:false,
+      webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,preload:path.join(import.meta.dirname,"ui","recovery-preload.cjs")}});
+    prompt.setMenu(null);
+    const trusted=event=>!prompt.isDestroyed() && event.sender===prompt.webContents &&
+      event.senderFrame===prompt.webContents.mainFrame && event.senderFrame.url===recoveryURL;
+    let result=null;
+    const answer=(event,value)=>{
+      if(!trusted(event)||result!==null)return;
+      result=typeof value==="string"&&allowed.includes(value)?value:"";
+      prompt.close();
+    };
+    ipcMain.handle("assetflow-review",event=>{
+      if(!trusted(event))throw Error("The local review is closed.");
+      return model;
+    });
+    ipcMain.on("assetflow-confirm",answer);
+    prompt.on("closed",()=>{
+      ipcMain.removeHandler("assetflow-review");
+      ipcMain.removeListener("assetflow-confirm",answer);
+      resolve(result||null);
+    });
+    prompt.once("ready-to-show",()=>prompt.show());
+    prompt.webContents.once("did-fail-load",()=>{
+      reject(Error("The recovery window could not open."));
+      prompt.close();
+    });
+    backupShortcuts(prompt,recoveryURL);
+    loadDialog(prompt,recoveryURL);
+  });
 }
 
-async function restoreBackup() {
-  const chosen = await dialog.showOpenDialog(main, { title: "Choose the backup folder to put back", defaultPath: existsSync(backupsFolder()) ? backupsFolder() : app.getPath("documents"), properties: ["openDirectory"], buttonLabel: "Put this backup back" });
-  if (chosen.canceled || !chosen.filePaths[0]) return;
-  const sure = await dialog.showMessageBox(main, {
-    type: "warning", message: "Replace the records with this backup?",
-    detail: `${chosen.filePaths[0]}\n\nEverything entered since that backup was made will no longer be shown. What is here now is not deleted: it is kept beside the restored records and can be brought back by someone who knows the database.\n\nAssetFlow will close and open again.`,
-    buttons: ["Cancel", "Replace with the backup"], defaultId: 0, cancelId: 0,
-  });
-  if (sure.response !== 1) return;
+async function unlockDriveBackup(){
+  const chosen=await dialog.showOpenDialog(main,{title:"Choose the backup downloaded from Google Drive",defaultPath:app.getPath("downloads"),
+    filters:[{name:"Locked AssetFlow backup",extensions:["afbackup"]}],properties:["openFile"],buttonLabel:"Review file"});
+  if(chosen.canceled||!chosen.filePaths[0])return;
+  const file=chosen.filePaths[0];
+  const summary={name:path.basename(file),bytes:statSync(file).size};
+  let choice=await recoveryDialog({mode:"file",...summary},["unlock","choose"]);
+  while(choice==="unlock"||choice==="retry"){
+    const password=await askPassword();
+    if(!password)return;
+    mkdirSync(backupsFolder(),{recursive:true});
+    let folder=path.join(backupsFolder(),"Unlocked "+path.basename(file,path.extname(file)));
+    if(existsSync(folder))folder+=" "+stamp();
+    const result=await runCommand(["standalone-unlock",file,folder],password);
+    if(!result.ok){
+      choice=await recoveryDialog({mode:"wrong",...summary},["retry","choose"]);
+      continue;
+    }
+    const answer=await dialog.showMessageBox(main,{type:"info",message:"Backup unlocked.",
+      detail:folder+"\n\nChoose Test restore to check this folder in a separate workspace.",
+      buttons:["OK","Show the folder","Test restore"],defaultId:0});
+    if(answer.response===1)shell.showItemInFolder(folder);
+    if(answer.response===2)await restoreBackup(folder);
+    return;
+  }
+  if(choice==="choose")await restoreBackup();
+}
+
+async function chooseBackup(){
+  const history=await runCommand(["standalone-recent"]);
+  const recent=history.ok?JSON.parse(history.stdout):[];
+  const copies=recent.map(({madeAt,bytes})=>({madeAt,bytes}));
+  const choices=copies.map((_,i)=>"recent-"+i);
+  const choice=await recoveryDialog({mode:"pick",copies},["folder","file",...choices]);
+  if(!choice)return;
+  if(choice==="file"){await unlockDriveBackup();return;}
+  if(choice!=="folder")return recent[choices.indexOf(choice)]?.folder;
+  const chosen=await dialog.showOpenDialog(main,{title:"Choose a local backup or an unlocked Drive folder",
+    defaultPath:existsSync(backupsFolder())?backupsFolder():app.getPath("documents"),properties:["openDirectory"],buttonLabel:"Test this backup"});
+  return chosen.canceled?undefined:chosen.filePaths[0];
+}
+
+async function restoreBackup(selected){
+  const folder=selected??await chooseBackup();
+  if(!folder)return;
+  main.setProgressBar(2);
+  const tested=await runCommand(["standalone-review",folder]);
+  main.setProgressBar(-1);
+  if(!tested.ok){
+    if(await recoveryDialog({mode:"failed"},["choose"])==="choose")await restoreBackup();
+    return;
+  }
+  const report=JSON.parse(tested.stdout);
+  const {madeAt,current,sites,items,files,bytes}=report;
+  const name=await recoveryDialog({mode:"test",name:report.name,madeAt,sites,items,files,bytes,
+    current:{sites:current.sites,items:current.items,uploads:current.uploads}},[report.name]);
+  if(!name)return;
   main.hide();
   showSplash();
-  status("Putting the backup back");
+  status("Making a safety copy and restoring records");
   await stopEngine();
-  const result = await runCommand(["standalone-restore", chosen.filePaths[0]]);
+  const result=await runCommand(["standalone-restore",folder],JSON.stringify({name,receipt:report.receipt}));
   try {
     origin = await startEngine(status);
   } catch (error) {
@@ -262,7 +385,8 @@ async function restoreBackup() {
   if (quitting) return;
   main.show();
   if (splash && !splash.isDestroyed()) splash.destroy();
-  void dialog.showMessageBox(main, result.ok ? { type: "info", message: "The backup has been put back.", detail: result.output } : { type: "error", message: "The backup was not put back.", detail: `${result.output || ""}\n\nThe records are as they were before.`.trim() });
+  if(result.ok)await recoveryDialog({mode:"done",madeAt,files,detail:result.output},[]);
+  else await dialog.showMessageBox(main,{type:"error",message:"The backup was not put back.",detail:result.output||"Check the current workspace before trying again."});
 }
 
 async function maintain(work) {
@@ -286,10 +410,12 @@ function setMenu() {
         label: "File",
         submenu: [
           { label: "Back up the records…", enabled: !!origin && !maintenance, click: () => void maintain(backUp) },
-          { label: "Put a backup back…", enabled: !!origin && !maintenance, click: () => void maintain(restoreBackup) },
+          { label: "Test or restore a backup…", enabled: !!origin && !maintenance, click: () => void maintain(restoreBackup) },
           { label: "Unlock a Drive backup…", enabled: !!origin && !maintenance, click: () => void maintain(unlockDriveBackup) },
           { type: "separator" },
+          { label: "Backup history and schedule…", enabled: !!origin && !maintenance, click: () => void main.loadURL(new URL("/settings?backups=history#settings-google",origin).href) },
           { label: "Open the backups folder", click: () => (mkdirSync(backupsFolder(), { recursive: true }), void shell.openPath(backupsFolder())) },
+          ...extraMenu({ development, install }),
           { label: "Open the records folder", click: () => void shell.openPath(dataDir) },
           { type: "separator" },
           { label: "Close AssetFlow", accelerator: "Alt+F4", click: () => void quit() },
@@ -301,7 +427,9 @@ function setMenu() {
   );
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (openUtility(install)) {
+  // The utility owns this process.
+} else if (!app.requestSingleInstanceLock()) {
   app.exit(0); // it is already open: that window is brought forward instead (below)
 } else {
   app.on("second-instance", () => {
@@ -320,6 +448,15 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   void app.whenReady().then(async () => {
+    protocol.handle("assetflow", ({ url, method }) => {
+      const resource = resources.get(url);
+      if (!resource || method !== "GET") return new Response(null, { status: 404 });
+      const [file, type] = resource;
+      const base=file.startsWith("public/")?install:path.join(import.meta.dirname,"ui");
+      return new Response(readFileSync(path.join(base,file)), {
+        headers: { "Content-Type": type.startsWith("text/") ? type + "; charset=utf-8" : type, "X-Content-Type-Options": "nosniff" },
+      });
+    });
     // The one rule that makes "offline" a fact and not a habit: this program's windows may load pages of this
     // program (its own files, and the application on this computer) and nothing else. A request to any other
     // address is cancelled before it leaves.
@@ -327,7 +464,8 @@ if (!app.requestSingleInstanceLock()) {
       let allowed = false;
       try {
         const target = new URL(details.url);
-        allowed = ["file:", "data:", "blob:", "devtools:", "chrome:", "about:"].includes(target.protocol) || ((target.protocol === "http:" || target.protocol === "ws:") && target.hostname === "127.0.0.1");
+        allowed = resources.has(details.url) || ["data:", "blob:", "devtools:", "chrome:", "about:"].includes(target.protocol)
+          || (origin !== null && (target.origin === origin || target.origin === origin.replace("http:", "ws:")));
       } catch {
         allowed = false;
       }
@@ -335,9 +473,22 @@ if (!app.requestSingleInstanceLock()) {
     });
     session.defaultSession.setSpellCheckerEnabled(false); // it would otherwise fetch dictionaries
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
-    setMenu();
-    showSplash();
+    session.defaultSession.setPermissionCheckHandler(() => false);
+    session.defaultSession.webRequest.onHeadersReceived((details, respond) => {
+      const headers = details.responseHeaders ?? {};
+      // Next bootstraps the page with inline scripts. Preserve stricter policies on file previews.
+      if (details.resourceType === "mainFrame" && new URL(details.url).origin === origin &&
+          !Object.keys(headers).some((key) => key.toLowerCase() === "content-security-policy")) {
+        headers["Content-Security-Policy"] = [
+          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        ];
+      }
+      respond({ responseHeaders: headers });
+    });
     try {
+      if(!await chooseWorkspace({ development, install, dataDir }))return quit();
+      setMenu();
+      showSplash();
       origin = await startEngine(status);
     } catch (error) {
       await dialog.showMessageBox({ type: "error", message: "AssetFlow could not be started.", detail: `${String(error.message ?? error)}\n\nThe full log is in ${path.join(dataDir, "logs", "standalone.log")}.` });

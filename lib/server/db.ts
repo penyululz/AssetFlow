@@ -1,5 +1,6 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
+import { readConnectionFile } from "../../engine/platform";
 
 export type Db = NodePgDatabase;
 /** A Db or an open transaction on one. */
@@ -14,11 +15,18 @@ export function makeDb(connectionString: string): { db: Db; pool: pg.Pool } {
 
 const globalStore = globalThis as { __lr3Db?: Db };
 
-/** The application's connection, always as the restricted role named in DATABASE_URL. */
+export function connectionSource(env: Record<string, string | undefined>): string {
+  const { DATABASE_URL: url, DATABASE_URL_FILE: file } = env;
+  if (file !== undefined && url !== undefined) throw new Error("Cannot set both DATABASE_URL and DATABASE_URL_FILE.");
+  if (file !== undefined) return readConnectionFile(file);
+  if (!url) throw new Error("DATABASE_URL is not set");
+  return url;
+}
+
+/** Only the restricted application role belongs here. */
 export function getDb(): Db {
   if (!globalStore.__lr3Db) {
-    const url = process.env.DATABASE_URL;
-    if (!url) throw new Error("DATABASE_URL is not set");
+    const url = connectionSource(process.env);
     globalStore.__lr3Db = makeDb(url).db;
   }
   return globalStore.__lr3Db;

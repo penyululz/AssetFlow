@@ -9,15 +9,23 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ensureCluster, pruneLeftovers } from "../scripts/devdb";
+import { ensureCluster, pruneLeftovers, stopCluster } from "../scripts/devdb";
 
 const root = path.resolve(import.meta.dirname, "..");
-const pgCtl = path.join(process.env.LR3_PG_BIN ?? path.join(root, ".tools", "pgsql", "bin"), "pg_ctl.exe");
+const pgCtl = path.join(process.env.LR3_PG_BIN ?? path.join(root, ".tools", "pgsql", "bin"), process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl");
 // The engine tests' own folders (tests/api/engine.test.ts), and only those.
 const ENGINE_FOLDER = /^am-(engine|second|copy|restore|incomplete|stage)-/;
 
 export async function setup() {
   const temp = os.tmpdir();
+  if (process.env.AF_TEST_CLUSTER === "isolated") {
+    if (!path.basename(temp).startsWith("af-test-")) throw Error("Expected a private test folder");
+    await ensureCluster();
+    return async () => {
+      await stopCluster();
+      rmSync(path.join(temp, ".devdb"), { recursive: true, force: true, maxRetries: 4, retryDelay: 300 });
+    };
+  }
   for (const name of readdirSync(temp).filter((entry) => ENGINE_FOLDER.test(entry))) {
     const folder = path.join(temp, name);
     if (!statSync(folder).isDirectory()) continue;

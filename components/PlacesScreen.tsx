@@ -1,13 +1,17 @@
 "use client";
 
+import { FlowRow, ModuleIndex } from "./FlowUI";
+import { Button } from "./WorkspaceUI";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { RefOption } from "@/lib/client/types";
-import { useShell } from "./AppShell";
+import { useSearchParams } from "next/navigation";
+import { useManagement } from "./AppShell";
 import { DeleteDialog } from "./DeleteDialog";
 import { Icon } from "./Icon";
+import { PrintLabelsPanel } from "./PrintLabelsPanel";
 import { useForm } from "./useForm";
 import { WHOLE_SITE, WHOLE_SITE_LABEL } from "@/lib/domain/whole-site";
 
@@ -45,7 +49,7 @@ export function PlaceControl({
   canWrite: boolean;
   onChanged: () => void;
 }) {
-  const shell = useShell();
+  const shell = useManagement();
   const { places } = usePlaces(item.labId);
   const form = useForm(`place:item:${item.id}`, item.place?.id ?? (item.wholeSite ? WHOLE_SITE : ""));
   if (!places) return null;
@@ -99,14 +103,16 @@ export function PlaceControl({
 }
 
 /** The rooms, store rooms and cabinets of each lab. */
-export function PlacesScreen() {
-  const shell = useShell();
-  const labs = shell.summary.labs;
+export function PlacesScreen({ home }: {home?:SiteOptions} = {}) {
+  const [managing, manage] = useState(false);
+  const shell = useManagement();
+  const labFilter = useSearchParams().get('lab');
+  const labs = shell.summary.labs.filter(s=>!labFilter||s.id===labFilter);
   const canWrite = shell.summary.canAddItems;
-  // Archived places are listed only when asked for, so an archived one can be deleted (administrators).
+  // Archived places are listed only when asked for, so an archived one can be deleted.
   const [showArchived, setShowArchived] = useState(false);
   const [deleting, setDeleting] = useState<Place | null>(null);
-  const isAdmin = shell.user.role === "administrator";
+  const [printing, setPrinting] = useState<string | null>(null);
   const { places, error, load } = usePlaces(undefined, showArchived);
   const [types, setTypes] = useState<RefOption[]>([]);
   const openKept = useKept<{ kind: "new" | "edit"; labId?: string; id?: string } | null>(shell.user.id, "places:open", null);
@@ -116,14 +122,35 @@ export function PlacesScreen() {
       .then((result) => setTypes(result.options))
       .catch(() => undefined);
   }, []);
+  // The items in a place and in every place inside it: what a label run for the place holds.
+  const here = (place: Place): number => place.itemCount + (places ?? []).filter((other) => other.parentId === place.id && !other.archived).reduce((sum, child) => sum + here(child), 0);
   const done = (message: string) => {
     openKept.clear();
     shell.toast({ message });
     void load();
   };
 
+  const site = home?.site;
+  if (home && site && !managing && !open && !error) {
+    const rooms = places?.filter(p=>p.labId===site.id && !p.archived);
+    return <ModuleIndex group="Resources" site={site.name} title="Rooms and storage"
+      subtitle={site.name+" · "+(rooms ? rooms.length+(rooms.length===1?" place.":" places."):"Loading…")}
+      primary={canWrite?"Add location":undefined} run={()=>openKept.set({kind:"new",labId:site.id})}
+      count={rooms?.length} related={<>
+        <FlowRow icon="building" title="Change site" detail="View all sites" href={"/settings?view=sites&lab="+site.id}/>
+        {home.transfers.dispatch && home.assets &&
+          <FlowRow icon="move" title="Move equipment" detail="Create a transfer" href={"/transfers?new=1&lab="+site.id}/>}
+      </>}>
+      {!rooms ? <p aria-busy="true">Loading places…</p> : !rooms.length ? !error && <p>No places yet.</p> :
+        rooms.map(room=><FlowRow key={room.id} icon={room.storage?"archive":"pin"} title={room.path}
+          detail={room.itemCount+(room.itemCount===1?" item":" items")+(room.storage?" in storage":"")}
+          href={"/inventory?lab="+site.id+"&place="+room.id}/>)}
+      <Button onClick={()=>manage(true)}>Manage places</Button>
+    </ModuleIndex>;
+  }
   return (
     <div className="stack-lg">
+      {home && site && !open && !error && <Button onClick={()=>{setShowArchived(false);manage(false);}}>Rooms and storage</Button>}
       <header className="page-head">
         <div>
           <h1>Places</h1>
@@ -164,7 +191,7 @@ export function PlacesScreen() {
                 )}
               </div>
               {open?.kind === "new" && open.labId === lab.id && <PlaceForm labId={lab.id} places={inUse} types={types} onCancel={() => openKept.clear()} onStale={load} onSaved={(place) => done(`Added ${place.path}.`)} />}
-              {mine.length === 0 ? (
+              {error && mine.length === 0 ? null : mine.length === 0 ? (
                 <p className="muted">No places yet.</p>
               ) : (
                 <ul className="resolution-list">
@@ -174,18 +201,25 @@ export function PlacesScreen() {
                         <strong>{place.path}</strong>{" "}
                         <span className="muted">
                           {place.type ?? "Kind not recorded"}
-                          {place.storage ? ", storage" : ""}. <Link href={`/inventory?lab=${lab.id}&place=${place.id}`}>{place.itemCount} {place.itemCount === 1 ? "item" : "items"} kept here</Link>
+                          {place.storage ? ", storage" : ""}. {shell.hosted ? place.itemCount+" items kept here" : <Link href={`/inventory?lab=${lab.id}&place=${place.id}`}>{place.itemCount} {place.itemCount === 1 ? "item" : "items"} kept here</Link>}
                           {place.archived ? ". Archived" : ""}
                         </span>
                       </span>
+                      {!shell.hosted && !place.archived && here(place) > 0 && (
+                        <button type="button" className="button small start" onClick={() => setPrinting(printing === place.id ? null : place.id)} aria-expanded={printing === place.id} aria-label={`Print labels for items here: ${place.path}`}>
+                          <Icon name="printer" size={16} /> Print labels for items here
+                        </button>
+                      )}
+                      {printing === place.id && <PrintLabelsPanel id={`place-labels-${place.id}`} title={`Print labels for ${place.path}`} source={{ place: place.id }} count={here(place)} onClose={() => setPrinting(null)} />}
                       {open?.kind === "edit" && open.id === place.id ? (
                         <PlaceForm labId={lab.id} places={inUse} types={types} place={place} onCancel={() => openKept.clear()} onStale={load} onSaved={(saved) => done(saved.archived ? `${place.path} archived.` : `Saved ${saved.path}.`)} />
                       ) : place.archived ? (
-                        isAdmin && (
-                          <button type="button" className="button small start danger" onClick={() => setDeleting(place)} aria-label={`Delete ${place.path}`}>
-                            <Icon name="trash" size={16} /> Delete
-                          </button>
-                        )
+                        <>
+                        <RestorePlace place={place} onSaved={()=>void done("Place restored.")}/>
+                        {!shell.hosted && <button type="button" className="button small start danger" onClick={() => setDeleting(place)} aria-label={`Delete ${place.path}`}>
+                          <Icon name="trash" size={16} /> Delete
+                        </button>}
+                        </>
                       ) : (
                         canWrite &&
                         !open && (
@@ -302,3 +336,11 @@ function PlaceForm({ labId, places, types, place, onCancel, onSaved, onStale }: 
     </div>
   );
 }
+
+function RestorePlace({place,onSaved}:{place:Place;onSaved:()=>void}) {
+  const form=useForm("places:restore:"+place.id,null);
+  return <>{form.problem}<button type="button" className="button small" disabled={form.busy}
+    onClick={()=>void form.save("place.restore",{id:place.id,expectedVersion:place.version},onSaved,()=>location.reload())}>Restore {place.name}</button></>;
+}
+
+type SiteOptions = { site: { id: string; name: string } | null; assets: boolean; transfers: { dispatch: boolean } };

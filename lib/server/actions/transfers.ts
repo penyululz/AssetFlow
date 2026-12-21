@@ -1,4 +1,5 @@
 import { partsGuard, requireNoSeats } from "../guards";
+import { copyAttachments } from "../item-attachments";
 /**
  * Transfers between labs.
  *
@@ -9,12 +10,13 @@ import { partsGuard, requireNoSeats } from "../guards";
  * - Units count at the destination only when someone there receives them.
  * - Closing a transfer is paperwork. It never puts unexplained units back as available stock:
  *   whatever is not received stays unresolved until someone records, with a reason, that it was
- *   returned, never dispatched, received later, or (by an administrator) written off as lost.
+ *   returned, never dispatched, received later, or written off as lost.
  */
 import { requireDetached } from "./parts";
+import { reservableUnits, OPEN_END } from "../reservations";
+import { todayIn } from "@/lib/domain/weeks";
 import { requireNotCheckedOut } from "../checkouts";
 import { sql } from "drizzle-orm";
-import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, forbidden, notFound, validation, type Issue } from "../errors";
@@ -84,7 +86,6 @@ type ItemState = { version: number; id: string; lab_id: string; tracking: string
 
 export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): Promise<{ transfer: TransferOrder }> {
   await partsGuard(tx); // before any item lock: parts travel with what they are fitted in
-  await requireLabWrite(tx, actor, input.fromLabId);
   const target = rows<{ archived: boolean }>(await tx.execute(sql`select archived_at is not null as archived from labs where id = ${input.toLabId}`))[0];
   if (!target || target.archived) throw validation([{ path: "toLabId", message: "Choose a site that is in use." }]);
 
@@ -100,7 +101,7 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
   const issues: Issue[] = [];
   input.lines.forEach((line, row) => {
     const item = states.get(line.itemId);
-    if (!item || item.lab_id !== input.fromLabId || item.archived) issues.push({ path: "itemId", message: "This item is not in the lab it is being sent from.", row });
+    if (!item || item.lab_id !== input.fromLabId || item.archived) issues.push({ path: "itemId", message: "This item is not at the site it is being sent from.", row });
     else if (item.tracking === "stock" && line.quantity === null) issues.push({ path: "quantity", message: "Enter how many to send.", row });
     else if (item.tracking === "individual" && line.quantity !== null && line.quantity !== 1) issues.push({ path: "quantity", message: "This is one individual asset.", row });
   });
@@ -117,6 +118,10 @@ export async function runDispatch(tx: Tx, actor: Actor, input: DispatchInput): P
     if (item.tracking === "stock" && line.quantity! > item.quantity) throw insufficient(item.quantity, item.stock_unit ?? "units", line.quantity!, "send");
     // Units in someone's hands cannot be sent to another lab.
     if (item.tracking !== "stock") await requireNotCheckedOut(tx, item, item.tracking === "individual" ? 1 : (line.quantity ?? item.quantity));
+    if (item.tracking !== "stock" && (line.quantity ?? item.quantity) <= item.quantity &&
+        (line.quantity ?? item.quantity) > await reservableUnits(tx,item,{from:todayIn(),until:OPEN_END})) {
+      throw conflict("HELD_UNITS","Some units are reserved or unavailable. Review the quantity before sending.");
+    }
     // A fitted item travels with what it is fitted in; it is not sent as a line of its own.
     await requireDetached(tx, item.id, "sent");
     if (item.tracking !== "stock") await requireNoSeats(tx, item.id);
@@ -197,7 +202,7 @@ function parseOrderRef(source: Record<string, unknown>, issues: Issue[]) {
 
 // ---- transfer.receive -------------------------------------------------------
 
-export type ReceiveInput = { id: string; expectedVersion: number; lines: { lineId: string; quantity: number }[] };
+export type ReceiveInput = { id: string; expectedVersion: number; resolutionNote?:string; lines: { lineId: string; quantity: number }[] };
 
 export function parseReceive(payload: unknown): ReceiveInput {
   const source = (payload ?? {}) as Record<string, unknown>;
@@ -212,7 +217,11 @@ export function parseReceive(payload: unknown): ReceiveInput {
     return { lineId: String(line.lineId), quantity: Number(line.quantity) };
   });
   if (issues.length) throw validation(issues);
-  return { id: source.id as string, expectedVersion: source.expectedVersion as number, lines };
+  const resolutionNote=text(source.resolutionNote);
+  if(source.resolutionNote!==undefined&&(!resolutionNote||lines.length!==1)){
+    throw validation([{path:"resolutionNote",message:"Choose one line and explain where it was found."}]);
+  }
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, lines, ...(resolutionNote?{resolutionNote}:{}) };
 }
 
 /** The product type of the record a line was sent from, so the new record's tag uses that type's prefix. */
@@ -228,12 +237,14 @@ async function destinationSupply(tx: Tx, actor: Actor, line: LineState, toLabId:
   if (existing) return existing.id;
   const lab = rows<{ code: string }>(await tx.execute(sql`select code from labs where id = ${toLabId}`))[0]!;
   const tag = await allocateTag(tx, toLabId, lab.code, "supply", await sourceType(tx, line.item_id));
-  return rows<{ id: string }>(
+  const made = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, model, product_type_id, split_from_item_id, created_by)
-      select ${toLabId}, s.name_id, 'supply', 'stock', 0, s.stock_unit, ${tag}, s.model, s.product_type_id, s.id, ${actor.id}
+      insert into items (lab_id, name_id, kind, tracking, quantity, stock_unit, tag, brand, model, product_type_id, person_id, split_from_item_id, created_by)
+      select ${toLabId}, s.name_id, 'supply', 'stock', 0, s.stock_unit, ${tag}, s.brand, s.model, s.product_type_id, s.person_id, s.id, ${actor.id}
       from items s where s.id = ${line.item_id} returning id`),
   )[0]!.id;
+  await copyAttachments(tx, actor, line.item_id, made);
+  return made;
 }
 
 /**
@@ -259,10 +270,13 @@ async function destinationGroup(tx: Tx, actor: Actor, line: LineState, order: Or
   const tag = await allocateTag(tx, order.to_lab_id, lab.code, line.kind as "equipment" | "tool", await sourceType(tx, line.item_id));
   const created = rows<{ id: string }>(
     await tx.execute(sql`
-      insert into items (lab_id, name_id, kind, tracking, quantity, tag, model, product_type_id, purchase_date, teaching_use, core_role, specs, split_from_item_id, created_by)
-      select ${order.to_lab_id}, s.name_id, s.kind, 'group', ${quantity}, ${tag}, s.model, s.product_type_id, s.purchase_date, s.teaching_use, s.core_role, s.specs, s.id, ${actor.id}
+      insert into items (lab_id, name_id, kind, tracking, quantity, tag, brand, model, product_type_id, person_id, purchase_date,
+        purchase_supplier, purchase_reference, invoice_number, unit_cost_minor, currency, warranty_provider, warranty_start, warranty_end, warranty_reference, warranty_notes, teaching_use, core_role, specs, split_from_item_id, created_by)
+      select ${order.to_lab_id}, s.name_id, s.kind, 'group', ${quantity}, ${tag}, s.brand, s.model, s.product_type_id, s.person_id, s.purchase_date,
+        s.purchase_supplier, s.purchase_reference, s.invoice_number, s.unit_cost_minor, s.currency, s.warranty_provider, s.warranty_start, s.warranty_end, s.warranty_reference, s.warranty_notes, s.teaching_use, s.core_role, s.specs, s.id, ${actor.id}
       from items s where s.id = ${line.item_id} returning id`),
   )[0]!;
+  await copyAttachments(tx, actor, line.item_id, created.id);
   // Copied: what describes the product. Not copied: serial, IP and AnyDesk (they identify one unit), location and notes (they belong to the place).
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
@@ -273,7 +287,6 @@ async function destinationGroup(tx: Tx, actor: Actor, line: LineState, order: Or
 export async function runReceive(tx: Tx, actor: Actor, input: ReceiveInput): Promise<{ transfer: TransferOrder }> {
   await partsGuard(tx);
   const order = await lockOrder(tx, input.id, input.expectedVersion);
-  await requireLabWrite(tx, actor, order.to_lab_id);
   const all = await lockLines(tx, order.id);
   const lines = new Map(all.map((line) => [line.id, line]));
   const ref = refOf(order.number);
@@ -305,6 +318,11 @@ export async function runReceive(tx: Tx, actor: Actor, input: ReceiveInput): Pro
     await tx.execute(sql`
       update transfer_lines set received_quantity = received_quantity + ${entry.quantity}, received_item_id = ${receivedItemId}, received_by = ${actor.id}, received_at = now()
       where id = ${line.id}`);
+    if(input.resolutionNote){
+      await tx.execute(sql`
+        insert into transfer_resolutions (order_id,line_id,kind,quantity,note,actor_id)
+        values (${order.id},${line.id},'found_at_destination',${entry.quantity},${input.resolutionNote},${actor.id})`);
+    }
     line.received_quantity += entry.quantity;
   }
   await settle(tx, order, all, false);
@@ -324,7 +342,7 @@ async function backToSource(tx: Tx, actor: Actor, order: OrderState, line: LineS
         from items where id = ${line.item_id} for update`),
     )[0];
     if (!source?.ok) {
-      throw conflict("SOURCE_MOVED", "The record these units came from is no longer in the sending lab, or is no longer in use. Ask an administrator to restore or return that record first; the units stay unaccounted for until then.");
+      throw conflict("SOURCE_MOVED", "The record these units came from is no longer at the sending site, or is no longer in use. Restore or return that record first; the units stay unaccounted for until then.");
     }
   }
   if (line.tracking === "stock") await moveStock(tx, actor, line.item_id, order.from_lab_id, "transfer_in", quantity, note);
@@ -351,7 +369,6 @@ export function parseFinish(payload: unknown): FinishInput {
 /** Closes the paperwork. Units that have not arrived are NOT returned to anyone's stock: they stay unresolved. */
 export async function runClose(tx: Tx, actor: Actor, input: FinishInput): Promise<{ transfer: TransferOrder }> {
   const order = await lockOrder(tx, input.id, input.expectedVersion);
-  await requireLabWrite(tx, actor, order.from_lab_id);
   if (order.status === "closed_unresolved") throw conflict("ALREADY_CLOSED", "This transfer is already closed. Resolve what is still unaccounted for.");
   const lines = await lockLines(tx, order.id);
   const unresolved = lines.reduce((sum, line) => sum + unresolvedOf(line), 0);
@@ -367,7 +384,6 @@ export async function runClose(tx: Tx, actor: Actor, input: FinishInput): Promis
  */
 export async function runCancel(tx: Tx, actor: Actor, input: FinishInput): Promise<{ transfer: TransferOrder }> {
   const order = await lockOrder(tx, input.id, input.expectedVersion);
-  await requireLabWrite(tx, actor, order.from_lab_id);
   if (order.status !== "in_transit") {
     throw conflict("PARTLY_RECEIVED", "Part of this transfer has been received or it is already closed. Record what happened to each remaining line instead.");
   }
@@ -405,21 +421,13 @@ export function parseResolve(payload: unknown): ResolveInput {
 
 /**
  * Accounts for units that did not arrive, with the evidence stated.
- * - returned_to_sender / never_dispatched: back on the source lab's records (source lab rights).
- * - reported_lost: a recorded report; quantities stay unresolved until someone with authority decides.
- * - written_off: a confirmed loss, administrators only. The units leave the organisation's books.
+ * - returned_to_sender / never_dispatched: back on the source lab's records.
+ * - reported_lost: a recorded report; quantities stay unresolved until a write-off is decided.
+ * - written_off: a confirmed loss. The units leave the organisation's books.
  * Units received later are recorded with transfer.receive, which stays available after closing.
  */
 export async function runResolve(tx: Tx, actor: Actor, input: ResolveInput): Promise<{ transfer: TransferOrder }> {
   const order = await lockOrder(tx, input.id, input.expectedVersion);
-  if (input.kind === "written_off") {
-    if (actor.role !== "administrator") throw forbidden("Only an administrator can write off a loss. You can report it as lost so an administrator can decide.");
-  } else if (input.kind === "reported_lost") {
-    // Either lab may raise the report.
-    await requireLabWrite(tx, actor, order.from_lab_id).catch(() => requireLabWrite(tx, actor, order.to_lab_id));
-  } else {
-    await requireLabWrite(tx, actor, order.from_lab_id);
-  }
   const lines = await lockLines(tx, order.id);
   const line = lines.find((entry) => entry.id === input.lineId);
   if (!line) throw validation([{ path: "lineId", message: "That line is not part of this transfer." }]);

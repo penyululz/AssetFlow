@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { AppError } from "@/lib/server/errors";
 import { homeSummary } from "@/lib/server/home";
 import { getSettings } from "@/lib/server/settings";
-import { addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 beforeAll(async () => {
@@ -11,18 +11,16 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-test("settings start at their defaults, only an administrator changes them, and every change is recorded", async () => {
+test("settings start at their defaults, and every change is recorded", async () => {
   expect(await getSettings(t.db)).toEqual({ organisationName: "Test Campus", licenceWarningDays: 60, defaultCurrency: "MYR", checkoutDueDays: null, timeZone: "Asia/Kuala_Lumpur", hiddenParts: [] });
-  const tech = await addUser(t, "technician", "Settings Tech");
   const change = { organisationName: "  North   Campus ", licenceWarningDays: 30, defaultCurrency: "sgd", checkoutDueDays: 14 };
-  await expect(mutate(t.db, tech, "settings.update", change)).rejects.toMatchObject({ status: 403 });
   const bad = await mutate(t.db, t.admin, "settings.update", { ...change, licenceWarningDays: 0, defaultCurrency: "dollars", organisationName: "" }).catch((error: AppError) => error);
   expect((bad as AppError).issues.map((issue) => issue.path)).toEqual(["organisationName", "licenceWarningDays", "defaultCurrency"]);
 
   await mutate(t.db, t.admin, "settings.update", change);
   const after = await getSettings(t.db);
   expect(after).toMatchObject({ organisationName: "North Campus", licenceWarningDays: 30, defaultCurrency: "SGD", checkoutDueDays: 14 });
-  expect((await homeSummary(t.db, tech)).settings).toEqual(after); // every screen gets them with the page
+  expect((await homeSummary(t.db, t.admin)).settings).toEqual(after); // every screen gets them with the page
   await mutate(t.db, t.admin, "settings.update", { ...change, checkoutDueDays: null });
   expect((await getSettings(t.db)).checkoutDueDays).toBeNull();
   const trail = (await t.owner.query("select detail from audit_events where action = 'settings.update' order by id")).rows;
@@ -53,10 +51,10 @@ test("the reporting time zone can be set; an unknown one is refused; the databas
   await loadTimeZone(t.db);
   expect(timeZone()).toBe("Asia/Kuala_Lumpur");
 });
-test("saved views are private to the person, replace by name, and can be deleted", async () => {
+test("saved views replace by name and can be deleted; views kept from former staff accounts stay theirs", async () => {
   const { listViews } = await import("@/lib/server/views");
-  const one = await addUser(t, "technician", "View One");
-  const two = await addUser(t, "technician", "View Two");
+  const one = t.admin;
+  const two = await formerStaff(t, "View Two");
   type Views = { views: { id: string; name: string; query: string; hiddenColumns: string[] }[] };
   const save = (name: string, query: string, hiddenColumns: string[] = []) => mutate<Views>(t.db, one, "view.save", { screen: "inventory", name, query, hiddenColumns });
   await save("Not working", "cond=abc&lab=1", ["lab"]);
@@ -80,4 +78,13 @@ test("parts of the app can be taken out of the menu; leaving the list out keeps 
   expect((bad as AppError).issues.map((issue) => issue.path)).toEqual(["hiddenParts"]);
   await mutate(t.db, t.admin, "settings.update", { ...base, hiddenParts: [] });
   expect((await getSettings(t.db)).hiddenParts).toEqual([]);
+});
+
+test("a stored hiddenParts that still lists tickets loads and saves", async () => {
+  await t.owner.query(`insert into settings (key, value, updated_by) values ('hiddenParts', '["tickets","licences"]'::jsonb, $1)
+    on conflict (key) do update set value = excluded.value`, [t.admin.id]);
+  const loaded = await getSettings(t.db);
+  expect(loaded.hiddenParts).toEqual(["licences"]);
+  await mutate(t.db, t.admin, "settings.update", loaded);
+  expect((await getSettings(t.db)).hiddenParts).toEqual(["licences"]);
 });

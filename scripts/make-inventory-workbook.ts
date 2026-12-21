@@ -1,6 +1,6 @@
 /**
  * Makes the blank AssetFlow workbook that is kept with the documentation, with the lists the system
- * starts with. A running system makes its own, with its lists as they are now and a lab's assets filled in:
+ * starts with. A running system makes its own, with its lists as they are now and a site's assets filled in:
  * Import a workbook > Get a workbook to fill in.
  *
  *   npx tsx scripts/make-inventory-workbook.ts [week-ending YYYY-MM-DD] [output.xlsx]
@@ -16,7 +16,7 @@ const friday = (() => {
   return day.toISOString().slice(0, 10);
 })();
 const week = process.argv[2] ?? friday;
-const output = path.resolve(process.argv[3] ?? "docs/templates/Lab-Inventory-Workbook.xlsx");
+const output = path.resolve(process.argv[3] ?? "docs/templates/Asset-Inventory-Workbook.xlsx");
 const field = (key: string) => manifest.assessmentFields.find((entry) => entry.key === key)!.options.map((option) => option.label);
 
 const bytes = await buildWorkbook({

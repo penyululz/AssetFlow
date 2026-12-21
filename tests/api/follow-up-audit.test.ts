@@ -1,15 +1,13 @@
 /**
  * The failure scenarios of the follow-up code audit (R01 to R12), reproduced against a real database.
- * Races are made deterministic by holding a row lock from a second connection while the request runs.
  */
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
-import { changePassword, hashPassword, signIn, type Actor } from "@/lib/server/auth";
-import { AppError } from "@/lib/server/errors";
+import type { Actor } from "@/lib/server/auth";
 import { issueSummary, listIssues, page } from "@/lib/server/issues";
-import { buildWeekReport, listChecklistTemplates } from "@/lib/server/reports";
+import { buildWeekReport } from "@/lib/server/reports";
 import { randomUUID } from "node:crypto";
-import { addLab, failure, addUser, itemsExistSince, mutate, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
+import { addLab, failure, formerStaff, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 type Opened = { inspection: { id: string } };
@@ -22,40 +20,18 @@ let bench: string;
 // The reporting week in progress today. (It was a fixed date once, and the tests stopped passing the day that week ended.)
 const W = weekOf_(today_());
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const option = async (key: string) => (await t.owner.query("select id from ref_options where seed_key = $1", [key])).rows[0].id as string;
 const saveChecklist = (items: string[], labId: string | null = null) =>
   mutate<{ template: { id: string } }>(t.db, t.admin, "checklist.saveTemplate", { name: "Weekly lab checklist", labId, items: items.map((text) => ({ text })) });
-
-/** Runs `during` while another connection holds a lock on one row, then lets that connection change the row and commit. */
-async function whileLocked<T>(lock: string, id: string, during: () => Promise<T>, thenChange: string, values: unknown[], holdMs = 2500): Promise<T | AppError> {
-  const client = await t.owner.connect();
-  try {
-    await client.query("begin");
-    await client.query(lock, [id]);
-    const pending = during().catch((error: unknown) => {
-      if (error instanceof AppError) return error;
-      throw error;
-    });
-    await wait(holdMs);
-    await client.query(thenChange, values);
-    await client.query("commit");
-    return await pending;
-  } catch (error) {
-    await client.query("rollback").catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
-}
 
 beforeAll(async () => {
   t = await openTestDb("lr3_followup");
   await itemsExistSince(t, "2026-01-01");
   labA = (await addLab(t, "Electronics")).lab.id;
   labB = (await addLab(t, "Mechanics")).lab.id;
-  tech = await addUser(t, "technician", "Audit Tech", [labA]);
-  tech2 = await addUser(t, "technician", "Audit Second", [labA]);
+  tech = t.admin;
+  // a second writer: answers recorded under a staff account kept from before the upgrade
+  tech2 = await formerStaff(t, "Audit Second");
   bench = (await mutate<One>(t.db, t.admin, "item.create", { labId: labA, kind: "equipment", name: "Bench supply", tracking: "group", quantity: 10 })).item.id;
 });
 afterAll(async () => t.close());
@@ -219,34 +195,6 @@ describe("R05: a week cannot be submitted with more units recorded than the reco
   });
 });
 
-describe("R08: checklist administration is for administrators", () => {
-  test("a technician cannot list every lab's checklists", async () => {
-    await saveChecklist(["Mechanics only: guards fitted"], labB);
-    expect((await failure(listChecklistTemplates(t.db, tech))).status).toBe(403);
-    expect((await listChecklistTemplates(t.db, t.admin)).length).toBe(2);
-    // the technician still gets their own lab's checklist, and only that, through the weekly report
-    expect((await failure(buildWeekReport(t.db, tech, labB, W))).status).toBe(403);
-  });
-});
-
-describe("R09: rights are checked against the item as it is when the write happens", () => {
-  test("an issue raised while the item is being moved to another lab is refused", async () => {
-    const meter = (await mutate<One>(t.db, t.admin, "item.create", { labId: labA, kind: "equipment", name: "Clamp meter", tracking: "individual" })).item.id;
-    const types = [await option("issue_types.power_issue")];
-    const outcome = await whileLocked(
-      "select id from items where id = $1 for update",
-      meter,
-      () => mutate(t.db, tech, "issue.create", { itemId: meter, summary: "Raised during a move", issueTypeIds: types, affectedQuantity: 1, firstIdentified: null }),
-      "update items set lab_id = $1 where id = $2",
-      [labB, meter],
-      1500,
-    );
-    expect(outcome).toBeInstanceOf(AppError);
-    expect((outcome as AppError).status).toBe(403);
-    expect((await t.owner.query("select count(*)::int as n from issues where item_id = $1", [meter])).rows[0].n).toBe(0);
-  });
-});
-
 describe("R10: reopened work needs its own evidence", () => {
   test("the earlier test result and outcome are kept in the history, not reused", async () => {
     type Order = { workOrder: { id: string; version: number; testResult: string | null; outcome: string | null; completionNote: string | null; events: { note: string | null }[] } };
@@ -267,38 +215,6 @@ describe("R10: reopened work needs its own evidence", () => {
     expect(untested.issues.map((issue) => issue.path)).toEqual(["testResult"]);
     order = await move(order, "completed", { note: "Adjusted again", outcome: "Repaired", testResult: "Output 12.00 V" });
     expect(order.workOrder.testResult).toBe("Output 12.00 V");
-  });
-});
-
-describe("R11: an administrator's password reset is not overtaken", () => {
-  test("a sign-in that was checking the old password when the reset happened gets no session", async () => {
-    const user = await addUser(t, "technician", "Race Signin", [labA]);
-    const replaced = await hashPassword("a completely different pass 77");
-    const outcome = await whileLocked(
-      "select id from users where id = $1 for update",
-      user.id,
-      () => signIn(t.db, { login: user.login, password: TEST_PASSWORD, ip: "10.0.9.1" }),
-      "update users set password_hash = $1, must_change_password = true where id = $2",
-      [replaced, user.id],
-    );
-    expect(outcome).toBeInstanceOf(AppError);
-    expect((await t.owner.query("select count(*)::int as n from sessions where user_id = $1 and revoked_at is null", [user.id])).rows[0].n).toBe(0);
-  });
-
-  test("a password change that started before the reset does not replace the reset password", async () => {
-    const user = await addUser(t, "technician", "Race Change", [labA]);
-    const replaced = await hashPassword("a completely different pass 78");
-    const outcome = await whileLocked(
-      "select id from users where id = $1 for update",
-      user.id,
-      () => changePassword(t.db, user, { current: TEST_PASSWORD, next: "my own new password 2026" }),
-      "update users set password_hash = $1, must_change_password = true where id = $2",
-      [replaced, user.id],
-      4000,
-    );
-    expect(outcome).toBeInstanceOf(AppError);
-    expect((outcome as AppError).issues[0]?.path).toBe("current");
-    expect((await t.owner.query("select password_hash, must_change_password from users where id = $1", [user.id])).rows[0]).toEqual({ password_hash: replaced, must_change_password: true });
   });
 });
 

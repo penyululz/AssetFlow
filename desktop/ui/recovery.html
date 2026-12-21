@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'"/>
+  <title>Backup recovery</title>
+  <link rel="stylesheet" href="recovery.css"/>
+</head>
+<body>
+  <header><img alt="" src="../../public/branding/assetflow-ui/logo.png" width="32" height="32"/>AssetFlow
+    <nav aria-label="Backup centre">
+      <button type="button" data-page="overview">Drive overview</button>
+      <button type="button" data-page="history">Backup history</button>
+      <button type="button" data-page="options">Backup settings</button>
+    </nav>
+  </header>
+  <main>
+    <div class="label">Backups  /  Restore on host</div>
+    <h1 tabindex="-1">Checking the backup</h1>
+    <p id="subtitle"></p>
+    <div class="panels">
+      <section>
+        <h2><span class="tile"></span><span id="heading">Recovery</span></h2>
+        <dl id="facts"></dl>
+        <div id="fields"></div>
+        <div class="actions" id="actions"><button type="button" id="cancel">Cancel</button></div>
+      </section>
+      <aside><div class="notice"><span class="icon"></span><div><strong id="note"></strong><p id="tip"></p></div></div></aside>
+    </div>
+    <footer><button type="button" data-page="settings">Back to settings</button><span>AssetFlow  /  Backup centre  ·  This PC</span></footer>
+  </main>
+  <script src="recovery.js"></script>
+</body>
+</html>

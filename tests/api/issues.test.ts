@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { getItemDetail } from "@/lib/server/inventory";
 import { issueSummary, listIssues, listWorkOrders, type Issue, type WorkOrder } from "@/lib/server/issues";
 import { listReference, type RefOption } from "@/lib/server/reference";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };
 type I = { issue: Issue };
@@ -91,13 +91,22 @@ describe("work orders (taxonomy checks 9, 10, 12)", () => {
   test("check 9: several work orders on one asset keep their own owner, priority and status; finishing one changes nothing else", async () => {
     const pc = await asset("Busy Laptop");
     const fault = await raise(pc.item.id, { summary: "Battery fault", issueTypeIds: [opt("issue_types.battery_issue")] });
-    const tech = await addUser(t, "technician", "Owner One", [lab]);
-    const clean = await order(pc.item.id, { title: "Clean the fans", actionIds: [opt("required_actions.needs_cleaning")], priorityId: opt("priority.low"), ownerId: tech.id });
+    // an owner can no longer be given: nothing new is written to the "assign to" column, and nobody is told
+    const tech = await formerStaff(t, "Owner One");
+    const cleaning = { title: "Clean the fans", actionIds: [opt("required_actions.needs_cleaning")], priorityId: opt("priority.low") };
+    expect((await failure(order(pc.item.id, { ...cleaning, ownerId: tech.id }))).issues[0]?.path).toBe("ownerId");
+    const created = await order(pc.item.id, { ...cleaning, ownerId: "" }); // an empty choice from an older screen is fine
     const repair = await order(pc.item.id, { title: "Replace the battery", issueId: fault.issue.id, actionIds: [opt("required_actions.needs_parts_replacement")], priorityId: opt("priority.high") });
-    expect(clean.workOrder.ref).toMatch(/^WO-\d{5}$/);
+    expect(created.workOrder.ref).toMatch(/^WO-\d{5}$/);
+    expect((await t.owner.query("select count(*)::int as n from work_orders where owner_id is not null")).rows[0].n).toBe(0);
+    expect((await t.owner.query("select count(*)::int as n from notifications where user_id = $1", [tech.id])).rows[0].n).toBe(0);
+    // an owner given before the upgrade is still kept and shown
+    await t.owner.query("update work_orders set owner_id = $1 where id = $2", [tech.id, created.workOrder.id]);
+    const clean = { workOrder: (await listWorkOrders(t.db, t.admin, { itemId: pc.item.id })).find((wo) => wo.id === created.workOrder.id)! };
+    expect(clean.workOrder.owner).toBe("Owner One");
     const started = await move(clean.workOrder, "work_status.in_progress");
     const done = await move(started.workOrder, "work_status.completed", { note: "Fans cleaned", outcome: "Cleaned as planned" });
-    expect(done.workOrder).toMatchObject({ status: "Completed", owner: "Owner One", priority: "Low", outcome: "Cleaned as planned", completedBy: "Aisyah Admin" });
+    expect(done.workOrder).toMatchObject({ status: "Completed", owner: "Owner One", priority: "Low", outcome: "Cleaned as planned", completedBy: "Local workspace" });
     const untouched = (await listWorkOrders(t.db, t.admin, { itemId: pc.item.id })).find((wo) => wo.id === repair.workOrder.id)!;
     expect(untouched).toMatchObject({ status: "Pending", priority: "High", owner: null });
     // completing the cleaning did not resolve the battery issue or change the item
@@ -161,24 +170,5 @@ describe("work orders (taxonomy checks 9, 10, 12)", () => {
     expect(cancelled.workOrder.status).toBe("Cancelled");
     const summary = await issueSummary(t.db, t.admin, { labId: lab, itemId: pc.item.id, asOf: "2026-10-09" });
     expect(summary).toMatchObject({ openWorkOrders: 1, highestOpenPriority: "Critical", overdueWorkOrders: 1 });
-  });
-});
-
-describe("who can see and change issues and work orders", () => {
-  test("technicians work only in their labs; approvers read; nobody outside the lab sees them", async () => {
-    const pc = await asset("Scoped Issue PC");
-    const made = await raise(pc.item.id);
-    const wo = await order(pc.item.id, { issueId: made.issue.id });
-    const mine = await addUser(t, "technician", "Issue Tech", [lab]);
-    const theirs = await addUser(t, "technician", "Other Tech", [other]);
-    const approver = await addUser(t, "approver", "Issue Approver");
-    expect((await failure(mutate(t.db, theirs, "issue.create", { itemId: pc.item.id, summary: "x", issueTypeIds: [opt("issue_types.hardware_issue")], affectedQuantity: 1 }))).status).toBe(403);
-    expect((await failure(move(wo.workOrder, "work_status.in_progress", {}, theirs))).status).toBe(403);
-    expect((await failure(move(wo.workOrder, "work_status.in_progress", {}, approver))).status).toBe(403);
-    expect((await listIssues(t.db, theirs, {})).some((issue) => issue.id === made.issue.id)).toBe(false);
-    expect((await listWorkOrders(t.db, theirs, {})).some((entry) => entry.id === wo.workOrder.id)).toBe(false);
-    expect((await listIssues(t.db, approver, {})).some((issue) => issue.id === made.issue.id)).toBe(true);
-    const started = await move(wo.workOrder, "work_status.in_progress", {}, mine);
-    expect(started.workOrder.status).toBe("In Progress");
   });
 });

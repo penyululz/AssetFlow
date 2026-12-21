@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { listInventory } from "@/lib/server/inventory";
 import { lookupMutation } from "@/lib/server/mutations";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Created = { item: { id: string; tag: string; name: string; labId: string; quantity: number; version: number } };
 
@@ -85,8 +85,9 @@ describe("item.create", () => {
     const found = await lookupMutation(t.db, t.admin, requestId);
     expect((found?.result as Created).item.tag).toBe(created.item.tag);
     expect(await lookupMutation(t.db, t.admin, randomUUID())).toBeNull();
-    const approver = await addUser(t, "approver", "Lookup Approver");
-    expect(await lookupMutation(t.db, approver, requestId)).toBeNull();
+    // a save sent by another person (a staff account kept from before the upgrade) is not theirs to look up
+    const former = await formerStaff(t, "Lookup Former");
+    expect(await lookupMutation(t.db, former, requestId)).toBeNull();
   });
 
   test("20 concurrent creates get 20 distinct sequential tags", async () => {
@@ -138,7 +139,7 @@ describe("shared names", () => {
     expect(await count("select count(*) n from item_names where normalized = 'brand new never saved name'")).toBe(0);
   });
 
-  test("an archived name cannot be used until an administrator restores it", async () => {
+  test("an archived name cannot be used until it is restored", async () => {
     await mutate(t.db, t.admin, "item.create", { labId: lab1, kind: "tool", name: "Retired Thing", tracking: "individual" });
     await t.owner.query("update item_names set archived_at = now() where normalized = 'retired thing'");
     const error = await failure(
@@ -188,44 +189,21 @@ describe("validation", () => {
   });
 });
 
-describe("permissions", () => {
-  test("a technician saves in an assigned lab, including a brand-new name", async () => {
-    const tech = await addUser(t, "technician", "Tariq Tech", [lab1]);
-    const made = await mutate<Created>(t.db, tech, "item.create", { labId: lab1, kind: "tool", name: "Soldering Iron", tracking: "individual" });
+describe("sites", () => {
+  test("anything can be saved into any active site, including a brand-new name, and every site is listed", async () => {
+    const made = await mutate<Created>(t.db, t.admin, "item.create", { labId: lab1, kind: "tool", name: "Soldering Iron", tracking: "individual" });
     expect(made.item.tag).toMatch(/^L1-T-/);
-    const list = await listInventory(t.db, tech, {});
-    expect(list.items.every((row) => row.labId === lab1)).toBe(true);
-  });
-
-  test("a technician cannot save into, or read, a lab that is not assigned", async () => {
-    const tech = await addUser(t, "technician", "Nadia Tech", [lab1]);
-    const error = await failure(mutate(t.db, tech, "item.create", { labId: lab2, kind: "tool", name: "Soldering Iron", tracking: "individual" }));
-    expect(error.status).toBe(403);
-    expect(error.code).toBe("NOT_ASSIGNED");
-    const read = await failure(listInventory(t.db, tech, { labId: lab2 }));
-    expect(read.status).toBe(403);
-  });
-
-  test("R7: a technician with no labs is refused with the administrators named", async () => {
-    const tech = await addUser(t, "technician", "Unassigned Una");
-    const error = await failure(mutate(t.db, tech, "item.create", { labId: lab1, kind: "tool", name: "Hammer", tracking: "individual" }));
-    expect(error.status).toBe(403);
-    expect(error.message).toContain("Aisyah Admin");
-  });
-
-  test("an approver reads every lab but cannot add items", async () => {
-    const approver = await addUser(t, "approver", "Aaron Approver");
-    const error = await failure(mutate(t.db, approver, "item.create", { labId: lab1, kind: "tool", name: "Hammer", tracking: "individual" }));
-    expect(error.status).toBe(403);
-    expect(error.code).toBe("FORBIDDEN");
-    const list = await listInventory(t.db, approver, {});
+    await mutate<Created>(t.db, t.admin, "item.create", { labId: lab2, kind: "tool", name: "Soldering Iron", tracking: "individual" });
+    const list = await listInventory(t.db, t.admin, {});
     expect(new Set(list.items.map((row) => row.labId)).size).toBeGreaterThan(1);
   });
 
-  test("only an administrator creates labs", async () => {
-    const tech = await addUser(t, "technician", "Lab Maker", [lab1]);
-    const error = await failure(mutate(t.db, tech, "lab.create", { name: "My Own Lab" }));
-    expect(error.status).toBe(403);
+  test("an archived site takes no new items and its list is refused", async () => {
+    const lab = (await addLab(t, "Closing Lab")).lab;
+    await t.owner.query("update labs set archived_at = now() where id = $1", [lab.id]);
+    const error = await failure(mutate(t.db, t.admin, "item.create", { labId: lab.id, kind: "tool", name: "Hammer", tracking: "individual" }));
+    expect(error.issues[0]?.path).toBe("labId");
+    expect((await failure(listInventory(t.db, t.admin, { labId: lab.id }))).message).toBe("That site is archived or no longer exists.");
   });
 });
 

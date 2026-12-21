@@ -6,7 +6,7 @@ import type { CustomField } from "@/lib/server/custom-fields";
 import { reportToExcel } from "@/lib/server/export";
 import { listReference, type RefOption } from "@/lib/server/reference";
 import { buildWeekReport, getRevision } from "@/lib/server/reports";
-import { addLab, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string } };
 type Order = { workOrder: { id: string; ref: string; version: number } };
@@ -37,7 +37,8 @@ const excel = async (bytes: Buffer) => {
 beforeAll(async () => {
   t = await openTestDb("lr3_export_details");
   lab = (await addLab(t, "Computing")).lab.id;
-  tech = await addUser(t, "technician", "Detail Tech", [lab]);
+  // The week was recorded before the upgrade by a staff account: its name still shows in the export.
+  tech = await formerStaff(t, "Detail Tech");
   options = await listReference(t.db, t.admin, {});
   const desktop = options.find((option) => option.field === "product_type" && option.label === "Desktop computer")!.id;
   const field = (payload: Record<string, unknown>) => mutate<{ field: CustomField }>(t.db, t.admin, "customField.create", { scopeId: desktop, ...payload });
@@ -91,9 +92,9 @@ test("the Excel file shows those details on their own sheets and fills the regis
   const book = await excel(await reportToExcel(meta, report));
 
   const register = table(book, "Asset_Register").find((row) => row["Asset ID"] === pc.item.tag)!;
-  expect(register).toMatchObject({ "Product type": "Desktop computer", "Serial number": "SN-7010-42", CPU: "Core i5-13500", RAM: "16 GB", "Operating system": "Windows 11", "IP address": "10.0.0.42", "Teaching use": "Programming", Notes: "Bench 3" });
+  expect(register).toMatchObject({ "Product type": "Desktop computer", "Serial number": "SN-7010-42", CPU: "Core i5-13500", RAM: "16 GB", "Operating system": "Windows 11", "IP address": "10.0.0.42", "Used for": "Programming", Notes: "Bench 3" });
 
-  const asset = table(book, "Asset details").find((row) => row.Tag === pc.item.tag)!;
+  const asset = table(book, "Asset details").find((row) => row["Asset ID"] === pc.item.tag)!;
   expect(asset).toMatchObject({ Graphics: "Intel UHD 770", "Warranty ends": "30-Jun-2027", "Touch screen": "Yes", Status: "In use" });
 
   const issues = table(book, "Issues");

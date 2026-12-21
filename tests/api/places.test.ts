@@ -3,7 +3,7 @@ import { deriveAvailability } from "@/lib/domain/availability";
 import type { Actor } from "@/lib/server/auth";
 import { listInventory } from "@/lib/server/inventory";
 import { listPlaces, type Place } from "@/lib/server/places";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
 let labA: string;
@@ -16,7 +16,7 @@ beforeAll(async () => {
   t = await openTestDb("lr3_places");
   labA = (await addLab(t, "Electronics")).lab.id;
   labB = (await addLab(t, "Mechanics")).lab.id;
-  tech = await addUser(t, "technician", "Place Tech", [labA]);
+  tech = t.admin;
   for (const row of (await t.owner.query("select seed_key, id from ref_options where seed_key is not null")).rows) opt[row.seed_key] = row.id;
 });
 afterAll(async () => t.close());
@@ -33,9 +33,6 @@ test("places nest inside a lab, names are unique where they sit, and loops and o
   await add({ name: "Cabinet 2", parentId: room.id }); // the same name somewhere else is fine
   expect((await failure(add({ name: "" }))).issues[0]?.path).toBe("name");
   expect((await failure(add({ name: "X", typeId: opt["priority.high"] }))).issues[0]?.path).toBe("typeId");
-  const outsider = await addUser(t, "technician", "Place Outsider", [labB]);
-  expect((await failure(add({ name: "Nope" }, outsider))).status).toBe(403);
-  expect(await listPlaces(t.db, outsider, { labId: labA })).toEqual([]);
   // a place cannot be moved inside something that is inside it
   const loop = await failure(mutate(t.db, tech, "place.update", { id: store.id, expectedVersion: store.version, name: "Store room", typeId: store.typeId, parentId: cabinet.id }));
   expect(loop.issues[0]?.message).toContain("round in a circle");

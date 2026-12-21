@@ -1,24 +1,24 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { ADMIN, apiAs, choosePlace, createLab, createStaff, expectNoSidewaysScroll, mutate, ownerPool, signIn, unique } from "./helpers";
+import { api, choosePlace, createLab, expectNoSidewaysScroll, mutate, ownerPool, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
 const row = (page: Page, text: string) => page.getByTestId("inventory").locator("tbody tr", { hasText: text });
 
 test("an item is classified by group, category and type; changing a parent clears the type and says so; lists filter by it", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
   // Add item now requires a type, so an item without one is made the way an imported item arrives.
   const plain = unique("Mystery Box");
-  await mutate(admin, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name: plain });
-  await admin.dispose();
-  await signIn(page, tech.login, tech.password);
+  await mutate(local, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name: plain });
+  await local.dispose();
   await page.goto("/inventory");
 
   const add = async (name: string, classify: () => Promise<void>) => {
     await page.getByRole("button", { name: "Add item", exact: true }).click();
+    // The workspace has several sites, so the site is chosen before the place can be.
+    await page.getByRole("dialog", { name: "Add item" }).getByRole("combobox", { name: "Site", exact: true }).selectOption(lab.id);
     await page.getByLabel("Item name").fill(name);
     await classify();
     await choosePlace(page);
@@ -84,10 +84,9 @@ test("an item is classified by group, category and type; changing a parent clear
   await expect(page.getByTestId("toast")).toContainText("Saved changes");
 });
 
-test("an administrator adds, renames and archives a product type; records that use it keep it", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+test("a product type is added, renamed and archived; records that use it keep it", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  await local.dispose();
   await page.goto("/reference");
   await expect(page.getByTestId("ref-table")).toBeVisible();
   await page.getByLabel("Category", { exact: true }).selectOption({ label: "Laboratory and test equipment" });
@@ -125,17 +124,16 @@ test("an administrator adds, renames and archives a product type; records that u
   expect(stored.rows[0]).toEqual({ seed_key: null, archived_at: null });
 
   // the supplied lists are all there
-  await page.getByLabel("List").selectOption({ label: "Condition" });
+  await page.getByLabel("List",{ exact:true }).selectOption({ label: "Condition" });
   await expect(page.getByTestId("ref-count")).toHaveText("6 choices");
   await expect(page.getByTestId("ref-table")).toContainText("No functional test has been performed for this assessment.");
-  await page.getByLabel("List").selectOption({ label: "Issue Type" });
+  await page.getByLabel("List",{ exact:true }).selectOption({ label: "Issue Type" });
   await expect(page.getByTestId("ref-count")).toHaveText("14 choices");
 });
 
 test("accessibility: Reference data and the classification fields have no WCAG 2.2 AA violations that axe can detect", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  await admin.dispose();
-  await signIn(page, ADMIN.login, ADMIN.password);
+  const local = await api(playwright.request, baseURL!);
+  await local.dispose();
   const scan = async (label: string) => {
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);

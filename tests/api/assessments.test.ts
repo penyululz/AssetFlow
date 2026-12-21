@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { latestAssessments, listAssessments, type Assessment } from "@/lib/server/assessments";
 import type { Actor } from "@/lib/server/auth";
 import { listInventory } from "@/lib/server/inventory";
-import { addLab, failure, addUser, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
 type Saved = { assessment: Assessment };
@@ -18,7 +18,7 @@ const assess = (payload: Record<string, unknown>, actor: Actor = tech) => mutate
 beforeAll(async () => {
   t = await openTestDb("lr3_assess");
   lab = (await addLab(t, "Electronics")).lab.id;
-  tech = await addUser(t, "technician", "Assess Tech", [lab]);
+  tech = t.admin;
   stations = (await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Student workstation", tracking: "group", quantity: 25 })).item.id;
   scope = (await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Oscilloscope", tracking: "individual" })).item.id;
   // These tests date assessments in September; an item can only be assessed at a time when it was registered.
@@ -54,7 +54,7 @@ describe("recording an assessment", () => {
       recommendationId: opt["recommendation.repair"]!,
     });
     const a = saved.assessment;
-    expect(a).toMatchObject({ ref: "ASM-00001", revision: 1, current: true, assessor: "Assess Tech", recommendation: "Repair", scope: "Powered on and booted each unit" });
+    expect(a).toMatchObject({ ref: "ASM-00001", revision: 1, current: true, assessor: "Local workspace", recommendation: "Repair", scope: "Powered on and booted each unit" });
     expect(a.groups.map((group) => [group.quantity, group.functional, group.physical])).toEqual([[19, "Working", "Good"], [2, "Not Working", null], [3, null, "Damaged"]]);
     expect(a.actions.map((action) => action.label)).toEqual(["Needs Repair", "Needs Testing"]);
     expect(a.issueTypes.map((type) => [type.label, type.evidence])).toEqual([["Power Issue", "confirmed"], ["Display Issue", "suspected"]]);
@@ -76,12 +76,6 @@ describe("recording an assessment", () => {
     const gloves = (await mutate<One>(t.db, t.admin, "item.create", { labId: lab, kind: "supply", name: "Nitrile gloves", quantity: 5, stockUnit: "boxes" })).item.id;
     expect((await failure(assess({ itemId: gloves, groups: one }))).issues[0]?.message).toContain("Supplies are counted");
     expect((await t.owner.query("select count(*)::int as n from assessments where item_id = $1", [scope])).rows[0].n).toBe(0);
-  });
-
-  test("someone not assigned to the lab can neither record nor read", async () => {
-    const outsider = await addUser(t, "technician", "Assess Outsider", [(await addLab(t, "Elsewhere")).lab.id]);
-    expect((await failure(assess({ itemId: scope, groups: [{ quantity: 1, functionalConditionId: opt["functional_condition.working"]! }] }, outsider))).status).toBe(403);
-    expect((await failure(listAssessments(t.db, outsider, stations))).status).toBe(403);
   });
 });
 

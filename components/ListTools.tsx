@@ -151,24 +151,48 @@ export function ColumnChooser({ columns, hidden, onChange }: { columns: { key: s
   );
 }
 
+/** The off-by-default columns whose on-offer choice has not been saved yet: they stay hidden whatever else was saved. A malformed record counts as nothing known. */
+export function unseenColumns(screen: string, initiallyHidden: string[]): string[] {
+  let known: unknown = [];
+  try {
+    known = JSON.parse(window.localStorage.getItem(`am-columns-${screen}-known`) ?? "[]");
+  } catch {
+    known = [];
+  }
+  return initiallyHidden.filter((key) => !(Array.isArray(known) && known.includes(key)));
+}
+
 /** Reads and writes the hidden columns of a screen on this device. */
-export function useHiddenColumns(screen: string): [string[], (hidden: string[]) => void] {
-  const [hidden, setHidden] = useState<string[]>([]);
+export function useHiddenColumns(screen: string, initiallyHidden: string[] = []): [string[], (hidden: string[]) => void] {
+  const [hidden, setHidden] = useState<string[]>(initiallyHidden);
   useEffect(() => {
     try {
-      const stored = JSON.parse(window.localStorage.getItem(`am-columns-${screen}`) ?? "[]");
-      if (Array.isArray(stored)) setHidden(stored.filter((entry): entry is string => typeof entry === "string"));
+      const saved = window.localStorage.getItem(`am-columns-${screen}`);
+      const stored = saved === null ? null : JSON.parse(saved);
+      if (Array.isArray(stored)) {
+        // A column added later that is off by default stays off until a choice has been saved with it on offer.
+        setHidden([...new Set([...stored.filter((entry): entry is string => typeof entry === "string"), ...unseenColumns(screen, initiallyHidden)])]);
+      }
     } catch {
-      // nothing remembered: every column is shown
+      // nothing remembered: the columns shown are the ones that are shown without a choice
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]);
   const change = (next: string[]) => {
     setHidden(next);
     try {
       window.localStorage.setItem(`am-columns-${screen}`, JSON.stringify(next));
+      window.localStorage.setItem(`am-columns-${screen}-known`, JSON.stringify(initiallyHidden));
     } catch {
       // not remembered, nothing else is affected
     }
   };
   return [hidden, change];
+}
+
+export function PageTools({ previous, next }: { previous?: () => void; next?: () => void }) {
+  return (previous || next) ? <div className="ws-row">
+    <button type="button" className="ws-action" disabled={!previous} onClick={previous}>Previous</button>
+    <button type="button" className="ws-action" disabled={!next} onClick={next}>Next</button>
+  </div> : null;
 }

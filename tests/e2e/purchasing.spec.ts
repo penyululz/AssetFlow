@@ -1,0 +1,88 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { api, createLab, createPlace, expectNoSidewaysScroll, fillRequired, mutate, unique } from "./helpers";
+
+async function accessible(page: Page) {
+  await expectNoSidewaysScroll(page);
+  const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(result.violations.map(v => [v.id, v.nodes[0]?.html])).toEqual([]);
+}
+
+test("supplier, order, tagged delivery and warranty links with accessibility", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  await createPlace(local, lab.id);
+  const name = unique("Meters");
+  const supplier = unique("Trade");
+  const tag = unique("MT").replace(" ", "-");
+  type Result = { purchase: { id: string; ref: string; version: number } };
+  const { purchase } = await mutate<Result>(local, "purchase.request", { labId: lab.id, description: name, quantity: 2 });
+  await mutate(local, "purchase.decide", { id: purchase.id, expectedVersion: purchase.version, decision: "approved" });
+  await local.dispose();
+  await page.goto("/purchases");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const suppliers = page.getByRole("button", { name: /^Suppliers/ });
+  await suppliers.click();
+  await button("Add supplier").click();
+  await page.getByLabel("Supplier name").fill(supplier);
+  await page.getByLabel("Contact person").fill("Ali");
+  await accessible(page);
+  await button("Save supplier").click();
+  await expect(button(`Edit ${supplier}`)).toBeVisible();
+  await suppliers.click();
+  await page.getByRole("link", { name: new RegExp(purchase.ref) }).click();
+  await button(`Place order for ${purchase.ref}`).click();
+  await accessible(page);
+  await page.getByLabel("Saved supplier").selectOption({ label: supplier });
+  await page.getByLabel("Price of one").fill("45.90");
+  await button("Record order").click();
+  await button(`Record delivery for ${purchase.ref}`).click();
+  await button("Register equipment").click();
+  await page.getByLabel("Invoice number").fill("INV-55");
+  await fillRequired(page.locator("form").filter({ has: button("Confirm receipt") }));
+  await page.getByLabel("Warranty provider").fill("Factory");
+  await page.getByLabel("Warranty end").fill("2020-01-01");
+  await page.getByLabel("Tag", { exact: true }).first().fill(tag);
+  await page.getByLabel("Serial number", { exact: true }).last().fill("S-2");
+  await accessible(page);
+  await button("Confirm receipt").click();
+  await expect(page).toHaveURL(`/purchases?id=${purchase.id}`);
+  await page.getByRole("link", { name: tag, exact: true }).click();
+  const details = page.getByRole("tabpanel", { name: "Details" });
+  for (const value of [supplier, "INV-55", "45.90", "Factory"]) await expect(details).toContainText(value);
+  await button("Edit warranty").click();
+  await page.getByLabel("Warranty reference").fill("NEW-1");
+  await accessible(page);
+  await button("Save details").click();
+  await expect(details).toContainText("NEW-1");
+  await page.getByRole("link", { name: purchase.ref }).click();
+  await expect(page.getByRole("link", { name: tag, exact: true })).toBeVisible();
+  await page.goto(`/inventory?lab=${lab.id}`);
+  await page.getByLabel("Warranty", { exact: true }).selectOption("expired");
+  await expect(page).toHaveURL(/warranty=expired/);
+  await expect(page.getByText(tag, { exact: true })).toBeVisible();
+  await expect(page.getByText(/Warranty ended.*2020/)).toHaveCount(2);
+  await accessible(page);
+  await page.getByLabel("Warranty", { exact: true }).selectOption("none");
+  await expect(page.getByText(tag, { exact: true })).toHaveCount(0);
+});
+
+test("manual purchase and warranty can be added and cleared on an existing item", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const { item } = await mutate<{ item: { id: string } }>(local, "item.create", { labId: lab.id, name: unique("PC"), kind: "equipment", tracking: "individual" });
+  await local.dispose();
+  await page.goto(`/inventory/${item.id}`);
+  const edit = page.getByRole("button", { name: "Edit purchase and warranty" });
+  await edit.click();
+  await page.getByLabel("Supplier", { exact: true }).fill("Second shop");
+  await page.getByLabel("Unit cost").fill("0");
+  await page.getByLabel("Warranty provider").fill("Vendor");
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect(page.getByText("Vendor", { exact: true })).toBeVisible();
+  await edit.click();
+  await page.getByRole("button", { name: "Clear warranty fields" }).click();
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect(page.getByText("Vendor", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Second shop", { exact: true })).toBeVisible();
+});

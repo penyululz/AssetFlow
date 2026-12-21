@@ -2,7 +2,7 @@ import { timeZone } from "@/lib/domain/zone";
 import { sql, type SQL } from "drizzle-orm";
 import { TERMINAL } from "@/lib/domain/work-status";
 import { isDate, todayIn } from "@/lib/domain/weeks";
-import { visibleLabs, seesAllSites } from "./access";
+import { activeLabs, labIn, type LabScope } from "./labs";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
 import { iso, uuids } from "./query-helpers";
@@ -30,7 +30,57 @@ export type Issue = {
   cursor: string;
 };
 
+export type ServiceEntry = {
+  kind: "start" | "pass" | "fail" | "return" | "cost"; note: string; actor: string; at: string;
+  labourMinor: number; partsMinor: number; currency: string | null;
+};
+
+export type RepairTotal = { currency: string; labourMinor: number; partsMinor: number; totalMinor: number };
+
+function serviceSummary(entries: ServiceEntry[], now: number) {
+  const totals = new Map<string, RepairTotal>();
+  let downtimeMs = 0;
+  let since: number | null = null;
+  for (const entry of entries) {
+    if (entry.kind === "start") since = Date.parse(entry.at);
+    if (entry.kind === "return" && since !== null) {
+      downtimeMs += Math.max(0, Date.parse(entry.at) - since);
+      since = null;
+    }
+    if (entry.currency) {
+      const total = totals.get(entry.currency) ?? { currency: entry.currency, labourMinor: 0, partsMinor: 0, totalMinor: 0 };
+      total.labourMinor += entry.labourMinor;
+      total.partsMinor += entry.partsMinor;
+      total.totalMinor = total.labourMinor + total.partsMinor;
+      totals.set(entry.currency, total);
+    }
+  }
+  if (since !== null) downtimeMs += Math.max(0, now - since);
+  return { serviceEvents: entries, downtimeMs, repairTotals: [...totals.values()] };
+}
+
+async function serviceHistory(db: Tx, scope: SQL) {
+  return rows<ServiceEntry & { orderId: string }>(await db.execute(sql`
+    select e.work_order_id as "orderId", e.kind, e.note, e.currency, e.labour_minor::float8 as "labourMinor",
+      e.parts_minor::float8 as "partsMinor", u.name as actor, ${iso("e.at")} as at
+    from service_events e join users u on u.id = e.actor_id join work_orders w on w.id = e.work_order_id where ${scope} order by e.id`));
+}
+
+/** Downtime cannot overlap across orders for the same item. A single chronological
+ * history therefore also gives the item's lifetime downtime and costs. */
+export async function itemServiceSummary(db: Tx, itemId: string, labId?: string) {
+  const scope = sql`w.item_id = ${itemId} ${labId ? sql`and exists (select 1 from items i where i.id = w.item_id and i.lab_id = ${labId})` : sql``}`;
+  const entries = await serviceHistory(db, scope);
+  return serviceSummary(entries, Date.now());
+}
+
 export type WorkOrder = {
+  scheduleId: string | null;
+  downtimeSince: string | null;
+  testPassed: boolean | null;
+  downtimeMs: number;
+  repairTotals: RepairTotal[];
+  serviceEvents: ServiceEntry[];
   id: string;
   ref: string;
   itemId: string;
@@ -70,10 +120,10 @@ export function page<T extends { cursor: string }>(list: T[], limit: number): { 
 
 /** Issues and work orders follow their item: whoever may see the item's lab may see them. */
 async function labScope(db: Tx, actor: Actor, labId?: string): Promise<SQL | null> {
-  const labs = (await visibleLabs(db, actor)).map((lab) => lab.id);
-  const scope = labId ? labs.filter((id) => id === labId) : labs;
-  if (seesAllSites(actor) && !labId) return sql`true`;
-  return scope.length ? sql`i.lab_id in ${uuids(scope)}` : null;
+  if (!labId) return sql`true`;
+  // A site's own list: only a site still in use has one.
+  const labs = (await activeLabs(db)).map((lab) => lab.id);
+  return labs.includes(labId) ? sql`i.lab_id in ${uuids([labId])}` : null;
 }
 
 /** Without `limit` every matching issue is returned. Screens pass a limit and page with `after`. */
@@ -121,7 +171,18 @@ export async function listIssues(db: Tx, actor: Actor, query: IssueQuery): Promi
   }));
 }
 
+export function hostedOrder(order: WorkOrder) {
+  const { id, ref, itemId, tag, itemName, labId, title, priority, status, statusKey, owner, dueDate,
+    downtimeSince, testPassed, requiresTest, version, completedAt } = order;
+  const service = (order.serviceEvents ?? (order as WorkOrder & { service?: ServiceEntry[] }).service ?? []).filter(s => ["start", "pass", "fail", "return"].includes(s.kind)).map(({ kind, actor, at }) => ({ kind, actor, at }));
+  return { id, ref, itemId, tag, itemName, labId, title, priority, status, statusKey, owner, dueDate,
+    downtimeSince, testPassed, requiresTest, version, completedAt, service };
+}
+
 export type WorkOrderQuery = {
+  pendingReturn?: boolean;
+  /** Only work orders at these sites (3.4 Stage 2). */
+  labs?: LabScope;
   labId?: string;
   itemId?: string;
   ownerId?: string;
@@ -140,19 +201,22 @@ export async function listWorkOrders(db: Tx, actor: Actor, query: WorkOrderQuery
   const scope = await labScope(db, actor, query.labId);
   if (!scope) return [];
   const filters: SQL[] = [scope];
+  if (query.labs) filters.push(labIn(sql`i.lab_id`, query.labs));
   if (query.itemId) filters.push(sql`w.item_id = ${query.itemId}`);
   if (query.ownerId) filters.push(sql`w.owner_id = ${query.ownerId}`);
   if (query.priorityIds?.length) filters.push(sql`w.priority_id in ${uuids(query.priorityIds)}`);
   if (query.statusIds?.length) filters.push(sql`w.status_id in ${uuids(query.statusIds)}`);
-  if (query.open) filters.push(sql`(st.seed_key is null or st.seed_key not in (${sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `)}))`);
+  if (query.pendingReturn) filters.push(sql`st.seed_key='work_status.completed' and w.downtime_since is not null`);
+  else if (query.open) filters.push(sql`(st.seed_key is null or st.seed_key not in (${sql.join(TERMINAL.map((key) => sql`${key}`), sql`, `)}))`);
   if (query.ids) filters.push(query.ids.length ? sql`w.id in ${uuids(query.ids)}` : sql`false`);
   const after = /^(-?\d{1,9})\|(\d{4}-\d{2}-\d{2})\|(\d{1,9})$/.exec(query.after ?? "");
   if (after) filters.push(sql`(pr.sort_order, coalesce(w.due_date, ${NO_DUE}::date), w.number) > (${Number(after[1])}, ${after[2]}::date, ${Number(after[3])})`);
   const limit = query.limit ? sql`limit ${Math.min(Math.max(query.limit, 1), 501)}` : sql``;
-  const found = rows<Omit<WorkOrder, "events" | "actions">>(
+  const found = rows<Omit<WorkOrder, "events" | "actions" | "serviceEvents" | "downtimeMs" | "repairTotals">>(
     await db.execute(sql`
       select w.id, 'WO-' || lpad(w.number::text, greatest(5, length(w.number::text)), '0') as ref, w.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
         pr.sort_order || '|' || to_char(coalesce(w.due_date, ${NO_DUE}::date), 'YYYY-MM-DD') || '|' || w.number as cursor,
+        w.schedule_id as "scheduleId", ${iso("w.downtime_since")} as "downtimeSince", w.test_passed as "testPassed",
         w.issue_id as "issueId", case when s.id is null then null else 'ISS-' || lpad(s.number::text, greatest(5, length(s.number::text)), '0') end as "issueRef",
         w.title, w.description, pr.label as priority, w.priority_id as "priorityId", st.label as status, st.seed_key as "statusKey",
         ow.name as owner, w.owner_id as "ownerId", to_char(w.due_date, 'YYYY-MM-DD') as "dueDate", w.hold_reason as "holdReason",
@@ -174,8 +238,17 @@ export async function listWorkOrders(db: Tx, actor: Actor, query: WorkOrderQuery
       from work_order_events e join ref_options t on t.id = e.to_status_id left join ref_options f on f.id = e.from_status_id join users u on u.id = e.actor_id
       where e.work_order_id in ${ids} order by e.id`),
   );
+  const service = await serviceHistory(db, sql`e.work_order_id in ${ids}`);
+  const byOrder = new Map<string, ServiceEntry[]>();
+  for (const { orderId, ...entry } of service) {
+    const entries = byOrder.get(orderId) ?? [];
+    entries.push(entry);
+    byOrder.set(orderId, entries);
+  }
+  const now = Date.now();
   return found.map((order) => ({
     ...order,
+    ...serviceSummary(byOrder.get(order.id) ?? [], now),
     actions: actions.filter((entry) => entry.orderId === order.id).map((entry) => entry.label),
     events: events.filter((entry) => entry.orderId === order.id).map(({ orderId: _orderId, ...event }) => event),
   }));

@@ -2,14 +2,13 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { getLicence, listLicences, revealLicenceKey, seatsOnItem, type Licence, type Seat } from "@/lib/server/licences";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Saved = { licence: Licence; seats: Seat[] };
 let t: TestDb;
 let labA: string;
 let labB: string;
 let tech: Actor;
-let outsider: Actor;
 const opt: Record<string, string> = {};
 
 const active = () => ({ lifecycle_status: opt["lifecycle_status.active"]! });
@@ -20,8 +19,7 @@ beforeAll(async () => {
   t = await openTestDb("lr3_licence");
   labA = (await addLab(t, "Electronics")).lab.id;
   labB = (await addLab(t, "Mechanics")).lab.id;
-  tech = await addUser(t, "technician", "Licence Tech", [labA]);
-  outsider = await addUser(t, "technician", "Licence Outsider", [labB]);
+  tech = t.admin;
   for (const row of (await t.owner.query("select seed_key, id from ref_options where seed_key is not null")).rows) opt[row.seed_key] = row.id;
 });
 afterAll(async () => t.close());
@@ -57,7 +55,6 @@ describe("the ten licence facets", () => {
     expect((await failure(create({ name: "X", startDate: "2026-05-01", expiryDate: "2026-04-01" }))).issues[0]?.path).toBe("expiryDate");
     expect((await failure(create({ name: "X", cost: "12.345", currency: "MYR" }))).issues[0]?.path).toBe("cost");
     expect((await failure(create({ name: "X", cost: "12", currency: "ringgit" }))).issues[0]?.path).toBe("currency");
-    expect((await failure(create({ name: "X" }, outsider))).status).toBe(403);
   });
 });
 
@@ -70,7 +67,7 @@ describe("seats", () => {
     expect((await getLicence(t.db, tech, licence.id)).licence).toMatchObject({ seatsUsed: 1, seatsFree: 0 });
   });
 
-  test("seats go to staff, named people and the lab's equipment; a holder has one seat; a retry does not take two", async () => {
+  test("seats go to named people and the lab's equipment; a holder has one seat; a retry does not take two", async () => {
     const licence = (await create({ name: "CAD suite", seats: 3 })).licence;
     const pc = (await mutate<{ item: { id: string; tag: string } }>(t.db, t.admin, "item.create", { labId: labA, kind: "equipment", name: "CAD workstation", tracking: "individual" })).item;
     const elsewhere = (await mutate<{ item: { id: string } }>(t.db, t.admin, "item.create", { labId: labB, kind: "equipment", name: "Other lab PC", tracking: "individual" })).item;
@@ -79,17 +76,19 @@ describe("seats", () => {
     await mutate(t.db, tech, "seat.assign", { licenceId: licence.id, holderKind: "item", itemId: pc.id, note: "Installed" }, requestId);
     expect((await failure(mutate(t.db, tech, "seat.assign", { licenceId: licence.id, holderKind: "item", itemId: pc.id }))).code).toBe("ALREADY_HAS_SEAT");
     expect((await failure(mutate(t.db, tech, "seat.assign", { licenceId: licence.id, holderKind: "item", itemId: elsewhere.id }))).issues[0]?.path).toBe("itemId");
-    const withUser = await mutate<Saved>(t.db, tech, "seat.assign", { licenceId: licence.id, holderKind: "user", userId: tech.id });
+    // a staff member is no longer a seat holder: a person is named in words
+    expect((await failure(mutate(t.db, tech, "seat.assign", { licenceId: licence.id, holderKind: "user", userId: tech.id }))).issues[0]?.path).toBe("holderKind");
+    const withUser = await mutate<Saved>(t.db, tech, "seat.assign", { licenceId: licence.id, holderKind: "person", holderName: "Licence Tech" });
     expect(withUser.licence).toMatchObject({ seatsUsed: 2, seatsFree: 1 });
-    expect(withUser.seats.map((seat) => [seat.holderKind, seat.holder, seat.tag])).toEqual(expect.arrayContaining([["item", "CAD workstation", pc.tag], ["user", "Licence Tech", null]]));
+    expect(withUser.seats.map((seat) => [seat.holderKind, seat.holder, seat.tag])).toEqual(expect.arrayContaining([["item", "CAD workstation", pc.tag], ["person", "Licence Tech", null]]));
     expect((await seatsOnItem(t.db, tech, pc.id)).map((seat) => seat.licence)).toEqual(["CAD suite"]);
     expect((await listLicences(t.db, tech, { itemId: pc.id })).map((entry) => entry.name)).toEqual(["CAD suite"]);
 
     // releasing frees the seat and keeps the record of who had it
-    const seat = withUser.seats.find((entry) => entry.holderKind === "user")!;
+    const seat = withUser.seats.find((entry) => entry.holderKind === "person")!;
     const released = await mutate<Saved>(t.db, tech, "seat.release", { id: seat.id, note: "Left the department" });
     expect(released.licence.seatsUsed).toBe(1);
-    expect(released.seats.find((entry) => entry.id === seat.id)).toMatchObject({ releasedBy: "Licence Tech", releaseNote: "Left the department" });
+    expect(released.seats.find((entry) => entry.id === seat.id)).toMatchObject({ releasedBy: "Local workspace", releaseNote: "Left the department" });
     expect((await failure(mutate(t.db, tech, "seat.release", { id: seat.id }))).code).toBe("ALREADY_RELEASED");
     await expect(t.owner.query("update licence_seats set holder_name = 'x' where id = $1", [seat.id])).resolves.toBeDefined(); // owner may; the application role may not:
     await expect(t.db.execute(`update licence_seats set holder_name = 'y' where id = '${seat.id}'` as never)).rejects.toThrow();
@@ -121,13 +120,9 @@ describe("seats", () => {
 });
 
 describe("visibility, the key and finding licences", () => {
-  test("a licence is seen only by its lab; the key is read only by those who can change the lab, and every read is logged", async () => {
+  test("a licence is found by its name; every read of its key is logged", async () => {
     const mine = (await listLicences(t.db, tech, { q: "circuit" }))[0]!;
-    expect(await listLicences(t.db, outsider, {})).toEqual([]);
-    expect((await failure(getLicence(t.db, outsider, mine.id))).status).toBe(404);
-    const approver = await addUser(t, "approver", "Licence Approver");
-    expect((await getLicence(t.db, approver, mine.id)).licence.hasKey).toBe(true);
-    expect((await failure(t.db.transaction((tx) => revealLicenceKey(tx, approver, mine.id)))).status).toBe(403);
+    expect((await getLicence(t.db, tech, mine.id)).licence.hasKey).toBe(true);
     expect(await t.db.transaction((tx) => revealLicenceKey(tx, tech, mine.id))).toEqual({ key: "AAAA-BBBB-CCCC-DDDD" });
     const log = (await t.owner.query("select count(*)::int as n from audit_events where action = 'licence.revealKey' and entity_id = $1", [mine.id])).rows[0].n;
     expect(log).toBe(1);

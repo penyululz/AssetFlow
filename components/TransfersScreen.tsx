@@ -2,13 +2,18 @@
 
 import { useSaveSettled } from "@/lib/client/save";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {TransferDispatch,type RegisterTransfer} from "./TransferDispatch";
+import {WorkspaceHelp} from "./WorkspaceNav";
+import {useWorkspaceWrite} from "./WorkspaceData";
+import {Button,Field} from "./WorkspaceUI";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ApiError, newRequestId, read, write, type Issue } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
 import { useEscape } from "@/lib/client/useEscape";
 import type { InventoryPage, ItemRow, LabRef, TransferOrder } from "@/lib/client/types";
-import { useShell } from "./AppShell";
+import { useManagement,useFormChanges } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
+import {ModuleIndex,FlowRow,FlowHeading,Glyph} from "./FlowUI";
 import { Stepper } from "./ItemFields";
 
 const failureText = (error: unknown) =>
@@ -29,15 +34,16 @@ const STATUS: Record<TransferOrder["status"], { label: string; icon: IconName; t
 const amount = (quantity: number, unit: string | null) => (unit ? `${quantity} ${unit}` : String(quantity));
 
 const RESOLUTION_LABEL: Record<TransferOrder["resolutions"][number]["kind"], { choice: string; done: string; help: string }> = {
+  found_at_destination:{choice:"Found at destination",done:"found at destination",help:"The receiving site will record the arrival."},
   returned_to_sender: { choice: "Returned to the sending site", done: "returned to the sending site", help: "They are physically back. They go back on the sending site's records." },
   never_dispatched: { choice: "Never left the sending site", done: "never dispatched", help: "They were never sent. This corrects the dispatch; it is not a return." },
-  reported_lost: { choice: "Report as lost", done: "reported lost", help: "Records the report. The units stay held until an administrator decides." },
-  written_off: { choice: "Write off as a confirmed loss", done: "written off as lost", help: "Removes the units from the organisation's records for good. Administrators only." },
+  reported_lost: { choice: "Report as lost", done: "reported lost", help: "Records the report. The units stay held until you write them off or they are found." },
+  written_off: { choice: "Write off as a confirmed loss", done: "written off as lost", help: "Removes the units from the organisation's records for good." },
 };
 
-export function TransfersScreen() {
-  const shell = useShell();
-  const myLabs = new Set(shell.summary.labs.map((lab) => lab.id));
+export function TransfersScreen({lab,dispatch,receive,register}:{register?:RegisterTransfer;lab?:string;dispatch?:boolean;receive?:boolean}={}) {
+  const endpoint=lab ? "/api/transfers?lab="+lab : "/api/transfers";
+  const shell = useManagement();
   const canWrite = shell.summary.canAddItems;
   const [orders, setOrders] = useState<TransferOrder[] | null>(null);
   const [destinations, setDestinations] = useState<LabRef[]>([]);
@@ -47,19 +53,21 @@ export function TransfersScreen() {
   async function showOlder() {
     if (!older) return;
     try {
-      const result = await read<{ transfers: TransferOrder[]; nextCursor: number | null }>(`/api/transfers?before=${older}`);
+      const result = await read<{ transfers: TransferOrder[]; nextCursor: number | null }>(`${endpoint}${lab?"&":"?"}before=${older}`);
       setOrders((current) => [...(current ?? []), ...result.transfers.filter((order) => !(current ?? []).some((shown) => shown.id === order.id))]);
       setOlder(result.nextCursor);
     } catch (error) {
       setLoadError(failureText(error));
     }
   }
-  const [creating, setCreating] = useState(false);
+  const [detail,select]=useState("");
+  const [incoming,filter]=useState(false);
+  const [creating, setCreating] = useState(()=>!!(lab&&canWrite&&dispatch&&(register||new URLSearchParams(location.search).has("new"))));
   const [open, setOpen] = useState<{ id: string; mode: "receive" | "close" | "cancel" | "resolve" } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const result = await read<{ transfers: TransferOrder[]; nextCursor: number | null; destinations: LabRef[] }>("/api/transfers");
+      const result = await read<{ transfers: TransferOrder[]; nextCursor: number | null; destinations: LabRef[] }>(endpoint);
       setOrders(result.transfers);
       setOlder(result.nextCursor);
       setDestinations(result.destinations);
@@ -68,11 +76,11 @@ export function TransfersScreen() {
       setLoadError(failureText(error));
       setOrders((current) => current ?? []);
     }
-  }, []);
+  }, [endpoint]);
   useEffect(() => void load(), [load]);
   // A save that finished after its form was closed and opened again still shows up here.
   useSaveSettled(load);
-  useEffect(() => shell.onChanges(() => void load()), [shell, load]);
+  useFormChanges(load);
 
   const apply = (order: TransferOrder) => {
     setOrders((current) => {
@@ -82,17 +90,63 @@ export function TransfersScreen() {
     setOpen(null);
   };
 
+  const site=shell.summary.labs.find(s=>s.id===lab)?.name??"All sites";
+  const shown=orders?.filter(o=>!incoming||o.toLab.id===lab&&["in_transit","partially_received","closed_unresolved"].includes(o.status));
+  const isIndex=lab&&!detail&&!open;
+  const sent=(order:TransferOrder)=>{
+    apply(order);
+    filter(false);
+    setCreating(false);
+    shell.toast({ message: `Sent ${order.ref} to ${order.toLab.name}. It is in transit until someone there receives it.` });
+  };
+  if(register&&!orders)return <p role="status">Loading transfer destinations…</p>;
+  if(lab&&creating&&canWrite&&dispatch&&orders){
+    return <TransferDispatch loadError={loadError} reload={()=>void load()} lab={lab} site={site} destinations={destinations}
+      initialItems={register?.items} onClose={register?.cancel??(()=>setCreating(false))} onSent={register?.sent??sent}/>;
+  }
+  const receiving=open?.mode==="receive"&&orders?.find(o=>o.id===open.id);
+  if(lab&&receive&&receiving&&receiving.toLab.id===lab&&receiving.lines.some(l=>l.unresolved>0)){
+    return <TransferReceipt key={receiving.id+":"+receiving.version} order={receiving} site={site}
+      onCancel={()=>setOpen(null)} onStale={()=>{
+        setOpen(null);
+        shell.toast({message:"This transfer changed. Check the latest quantities before recording a receipt."});
+        void load();
+      }} onDone={order=>{
+        apply(order);
+        if(order.lines.some(l=>l.unresolved>0))setOpen({id:order.id,mode:"resolve"});
+      }}/>;
+  }
+  const resolving=open?.mode==="resolve"&&orders?.find(o=>o.id===open.id);
+  if(lab&&resolving&&resolving.lines.some(l=>l.unresolved>0)){
+    const canReturn=!!dispatch&&resolving.fromLab.id===lab;
+    const canReceive=!!receive&&resolving.toLab.id===lab;
+    if(canReturn||canReceive)return <TransferResolution key={resolving.id+":"+resolving.version}
+      order={resolving} site={site} canReceive={canReceive} canReturn={canReturn}
+      onCancel={()=>setOpen(null)} onDone={apply}/>;
+  }
   return (
     <div className="stack-lg">
-      <header className="page-head">
+      {isIndex?<ModuleIndex group="Resources" site={site} title="Transfers" subtitle="Send equipment between sites and confirm arrivals."
+        list={incoming?"Incoming transfers":"Transfers"} count={shown?.length}
+        primary={canWrite?"New transfer":undefined} run={()=>setCreating(true)}
+        related={<>
+          {receive&&<FlowRow title={incoming?"All transfers":"Receive equipment"} detail={incoming?"Show all records":"Check delivered quantities"} icon="check" onClick={()=>filter(!incoming)}/>}
+          <FlowRow title="Sites" detail="Review storage locations" icon="pin" href={"/settings?view=sites&lab="+lab}/>
+        </>}>
+          {!shown?<p role="status">Loading transfers…</p>:!shown.length?<p>{incoming?"No deliveries are waiting.":"No transfers yet."}</p>:
+            <div data-testid="transfers">{shown.map(order=><FlowRow key={order.id} title={order.ref+" · "+(order.toLab.id===lab?order.fromLab.name:order.toLab.name)}
+              icon={order.discrepancy?"warning":"move"} detail={order.lines.map(l=>amount(l.quantity,l.stockUnit)+" "+l.name).join(", ")+" · "+STATUS[order.status].label}
+              onClick={()=>select(order.id)}/>)}</div>}
+      </ModuleIndex>:lab?<FlowHeading title="Transfer details" kicker={"Resources / "+site}
+        action={<button type="button" className="button" onClick={()=>{select("");setOpen(null);filter(false);}}>All transfers</button>}/>:<header className="page-head">
         <div>
-          <h1>Transfers</h1>
-          <p className="muted">Send items to another site. They count for the destination only once someone there receives them.</p>
+          {!lab && <h1>Transfers</h1>}
+          <p className="muted">{lab && !dispatch ? "Record what arrived. Report missing units to the sending site." : "Send items to another site. They count for the destination only once someone there receives them."}</p>
         </div>
-        <button type="button" className="button primary" onClick={() => setCreating(true)} disabled={!canWrite}>
+        {(!lab || canWrite) && <button type="button" className="button primary" onClick={() => setCreating(true)} disabled={!canWrite}>
           <Icon name="plus" /> New transfer
-        </button>
-      </header>
+        </button>}
+      </header>}
 
       {loadError && (
         <p className="notice" role="status">
@@ -103,9 +157,9 @@ export function TransfersScreen() {
         </p>
       )}
 
-      {orders === null ? (
+      {isIndex?null:orders === null ? (
         <div className="skeleton" role="status" aria-busy="true" aria-label="Loading transfers" />
-      ) : orders.length === 0 ? (
+      ) : loadError && orders.length === 0 ? null : orders.length === 0 ? (
         <div className="empty">
           <Icon name="move" size={32} />
           <p>No transfers yet.</p>
@@ -117,13 +171,13 @@ export function TransfersScreen() {
         </div>
       ) : (
         <ul className="transfer-list" data-testid="transfers">
-          {orders.map((order) => {
+          {orders.filter(o=>!detail||o.id===detail).map((order) => {
             const status = STATUS[order.status];
             const closed = order.status === "closed_unresolved";
             const isOpen = order.status === "in_transit" || order.status === "partially_received" || closed;
             const unresolvedTotal = order.lines.reduce((sum, line) => sum + line.unresolved, 0);
-            const canReceive = isOpen && canWrite && (shell.user.role === "administrator" || myLabs.has(order.toLab.id));
-            const canFinish = isOpen && canWrite && (shell.user.role === "administrator" || myLabs.has(order.fromLab.id));
+            const canReceive = isOpen && (lab ? !!receive && order.toLab.id===lab : canWrite);
+            const canFinish = isOpen && (lab ? !!dispatch && order.fromLab.id===lab : canWrite);
             return (
               <li key={order.id} className="card stack" data-ref={order.ref}>
                 <div className="transfer-head">
@@ -146,7 +200,7 @@ export function TransfersScreen() {
                   {order.note ? `. ${order.note}` : ""}
                   {order.closeNote ? `. Closing note: ${order.closeNote}` : ""}
                 </p>
-                <table className="plain-table">
+                <table className="plain-table transfer-lines">
                   <thead>
                     <tr>
                       <th scope="col">Item</th>
@@ -203,7 +257,7 @@ export function TransfersScreen() {
                 )}
                 {open?.id === order.id ? (
                   open.mode === "receive" ? (
-                    <ReceiveForm order={order} onDone={apply} onCancel={() => setOpen(null)} onStale={load} />
+                    lab?<Button onClick={()=>setOpen(null)}>Back to transfer</Button>:<ReceiveForm order={order} onDone={apply} onCancel={() => setOpen(null)} onStale={load} />
                   ) : open.mode === "resolve" ? (
                     <ResolveForm order={order} canReturn={canFinish} onDone={apply} onCancel={() => setOpen(null)} onStale={load} />
                   ) : (
@@ -213,7 +267,7 @@ export function TransfersScreen() {
                   (canReceive || canFinish) && (
                     <div className="actions">
                       {canReceive && (
-                        <button type="button" className="button primary small" onClick={() => setOpen({ id: order.id, mode: "receive" })} aria-label={`Receive ${order.ref}`}>
+                        <button type="button" className="button primary small" onClick={() => setOpen({ id: order.id, mode: "receive" })} aria-label={`${closed ? "Receive a late arrival" : "Receive"} ${order.ref}`}>
                           <Icon name="check" size={16} /> {closed ? "Receive a late arrival" : "Receive"}
                         </button>
                       )}
@@ -223,12 +277,12 @@ export function TransfersScreen() {
                         </button>
                       )}
                       {canFinish && (order.status === "partially_received" || order.status === "in_transit") && (
-                        <button type="button" className="button small" onClick={() => setOpen({ id: order.id, mode: "close" })} aria-label={`Close ${order.ref}`}>
+                        <button type="button" className="button small" onClick={() => setOpen({ id: order.id, mode: "close" })} aria-label={`Close transfer ${order.ref}`}>
                           Close transfer
                         </button>
                       )}
                       {canFinish && order.status === "in_transit" && (
-                        <button type="button" className="button small" onClick={() => setOpen({ id: order.id, mode: "cancel" })} aria-label={`Cancel ${order.ref}`}>
+                        <button type="button" className="button small" onClick={() => setOpen({ id: order.id, mode: "cancel" })} aria-label={`Nothing was sent: cancel ${order.ref}`}>
                           Nothing was sent: cancel
                         </button>
                       )}
@@ -246,19 +300,82 @@ export function TransfersScreen() {
         </button>
       )}
 
-      {creating && (
-        <NewTransferPanel
-          destinations={destinations}
-          onClose={() => setCreating(false)}
-          onSent={(order) => {
-            apply(order);
-            setCreating(false);
-            shell.toast({ message: `Sent ${order.ref} to ${order.toLab.name}. It is in transit until someone there receives it.` });
-          }}
-        />
-      )}
+      {!lab&&creating&&<NewTransferPanel destinations={destinations} onClose={()=>setCreating(false)} onSent={sent}/>}
     </div>
   );
+}
+
+function TransferReceipt({order,site,onCancel,onDone,onStale}:{
+  order:TransferOrder;site:string;onCancel:()=>void;onDone:(order:TransferOrder)=>void;onStale:()=>void;
+}){
+  const pending=order.lines.filter(l=>l.unresolved>0);
+  const [counts,setCounts]=useState<Record<string,string>>(()=>Object.fromEntries(pending.map(l=>[l.id,String(l.unresolved)])));
+  const [reviewing,review]=useState(false);
+  const {busy,save,feedback}=useWorkspaceWrite<{transfer:TransferOrder}>(onStale);
+  const help=useContext(WorkspaceHelp);
+  const root=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    window.scrollTo(0,0);
+    root.current?.querySelector("h1")?.focus({preventScroll:true});
+  },[reviewing]);
+  const lines=pending.map(l=>({lineId:l.id,quantity:Number(counts[l.id])}));
+  const invalid=pending.some(l=>!/^\d+$/.test(counts[l.id]??"")||Number(counts[l.id])>l.unresolved);
+  const remaining=pending.reduce((n,l)=>n+l.unresolved-Number(counts[l.id]),0);
+  const received=lines.filter(l=>l.quantity>0);
+  const missing=!invalid&&remaining>0;
+  const multi=pending.length>1;
+  return <div className="af-wizard af-resolve" ref={root}>
+    <FlowHeading title={reviewing?"Review discrepancy":"Receive transfer"} kicker={"Movement  /  "+site}/>
+    <div className="af-meter">
+      <strong>Transfer equipment</strong><span>Step 2 of 3</span>
+      <div><i data-done="true"/><i data-done="true"/><i data-done="false"/></div>
+    </div>
+    <div className="af-panels">
+      <form className="af-panel" onSubmit={event=>{
+        event.preventDefault();
+        if(busy||invalid||!received.length)return;
+        if(missing&&!reviewing){review(true);return;}
+        save("transfer.receive",{id:order.id,expectedVersion:order.version,lines:received},result=>onDone(result.transfer));
+      }}>
+        <h2>{reviewing?"Confirm the quantities received":"Count what arrived"}</h2>
+        <dl>
+          <div><dt>Transfer</dt><dd>{order.ref}</dd></div>
+          {pending.map(l=><div key={l.id}>
+            <dt>{multi?l.tag:"Expected"}</dt>
+            <dd>{reviewing?counts[l.id]+" of ":""}{amount(l.unresolved,l.stockUnit)} · {l.name}</dd>
+          </div>)}
+        </dl>
+        {!reviewing&&pending.map(l=>{
+          const set=(value:string)=>setCounts(c=>({...c,[l.id]:value}));
+          return l.tracking==="stock"||l.split?
+            <Field key={l.id} label={multi?"Received · "+l.tag:"Received"} type="number" min={0} max={l.unresolved} required
+              value={counts[l.id]} disabled={busy} onChange={event=>set(event.target.value)}/>:
+            <label key={l.id} className="af-choice">
+              <input type="checkbox" disabled={busy} checked={Number(counts[l.id])>0}
+                onChange={event=>set(event.target.checked?String(l.unresolved):"0")}/>
+              {l.tag} · {l.name} arrived
+            </label>;
+        })}
+        {invalid?<p role="alert">Enter whole counts from zero to the expected quantity.</p>:
+          missing&&<div role="status" className="af-advice"><Glyph name="info"/><span>
+            <strong>{remaining===1?"One item is missing":remaining+" units are missing"}</strong>
+            {received.length?"Record only what arrived. Resolve the discrepancy afterwards or leave it open while the sender checks.":
+              "Nothing arrived. Go back to record what happened or leave the transfer open."}
+          </span></div>}
+        {feedback}
+        <div className="ws-row">
+          <button type="submit" className="af-primary" disabled={busy||invalid||!received.length}>
+            {missing&&!reviewing?"Review discrepancy":"Record receipt"}
+          </button>
+          <Button disabled={busy} onClick={()=>reviewing?review(false):onCancel()}>{reviewing?"Edit counts":"Back"}</Button>
+        </div>
+      </form>
+      <aside className="af-panel"><Glyph name="info"/><h2>Good to know</h2>
+        <p>Only received quantities become available at the destination. Missing units stay on hold.</p>
+        <button type="button" className="af-text af-wide" onClick={help}>Help centre</button>
+      </aside>
+    </div>
+  </div>;
 }
 
 function ReceiveForm({ order, onDone, onCancel, onStale }: { order: TransferOrder; onDone: (order: TransferOrder) => void; onCancel: () => void; onStale: () => void }) {
@@ -373,8 +490,81 @@ function FinishForm({ order, mode, onDone, onCancel, onStale }: { order: Transfe
   );
 }
 
+function TransferResolution({order,site,canReturn,canReceive,onDone,onCancel}:{
+  order:TransferOrder;site:string;canReturn:boolean;canReceive:boolean;onDone:(order:TransferOrder)=>void;onCancel:()=>void;
+}){
+  type Choice=keyof typeof RESOLUTION_LABEL;
+  const pending=order.lines.filter(l=>l.unresolved>0);
+  const [selected,pick]=useState(pending[0]?.id);
+  const line=pending.find(l=>l.id===selected);
+  const [choice,choose]=useState<Choice>(canReceive?"found_at_destination":"returned_to_sender");
+  const [quantity,count]=useState(line?.unresolved??0);
+  const [note,explain]=useState("");
+  const [confirmed,confirm]=useState(false);
+  const {save,busy,feedback}=useWorkspaceWrite<{transfer:TransferOrder}>();
+  const help=useContext(WorkspaceHelp);
+  const root=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    window.scrollTo(0,0);
+    root.current?.querySelector("h1")?.focus({preventScroll:true});
+  },[]);
+  const options=(Object.keys(RESOLUTION_LABEL) as Choice[]).filter(k=>k==="found_at_destination"?canReceive:k==="reported_lost"||canReturn);
+  const found=choice==="found_at_destination";
+  const loss=choice==="written_off";
+  return <div className="af-wizard af-resolve" ref={root}>
+    <FlowHeading title="Resolve discrepancy" kicker={"Movement  /  "+site}/>
+    <div className="af-meter">
+      <strong>Transfer equipment</strong><span>Step 3 of 3</span>
+      <div><i data-done="true"/><i data-done="true"/><i data-done="true"/></div>
+    </div>
+    <div className="af-panels">
+      {!line?<div className="af-panel"><p>This line has been resolved.</p><Button onClick={onCancel}>Back to transfer</Button></div>:
+      <form className="af-panel" onSubmit={event=>{
+        event.preventDefault();
+        if(!options.includes(choice)||!note.trim()||busy||(loss&&!confirmed))return;
+        const ref={id:order.id,expectedVersion:order.version};
+        const part={lineId:line.id,quantity};
+        save(found?"transfer.receive":"transfer.resolve",found?
+          {...ref,lines:[part],resolutionNote:note}:{...ref,...part,kind:choice,note},result=>onDone(result.transfer));
+      }}>
+        <h2>Resolve the missing {line.unresolved===1?"unit":"units"}</h2>
+        <dl>
+          <div><dt>Reference</dt><dd>{order.ref}</dd></div>
+          <div><dt>Outstanding</dt><dd>{line.unresolved} {line.stockUnit??(line.unresolved===1?"unit":"units")}</dd></div>
+        </dl>
+        {pending.length>1&&<label className="ws-field">Which item
+          <select value={line.id} disabled={busy} onChange={event=>{
+            const next=pending.find(l=>l.id===event.target.value)!;
+            pick(next.id);count(next.unresolved);confirm(false);explain("");
+          }}>{pending.map(l=><option key={l.id} value={l.id}>{l.tag} · {l.name}</option>)}</select>
+        </label>}
+        <label className="ws-field">Resolution
+          <select disabled={busy} value={choice} onChange={event=>{choose(event.target.value as Choice);confirm(false);}}>
+            {options.map(k=><option key={k} value={k}>{RESOLUTION_LABEL[k].choice}</option>)}
+          </select>
+        </label>
+        {(line.tracking==="stock"||line.split)&&<Field label="Quantity" required type="number" min={1} max={line.unresolved} value={quantity}
+          disabled={busy} onChange={event=>{count(Number(event.target.value));confirm(false);}}/>}
+        <Field disabled={busy} label="Notes" required maxLength={300} value={note} onChange={event=>explain(event.target.value)}/>
+        {loss&&<label className="af-choice"><input type="checkbox" required disabled={busy} checked={confirmed}
+          onChange={event=>confirm(event.target.checked)}/>I confirm the loss of {quantity} from {line.tag}. This write-off cannot be undone here.</label>}
+        {feedback}
+        <div className="ws-row">
+          <button className="af-primary" type="submit" disabled={busy||!note.trim()||(loss&&!confirmed)}>Confirm resolution</button>
+          <Button disabled={busy} onClick={onCancel}>Leave open</Button>
+        </div>
+      </form>}
+      <aside className="af-panel"><Glyph name="info"/><h2>Good to know</h2>
+        <p>The transfer history retains the original shortfall and its final outcome.</p>
+        {line&&<p>{line.tag} · {line.name}. {RESOLUTION_LABEL[choice].help}</p>}
+        <button type="button" className="af-text af-wide" onClick={help}>Help centre</button>
+      </aside>
+    </div>
+  </div>;
+}
+
 function ResolveForm({ order, canReturn, onDone, onCancel, onStale }: { order: TransferOrder; canReturn: boolean; onDone: (order: TransferOrder) => void; onCancel: () => void; onStale: () => void }) {
-  const shell = useShell();
+  const shell = useManagement();
   const pending = order.lines.filter((line) => line.unresolved > 0);
   const [lineId, setLineId] = useState(pending[0]?.id ?? "");
   const [kind, setKind] = useState<TransferOrder["resolutions"][number]["kind"]>(canReturn ? "returned_to_sender" : "reported_lost");
@@ -386,10 +576,9 @@ function ResolveForm({ order, canReturn, onDone, onCancel, onStale }: { order: T
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(newRequestId());
   const id = `resolve-${order.id}`;
-  // Only the choices this person is allowed to record are offered: returns need rights on the sending lab,
-  // a write-off needs an administrator, and either lab may report a loss.
+  // Returns are offered only while the transfer can still be finished; a loss can always be reported or written off.
   const kinds = (Object.keys(RESOLUTION_LABEL) as (keyof typeof RESOLUTION_LABEL)[]).filter((entry) =>
-    entry === "written_off" ? shell.user.role === "administrator" : entry === "reported_lost" ? true : canReturn,
+    entry !== "found_at_destination" && (entry === "reported_lost" || canReturn),
   );
 
   useEffect(() => {
@@ -482,7 +671,7 @@ function ResolveForm({ order, canReturn, onDone, onCancel, onStale }: { order: T
 type Picked = { item: ItemRow; quantity: number };
 
 function NewTransferPanel({ destinations, onClose, onSent }: { destinations: LabRef[]; onClose: () => void; onSent: (order: TransferOrder) => void }) {
-  const shell = useShell();
+  const shell = useManagement();
   const labs = shell.summary.labs;
   const [fromLabId, setFromLabId] = useState(labs.length === 1 ? labs[0]!.id : "");
   const [toLabId, setToLabId] = useState("");

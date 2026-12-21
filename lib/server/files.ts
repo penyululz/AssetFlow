@@ -5,17 +5,16 @@
  * served through a route that checks who is asking. What kind of file it is comes from its first bytes,
  * never from what the browser said it was.
  */
+import { inScope, type LabScope } from "./labs";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
-import { forbidden, notFound, validation } from "./errors";
-import { requireLabRead } from "./inventory";
-import { getTicket } from "./tickets";
+import { notFound, validation } from "./errors";
 
-export type Purpose = "assessment" | "import" | "export" | "ticket";
+export type Purpose = "fault" | "assessment" | "import" | "export" | "item";
 export type StoredFile = { id: string; name: string; mime: string; size: number; purpose: Purpose };
 
 export const filesDir = () => process.env.LR3_FILES_DIR ?? path.join(process.cwd(), ".files");
@@ -32,11 +31,17 @@ function sniff(bytes: Buffer, name: string): string | null {
   if (starts(bytes, 0x50, 0x4b, 0x03, 0x04) && /\.xlsx$/i.test(name)) return XLSX;
   return null;
 }
-const RULES: Record<Purpose, { max: number; types: string[]; say: string }> = {
+const RULES: Record<Purpose, { max: number; types: string[]; say: string; /** A lower limit for some of the accepted types. */ maxByType?: Record<string, number> }> = {
+  fault:{max:10*MB,types:["image/jpeg","image/png","image/webp","application/pdf"],say:"Choose a photo or PDF up to 10 MB."},
   assessment: { max: 10 * MB, types: ["image/jpeg", "image/png", "image/webp", "application/pdf"], say: "Attach a photo (JPEG, PNG or WebP) or a PDF." },
+  item: {
+    max: 20 * MB,
+    types: ["image/jpeg", "image/png", "image/webp", "application/pdf"],
+    say: "Attach a photo (JPEG, PNG or WebP, up to 10 MB) or a PDF (up to 20 MB).",
+    maxByType: { "image/jpeg": 10 * MB, "image/png": 10 * MB, "image/webp": 10 * MB },
+  },
   import: { max: 20 * MB, types: [XLSX], say: "Choose an Excel workbook (.xlsx)." },
   export: { max: 50 * MB, types: [XLSX, "application/pdf"], say: "Only Excel and PDF files are produced." },
-  ticket: { max: 10 * MB, types: ["image/jpeg", "image/png", "image/webp", "application/pdf"], say: "Attach a photo (JPEG, PNG or WebP) or a PDF." },
 };
 
 /** A file name that is safe to show and to offer as a download name. */
@@ -96,6 +101,7 @@ export async function storeFile(tx: Tx, actor: Actor, input: { name: string; byt
   if (input.bytes.length > rule.max) throw validation([{ path: "file", message: `That file is too large. The limit is ${rule.max / MB} MB.` }]);
   const mime = sniff(input.bytes, name);
   if (!mime || !rule.types.includes(mime)) throw validation([{ path: "file", message: rule.say }]);
+  if (input.bytes.length > (rule.maxByType?.[mime] ?? rule.max)) throw validation([{ path: "file", message: rule.say }]);
 
   const sha256 = createHash("sha256").update(input.bytes).digest("hex");
   if (!(await store.has(sha256, input.bytes.length))) await store.put(sha256, input.bytes);
@@ -107,53 +113,34 @@ export async function storeFile(tx: Tx, actor: Actor, input: { name: string; byt
   )[0]!;
 }
 
-type FileRow = StoredFile & { sha256: string; createdBy: string };
-async function fileRow(tx: Tx, id: string): Promise<FileRow> {
-  const found = rows<FileRow>(await tx.execute(sql`select id, name, mime, size, purpose, sha256, created_by as "createdBy" from files where id = ${id}`))[0];
+export type FileRow = StoredFile & { sha256: string; createdBy: string; labId: string | null };
+export async function fileRow(tx: Tx, id: string): Promise<FileRow> {
+  const found = rows<FileRow>(await tx.execute(sql`select id, name, mime, size, purpose, sha256, created_by as "createdBy", lab_id as "labId" from files where id = ${id}`))[0];
   if (!found) throw notFound("That file no longer exists.");
   return found;
 }
 
 /**
- * Who may open a file:
- *  - evidence on an assessment: anyone who may see the lab of the item that was assessed;
- *  - an import or an export, and evidence not yet attached to anything: the person who made it, or an administrator.
+ * Finds a stored file by id so it can be opened. Standalone: any stored file, as the app answers on this computer
+ * alone. Hosted (3.4 Stage 2): only a file of a site in `allowed`, checked at each download; a file of another site,
+ * or of no site unless every site is allowed, answers as a missing one.
  */
-export async function requireFileRead(tx: Tx, actor: Actor, id: string): Promise<FileRow> {
+export async function requireFileRead(tx: Tx, actor: Actor, id: string, allowed: LabScope = "all", hosted = false, finance:LabScope=[]): Promise<FileRow> {
   const file = await fileRow(tx, id);
-  if (file.purpose === "assessment") {
-    const labs = rows<{ labId: string }>(
-      await tx.execute(sql`
-        select distinct i.lab_id as "labId" from assessment_attachments x
-        join assessments a on a.id = x.assessment_id join items i on i.id = a.item_id where x.file_id = ${id}`),
-    );
-    if (labs.length) {
-      let last: unknown;
-      for (const lab of labs) {
-        try {
-          await requireLabRead(tx, actor, lab.labId);
-          return file;
-        } catch (error) {
-          last = error;
-        }
-      }
-      throw last;
+  if(file.purpose==="fault") throw notFound("File unavailable.");
+  if (!hosted && allowed !== "all" && !inScope(allowed, file.labId)) throw notFound("That file no longer exists.");
+  if (hosted) {
+    const links = rows<{ labId: string; active: boolean; restricted:boolean }>(await tx.execute(sql`
+      select i.lab_id as "labId", a.removed_at is null as active, a.kind='document' and a.document_type is distinct from 'manual' as restricted
+      from item_attachments a join items i on i.id = a.item_id where a.file_id = ${id}`));
+    // A move changes who can see the record. Only legacy photos without a link use their original site.
+    const visible=links.length ? file.purpose==="item" && links.some(link=>link.active && inScope(allowed,link.labId)
+      && (!link.restricted || inScope(finance,link.labId))) :
+      String(file.purpose)==="item_photo" && file.mime.startsWith("image/") && inScope(allowed,file.labId);
+    if (!visible) {
+      throw notFound("That file no longer exists.");
     }
   }
-  if (file.purpose === "ticket") {
-    // A file on a ticket is as visible as the ticket, and a file on an internal note only to whoever handles it.
-    // Asked again on every download, so it follows a change of assignment or of role at once.
-    const on = rows<{ ticketId: string; internal: boolean }>(await tx.execute(sql`select ticket_id as "ticketId", internal from ticket_attachments where file_id = ${id}`))[0];
-    if (on) {
-      const ticket = await getTicket(tx, actor, on.ticketId);
-      if (on.internal && !ticket.canSupport) throw notFound("That file no longer exists.");
-      return file;
-    }
-    // Not attached yet: only the person who has just uploaded it.
-    if (file.createdBy !== actor.id) throw notFound("That file no longer exists.");
-    return file;
-  }
-  if (file.createdBy !== actor.id && actor.role !== "administrator") throw forbidden("This file belongs to someone else.");
   return file;
 }
 

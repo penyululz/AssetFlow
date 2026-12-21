@@ -11,7 +11,7 @@ import type { ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
 import { ErrorSummary, fieldLinks } from "./ErrorSummary";
 import { Icon } from "./Icon";
-import { PlacementFields, Stepper, type DetailValues } from "./ItemFields";
+import { PersonField, PlacementFields, Stepper, TextField, type DetailValues } from "./ItemFields";
 import { RequiredMark } from "./PlaceField";
 
 const FORM = "add-multiple";
@@ -20,12 +20,13 @@ const COLUMNS = [
   ["serial", "Serial number"],
   ["ipAddress", "IP address"],
   ["anydeskId", "AnyDesk ID"],
+  ["assetNumber", "Asset number"],
 ] as const;
 type Column = (typeof COLUMNS)[number][0];
 type Row = Record<Column, string>;
-type Draft = { labId: string; kind: "equipment" | "tool"; name: string; model: string; location: string; productTypeId: string; custom: Record<string, string>; placeId: string; count: number; rows: Row[]; step: 1 | 2 };
+type Draft = { labId: string; kind: "equipment" | "tool"; name: string; brand: string; model: string; personId: string; location: string; productTypeId: string; custom: Record<string, string>; placeId: string; count: number; rows: Row[]; step: 1 | 2 };
 
-const blankRow = (): Row => ({ tag: "", serial: "", ipAddress: "", anydeskId: "" });
+const blankRow = (): Row => ({ tag: "", serial: "", assetNumber: "", ipAddress: "", anydeskId: "" });
 const resize = (rows: Row[], count: number) => Array.from({ length: count }, (_, index) => rows[index] ?? blankRow());
 
 /** Add 2 to 100 similar assets: shared details first, then one row of identifiers per unit. All are saved, or none. */
@@ -34,13 +35,14 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
   const { user, summary } = shell;
   const labs = summary.labs;
   const uid = useId();
-  const [draft, setDraftState] = useState<Draft>(
-    () =>
-      getDraft<Draft>(user.id, FORM) ?? {
+  const [draft, setDraftState] = useState<Draft>(() => {
+    const fresh: Draft = {
         labId: labs.length === 1 ? labs[0]!.id : (summary.lastUsed?.labId ?? ""),
         kind: "equipment",
         name: "",
+        brand: "",
         model: "",
+        personId: "",
         location: "",
         productTypeId: "",
         custom: {},
@@ -48,8 +50,11 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         count: 5,
         rows: resize([], 5),
         step: 1,
-      },
-  );
+    };
+    // A draft kept before brand, asset number and person in charge existed lacks them.
+    const kept = getDraft<Draft>(user.id, FORM);
+    return kept ? { ...fresh, ...kept, rows: kept.rows.map((row) => ({ ...blankRow(), ...row })) } : fresh;
+  });
   const [busy, setBusy] = useState(false);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [message, setMessage] = useState<string | null>(null);
@@ -60,7 +65,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
   const typedIt = draft.rows.some((row) => row.ipAddress.trim() || row.anydeskId.trim());
   const columns = showsItFields({ kind: draft.kind, name: draft.name, productTypeId: draft.productTypeId ?? "", stored: typedIt }, classification)
     ? COLUMNS
-    : COLUMNS.filter(([key]) => key === "tag" || key === "serial");
+    : COLUMNS.filter(([key]) => key === "tag" || key === "serial" || key === "assetNumber");
 
   const update = (patch: Partial<Draft>) =>
     setDraftState((current) => {
@@ -110,7 +115,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
     try {
       const result = await write<{ items: ItemRow[] }>(
         "item.batchCreate",
-        { labId: draft.labId, kind: draft.kind, name: draft.name, model: draft.model, location: draft.location, productTypeId: draft.productTypeId, custom: draft.custom, placeId: draft.placeId, rows: draft.rows.slice(0, draft.count) },
+        { labId: draft.labId, kind: draft.kind, name: draft.name, brand: draft.brand, model: draft.model, personId: draft.personId, location: draft.location, productTypeId: draft.productTypeId, custom: draft.custom, placeId: draft.placeId, rows: draft.rows.slice(0, draft.count) },
         requestId.current,
       );
       requestId.current = newRequestId();
@@ -126,7 +131,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         const rowIssues = error.issues.filter((issue) => issue.row !== undefined);
         setIssues(error.issues);
         setMessage(rowIssues.length ? `${new Set(rowIssues.map((issue) => issue.row)).size} rows need attention. Nothing was saved.` : error.message);
-        if (error.issues.some((issue) => issue.row === undefined && ["labId", "name", "kind", "model", "location", "productTypeId", "placeId"].includes(issue.path) || issue.path.startsWith("custom"))) update({ step: 1 });
+        if (error.issues.some((issue) => issue.row === undefined && ["labId", "name", "kind", "brand", "model", "personId", "location", "productTypeId", "placeId"].includes(issue.path) || issue.path.startsWith("custom"))) update({ step: 1 });
       } else {
         setMessage(error instanceof NetworkError ? "AssetFlow did not answer. Your rows are kept. Try again." : "Something went wrong in this page. Your rows are kept. Try again.");
       }
@@ -146,7 +151,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
       <header className="panel-head">
         <div>
           <h2 id={`${uid}-title`}>Add multiple assets</h2>
-          <p className="muted">Step {draft.step} of 2: {draft.step === 1 ? "details they share" : "tag and serial for each one"}</p>
+          <p className="muted">Step {draft.step} of 2: {draft.step === 1 ? "details they share" : "tag, serial and asset number for each one"}</p>
         </div>
         <button type="button" className="button quiet icon-button" onClick={onClose} aria-label="Close Add multiple assets">
           <Icon name="close" />
@@ -193,6 +198,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
               <input id={`${uid}-name`} type="text" value={draft.name} onChange={(event) => update({ name: event.target.value })} autoComplete="off" autoFocus aria-required="true" aria-invalid={Boolean(issueFor("name"))} />
               {issueFor("name") && <span className="field-error">{issueFor("name")}</span>}
             </div>
+            <TextField id={`${uid}-brand`} label="Brand (optional)" value={draft.brand} onChange={(brand) => update({ brand })} error={issueFor("brand")} />
             <div className="field">
               <label className="label" htmlFor={`${uid}-model`}>
                 Model (optional)
@@ -208,6 +214,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
               required
               canAddPlace={summary.canAddItems}
             />
+            <PersonField value={draft.personId} onChange={(personId) => update({ personId })} fieldId={fieldId} error={issueFor("personId")} />
             <div className="field">
               <label className="label" htmlFor={`${uid}-count`}>
                 How many
@@ -231,7 +238,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
         <form onSubmit={save} className="panel-form" noValidate>
           <div className="panel-body stack">
             <p className="muted">
-              A blank Tag gets the next tag. Leave Serial blank if unknown. You can paste cells copied from Excel.
+              A blank Tag gets the next tag. Leave Serial and Asset number blank if unknown. You can paste cells copied from Excel.
             </p>
             {message && (
               <ErrorSummary
@@ -263,7 +270,7 @@ export function BatchPanel({ onClose }: { onClose: () => void }) {
                             id={cellId(index, key)}
                             type="text"
                             className={key === "tag" ? "mono" : undefined}
-                            value={row[key]}
+                            value={row[key] ?? ""}
                             onChange={(event) => setCell(index, key, event.target.value)}
                             onPaste={(event) => onPaste(event, index, key)}
                             aria-label={`${label}, row ${index + 1}`}

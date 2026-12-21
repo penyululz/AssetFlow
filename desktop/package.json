@@ -1,7 +1,7 @@
 {
   "name": "asset-management-desktop",
   "productName": "AssetFlow",
-  "version": "3.2.0",
+  "version": "3.4.0-beta.1",
   "description": "AssetFlow: assets, weekly checks and reports, on one computer",
   "author": "AssetFlow contributors",
   "license": "MIT",
@@ -10,20 +10,28 @@
   "main": "standalone.mjs",
   "scripts": {
     "start": "electron .",
+    "predist": "node ../scripts/check-windows-stage.mjs",
     "dist": "electron-builder --win nsis --x64"
   },
   "devDependencies": {
-    "electron": "^44.7.2",
-    "electron-builder": "^26.15.3"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "tar": "~8.0.5"
   },
   "build": {
     "appId": "org.assetmanagement.desktop",
     "productName": "AssetFlow",
     "directories": { "output": "../dist/installer", "buildResources": "build" },
-    "files": ["standalone.mjs", "ui/starting.html", "ui/password.html", "ui/password.js", "ui/password-preload.cjs", "package.json"],
+    "npmRebuild": false,
+    "electronFuses": { "runAsNode": false, "enableNodeOptionsEnvironmentVariable": false, "enableEmbeddedAsarIntegrityValidation": true, "onlyLoadAppFromAsar": true },
+    "electronLanguages": ["en-US", "en-GB"],
+    "files": ["standalone.mjs", "edition.mjs", "ui/starting.html", "ui/password.html", "ui/password.js", "ui/password-preload.cjs", "ui/recovery.html", "ui/recovery.css", "ui/recovery.js", "ui/recovery-preload.cjs", "package.json"],
     "extraResources": [{ "from": "../dist/stage", "to": ".", "filter": ["app/**/*"] }],
     "win": { "icon": "build/icon.ico", "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {
+      "include": "build/installer.nsh",
       "oneClick": false,
       "perMachine": true,
       "allowElevation": true,
@@ -31,7 +39,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "AssetFlow",
-      "artifactName": "AssetFlow-Setup-${version}.exe"
+      "artifactName": "AssetFlow-Community-Setup-${version}.exe"
     }
   }
 }

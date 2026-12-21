@@ -1,96 +1,70 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { currentActor, route } from "@/lib/server/http";
-import { loadActor } from "@/lib/server/auth";
-import { accountsRequired, localWorkspaceActor, LOCAL_WORKSPACE_ID } from "@/lib/server/local-workspace";
+/**
+ * The local workspace, the one author AssetFlow records things under, against real databases that have not been
+ * opened by the app yet (openTestDb would already have made it).
+ */
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, expect, test } from "vitest";
 import { makeDb } from "@/lib/server/db";
-import { needsSetup } from "@/lib/server/setup";
-import { homeSummary } from "@/lib/server/home";
-import { buildWeekReport, getRevision } from "@/lib/server/reports";
-import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
+import { LOCAL_WORKSPACE_ID, localWorkspaceActor } from "@/lib/server/local-workspace";
 import { createDatabase, dropDatabase, uniqueDatabaseName } from "../../scripts/devdb";
-import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
-const requestCookies = vi.hoisted(() => vi.fn(async () => ({ get: () => ({ value: "expired-session" }) })));
-vi.mock("next/headers", () => ({ cookies: requestCookies, headers: async () => new Headers({ host: "127.0.0.1:3100" }) }));
-let t: TestDb;
-let fresh: ReturnType<typeof makeDb>;
-let freshName: string;
-let lab: string;
-beforeAll(async () => {
-  t = await openTestDb("lr3_local_upgrade");
-  lab = (await addLab(t, "Existing lab")).lab.id;
-  await mutate(t.db, t.admin, "item.create", { labId: lab, kind: "equipment", name: "Existing projector", tracking: "individual" });
-  // Simulate a previous install whose forgotten password also requires changing.
-  await t.owner.query("update users set must_change_password = true where id = $1", [t.admin.id]);
-  freshName = uniqueDatabaseName("lr3_local_fresh");
-  fresh = makeDb((await createDatabase(freshName)).appUrl);
+type Bare = { db: ReturnType<typeof makeDb>["db"]; owner: pg.Pool; close: () => Promise<void> };
+const opened: Bare[] = [];
+async function bareDatabase(prefix: string): Promise<Bare> {
+  const name = uniqueDatabaseName(prefix);
+  const urls = await createDatabase(name);
+  const { db, pool } = makeDb(urls.appUrl);
+  const owner = new pg.Pool({ connectionString: urls.ownerUrl, max: 2 });
+  const bare = { db, owner, close: async () => { await pool.end(); await owner.end(); await dropDatabase(name); } };
+  opened.push(bare);
+  return bare;
+}
+afterAll(async () => {
+  for (const bare of opened) await bare.close();
 });
-beforeEach(() => { vi.stubEnv("AM_REQUIRE_LOGIN", "0"); requestCookies.mockClear(); });
-afterEach(() => vi.unstubAllEnvs());
-afterAll(async () => { await t.close(); await fresh.pool.end(); await dropDatabase(freshName); });
+const count = async (owner: pg.Pool, query: string, values: unknown[] = []) => Number((await owner.query(query, values)).rows[0].n);
 
-test("a fresh installation opens without setup, sessions or passwords; simultaneous first requests share one workspace", async () => {
-  const actors = await Promise.all(Array.from({ length: 6 }, () => currentActor(fresh.db)));
-  expect(actors.every(actor => actor?.id === LOCAL_WORKSPACE_ID && actor.localWorkspace && !actor.mustChangePassword)).toBe(true);
-  expect(await needsSetup(fresh.db)).toBe(false);
-  const { rows } = await fresh.pool.query("select (select count(*) from organisation)::int as organisations, (select count(*) from users)::int as users, (select count(*) from sessions)::int as sessions");
-  expect(rows[0]).toEqual({ organisations: 1, users: 1, sessions: 0 });
-  expect(requestCookies).not.toHaveBeenCalled();
-});
-
-test("an existing installation keeps its records, organisation and forgotten account and ignores stale cookies", async () => {
-  const before = (await t.owner.query("select password_hash from users where id = $1", [t.admin.id])).rows[0].password_hash;
-  const actor = await currentActor(t.db);
-  const home = await homeSummary(t.db, actor!);
-  expect(home.user).toMatchObject({ localWorkspace: true, role: "administrator", mustChangePassword: false });
-  expect(home.settings.organisationName).toBe("Test Campus");
-  expect(home.labs.map(lab => lab.name)).toContain("Existing lab");
-  expect(home.recentItems.map(item => item.name)).toContain("Existing projector");
-  expect(home.stats.staff).toBeNull();
-  expect(home.techniciansWithoutLabs).toEqual([]);
-  const original = (await t.owner.query("select password_hash, must_change_password from users where id = $1", [t.admin.id])).rows[0];
-  expect(original).toEqual({ password_hash: before, must_change_password: true });
-  expect(requestCookies).not.toHaveBeenCalled();
-  // Background workers reload exactly this same author from the database.
-  expect(await loadActor(t.db, actor!.id)).toEqual(actor);
+test("six simultaneous first starts make one organisation, one local workspace and one record of opening it", async () => {
+  const { db, owner } = await bareDatabase("lr3_local_fresh");
+  expect(await count(owner, "select count(*) n from users")).toBe(0);
+  const actors = await Promise.all(Array.from({ length: 6 }, () => localWorkspaceActor(db)));
+  for (const actor of actors) expect(actor).toEqual({ id: LOCAL_WORKSPACE_ID, name: "Local workspace" });
+  expect(await count(owner, "select count(*) n from organisation")).toBe(1);
+  expect((await owner.query("select name from organisation")).rows[0].name).toBe("My workspace");
+  expect(await count(owner, "select count(*) n from users")).toBe(1);
+  expect(await count(owner, "select count(*) n from users where id = $1 and active", [LOCAL_WORKSPACE_ID])).toBe(1);
+  expect(await count(owner, "select count(*) n from audit_events where action = 'workspace.open'")).toBe(1);
+  // nothing anyone could sign in with: a user is only a name
+  expect(Object.keys((await owner.query("select * from users where id = $1", [LOCAL_WORKSPACE_ID])).rows[0])).toEqual(["id", "name", "active", "version", "created_at", "updated_at"]);
 });
 
-test("the default requires no account; explicitly configured account mode still resolves sessions", async () => {
-  vi.stubEnv("AM_REQUIRE_LOGIN", "");
-  expect(accountsRequired()).toBe(false);
-  vi.stubEnv("AM_REQUIRE_LOGIN", "1");
-  expect(accountsRequired()).toBe(true);
-  expect(await currentActor(t.db)).toBeNull();
-  expect(requestCookies).toHaveBeenCalledOnce();
+test("a database from an earlier version keeps its organisation, its people and its records", async () => {
+  const { db, owner } = await bareDatabase("lr3_local_upgrade");
+  await owner.query("insert into organisation (name) values ('North Campus')");
+  const former = randomUUID();
+  await owner.query("insert into users (id, name) values ($1, 'Aisyah Admin')", [former]);
+  await owner.query("insert into labs (number, code, name) values (1, 'L1', 'Existing lab')");
+  const before = (await owner.query("select id, name, active, version from users where id = $1", [former])).rows[0];
+
+  expect(await localWorkspaceActor(db)).toEqual({ id: LOCAL_WORKSPACE_ID, name: "Local workspace" });
+  expect((await owner.query("select name from organisation")).rows.map((row) => row.name)).toEqual(["North Campus"]);
+  expect((await owner.query("select id, name, active, version from users where id = $1", [former])).rows[0]).toEqual(before);
+  expect((await owner.query("select code, name from labs")).rows).toEqual([{ code: "L1", name: "Existing lab" }]);
+  expect(await count(owner, "select count(*) n from users")).toBe(2);
+  // opening it again changes nothing
+  await localWorkspaceActor(db);
+  expect(await count(owner, "select count(*) n from organisation")).toBe(1);
+  expect(await count(owner, "select count(*) n from audit_events where action = 'workspace.open'")).toBe(1);
 });
 
-test("local changes work without a cookie but requests from another website are still rejected", async () => {
-  const store = globalThis as typeof globalThis & { __lr3Db?: TestDb["db"] };
-  const previous = store.__lr3Db;
-  store.__lr3Db = t.db;
-  try {
-    const allowed = await route(new Request("http://127.0.0.1:3100/api/mutate", { method: "POST", headers: { origin: "http://127.0.0.1:3100" } }), async ({ actor }) => ({ id: actor.id }));
-    expect(allowed.status).toBe(200);
-    expect(await allowed.json()).toEqual({ id: LOCAL_WORKSPACE_ID });
-    const rejected = await route(new Request("http://127.0.0.1:3100/api/mutate", { method: "POST", headers: { origin: "https://another-site.example" } }), async () => ({ ok: true }));
-    expect(rejected.status).toBe(403);
-  } finally { store.__lr3Db = previous; }
-});
+test("a local workspace row that was switched off is switched back on, not made again", async () => {
+  const { db, owner } = await bareDatabase("lr3_local_inactive");
+  await localWorkspaceActor(db);
+  await owner.query("update users set active = false where id = $1", [LOCAL_WORKSPACE_ID]);
 
-test("one local workspace can submit and approve its weekly report and its purchase request", async () => {
-  const actor = await localWorkspaceActor(fresh.db);
-  const made = await mutate<{ lab: { id: string } }>(fresh.db, actor, "lab.create", { name: "Local lab" });
-  const labId = made.lab.id;
-  const item = await mutate<{ item: { id: string } }>(fresh.db, actor, "item.create", { labId, kind: "equipment", name: "Local projector", tracking: "individual" });
-  const week = fridayOnOrAfter(todayIn());
-  const opened = await mutate<{ inspection: { id: string } }>(fresh.db, actor, "inspection.open", { labId, weekEnding: week });
-  const inspectionId = opened.inspection.id;
-  await mutate(fresh.db, actor, "inspection.observe", { inspectionId, itemId: item.item.id, groups: [{ quantity: 1, presence: "present", condition: "working" }] });
-  await mutate(fresh.db, actor, "inspection.declare", { inspectionId, noIncidents: true });
-  await mutate(fresh.db, actor, "inspection.submit", { inspectionId, expectedVersion: (await buildWeekReport(fresh.db, actor, labId, week)).inspection!.version });
-  await mutate(fresh.db, actor, "inspection.review", { inspectionId, expectedVersion: (await buildWeekReport(fresh.db, actor, labId, week)).inspection!.version, decision: "approved" });
-  expect((await getRevision(fresh.db, actor, inspectionId)).meta.decision).toBe("approved");
-  const request = await mutate<{ purchase: { id: string; version: number } }>(fresh.db, actor, "purchase.request", { labId, description: "Replacement cable", quantity: 1, unit: "unit" });
-  const decision = await mutate<{ purchase: { status: string } }>(fresh.db, actor, "purchase.decide", { id: request.purchase.id, expectedVersion: request.purchase.version, decision: "approved" });
-  expect(decision.purchase.status).toBe("approved");
+  expect(await localWorkspaceActor(db)).toEqual({ id: LOCAL_WORKSPACE_ID, name: "Local workspace" });
+  expect((await owner.query("select active from users where id = $1", [LOCAL_WORKSPACE_ID])).rows[0].active).toBe(true);
+  expect(await count(owner, "select count(*) n from users")).toBe(1);
+  expect(await count(owner, "select count(*) n from audit_events where action = 'workspace.open'")).toBe(1);
 });

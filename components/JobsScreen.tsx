@@ -5,6 +5,8 @@ import { read } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
 import { saveFailureText, useSaveSettled } from "@/lib/client/save";
 import { Icon } from "./Icon";
+import {FlowHeading,FlowPanel,FlowRow,Glyph} from "./FlowUI";
+import {LoadFailed} from "./WorkspaceUI";
 import { useForm } from "./useForm";
 
 export type Job = {
@@ -18,6 +20,8 @@ export type Job = {
   result: unknown;
   error: string | null;
   file: { id: string; name: string } | null;
+  lab_id?:string;
+  interrupted?:boolean;
   cancelRequested: boolean;
   createdBy: string;
   mine: boolean;
@@ -65,7 +69,7 @@ export function useJob(id: string | null) {
 /** How far a job has got, as words and a bar. */
 export function JobProgress({ job }: { job: Job }) {
   const known = job.total !== null && job.total > 0;
-  const label = `${STATUS[job.status]}${jobOpen(job) && known ? `: ${job.done} of ${job.total}` : ""}`;
+  const label = `${job.interrupted?"Interrupted · waiting to resume":STATUS[job.status]}${jobOpen(job) && known ? `: ${job.done} of ${job.total}` : ""}`;
   return (
     <div className="stack" data-testid="job-progress" data-status={job.status}>
       <p role="status" aria-live="polite">
@@ -98,7 +102,7 @@ export function JobCancel({ job, onChanged }: { job: Job; onChanged: () => void 
 }
 
 /** The list of background work: imports and exports that are going or have finished. */
-export function JobsScreen() {
+export function JobsScreen({hosted}:{hosted?:{lab:string;site:string;reports:boolean;imports:boolean}}) {
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
@@ -107,7 +111,7 @@ export function JobsScreen() {
       setError(null);
     } catch (failure) {
       setError(saveFailureText(failure));
-      setJobs((current) => current ?? []);
+      setJobs([]);
     }
   }, []);
   useEffect(() => void load(), [load]);
@@ -118,6 +122,41 @@ export function JobsScreen() {
     const timer = setInterval(() => void load(), 2000);
     return () => clearInterval(timer);
   }, [anyOpen, load]);
+  if(hosted){
+    const list=jobs?.filter(job=>job.lab_id===hosted.lab);
+    const report="/reports?lab="+hosted.lab;
+    return <div className="af-module af-jobs">
+      <FlowHeading kicker={"Reports  /  "+hosted.site} title="Background work" subtitle="Imports and exports run in the background."
+        action={hosted.reports&&<a className="af-primary" href={report}>View reports</a>}/>
+      <div className="af-panels">
+        <FlowPanel title="Background work" aside={list&&!error&&<small>{list.length}</small>}>
+          {error?<LoadFailed message={error} retry={()=>void load()}/>:
+            !list?<p role="status">Loading background work…</p>:!list.length?<p>Nothing yet. Imports and large exports show up here.</p>:
+            list.map(job=>{
+              const file=job.status==="done"&&job.file;
+              const workbook=job.status==="done"&&job.kind.startsWith("workbook.")&&hosted.imports;
+              const detail=STATUS[job.status]+" · "+formatDateTime(job.finishedAt??job.createdAt);
+              return <div className="af-job" key={job.id} data-testid="job">
+                {file?<a className="af-row" href={"/api/files/"+file.id} download>
+                  <span className="af-tile"><Glyph name="file"/></span><span className="af-copy"><strong>{job.title}</strong>
+                  <small>Download {file.name} · {detail}</small></span><Glyph name="chevron18"/></a>:
+                  workbook?<FlowRow icon="check" title={job.title} detail={"Open the import · "+detail} href={"/import?job="+job.id+"&lab="+hosted.lab}/>:
+                  <div className="ws-stack"><strong>{job.title}</strong><small>Started {formatDateTime(job.createdAt)}</small>
+                    <JobProgress job={job}/><JobCancel job={job} onChanged={()=>void load()}/></div>}
+              </div>;
+            })}
+        </FlowPanel>
+        <div className="af-stack">
+          <FlowPanel title="Related actions">
+            {hosted.imports&&<FlowRow icon="upload" title="Start an import" detail="Open a workbook" href={"/import?lab="+hosted.lab}/>}
+            {hosted.reports&&<FlowRow icon="file" title="View reports" detail="Open or create a report" href={report}/>}
+            <FlowRow icon="bell" title="View notifications" detail="Other completed jobs" href={"/notifications?lab="+hosted.lab}/>
+          </FlowPanel>
+        </div>
+      </div>
+    </div>;
+  }
+
 
   return (
     <div className="stack-lg">

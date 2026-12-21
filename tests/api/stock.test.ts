@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { getItemDetail, listInventory } from "@/lib/server/inventory";
 import { listMovements } from "@/lib/server/stock";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Item = { id: string; tag: string; name: string; version: number; quantity: number; labId: string };
 type One = { item: Item };
@@ -28,7 +28,7 @@ describe("stock ledger", () => {
     const { item } = await supply("Gloves", 12);
     const moves = await listMovements(t.db, t.admin, item.id);
     expect(moves).toHaveLength(1);
-    expect(moves[0]).toMatchObject({ kind: "opening", delta: 12, balanceAfter: 12, actor: "Aisyah Admin" });
+    expect(moves[0]).toMatchObject({ kind: "opening", delta: 12, balanceAfter: 12, actor: "Local workspace" });
   });
 
   test("receive and use change the balance and the ledger always adds up to it", async () => {
@@ -90,16 +90,6 @@ describe("stock ledger", () => {
     const asset = await mutate<One>(t.db, t.admin, "item.create", { labId: lab1, kind: "equipment", name: "Projector", tracking: "individual" });
     const error = await failure(mutate(t.db, t.admin, "stock.receive", { itemId: asset.item.id, quantity: 1 }));
     expect(error.code).toBe("NOT_STOCK");
-  });
-
-  test("technicians move stock only in their labs; approvers not at all; history is scoped too", async () => {
-    const { item } = await supply("Other lab stock", 9, lab2);
-    const tech = await addUser(t, "technician", "Stock Tech", [lab1]);
-    const approver = await addUser(t, "approver", "Stock Approver");
-    expect((await failure(mutate(t.db, tech, "stock.use", { itemId: item.id, quantity: 1 }))).status).toBe(403);
-    expect((await failure(listMovements(t.db, tech, item.id))).status).toBe(403);
-    expect((await failure(mutate(t.db, approver, "stock.receive", { itemId: item.id, quantity: 1 }))).status).toBe(403);
-    expect(await listMovements(t.db, approver, item.id)).toHaveLength(1);
   });
 
   test("ledger rows cannot be changed or removed by the application", async () => {
@@ -182,11 +172,9 @@ describe("item.transfer", () => {
     expect((await listInventory(t.db, t.admin, { labId: lab1, q: made.item.tag })).total).toBe(0);
   });
 
-  test("a technician needs both labs; the same lab, a stale version and an archived lab are refused", async () => {
+  test("the same lab, a stale version and an archived lab are refused", async () => {
     const made = await mutate<One>(t.db, t.admin, "item.create", { labId: lab1, kind: "tool", name: "Crimper", tracking: "individual" });
-    const oneLab = await addUser(t, "technician", "One Lab Tech", [lab1]);
-    const bothLabs = await addUser(t, "technician", "Two Lab Tech", [lab1, lab2]);
-    expect((await failure(mutate(t.db, oneLab, "item.transfer", { id: made.item.id, expectedVersion: made.item.version, toLabId: lab2 }))).status).toBe(403);
+    const bothLabs = t.admin;
     expect((await failure(mutate(t.db, bothLabs, "item.transfer", { id: made.item.id, expectedVersion: made.item.version, toLabId: lab1 }))).status).toBe(400);
     expect((await failure(mutate(t.db, bothLabs, "item.transfer", { id: made.item.id, expectedVersion: made.item.version + 5, toLabId: lab2 }))).code).toBe("VERSION_CONFLICT");
     const closed = (await addLab(t, "Closed Lab")).lab.id;

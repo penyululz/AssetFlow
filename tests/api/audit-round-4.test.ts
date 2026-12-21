@@ -17,14 +17,12 @@ import { seatsOnItem } from "@/lib/server/licences";
 import { readWorkbook } from "@/lib/server/workbook";
 import type { ImportResult } from "@/lib/server/workbook-import";
 import { inspectArchive, LIMITS, loadGrids } from "@/lib/server/workbook-load";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string; quantity: number } };
 let t: TestDb;
 let a: string;
 let b: string;
-let techA: Actor;
-let techB: Actor;
 let dir: string;
 const opt: Record<string, string> = {};
 
@@ -41,8 +39,6 @@ beforeAll(async () => {
   t = await openTestDb("lr3_round4");
   a = (await addLab(t, "Round Four A")).lab.id;
   b = (await addLab(t, "Round Four B")).lab.id;
-  techA = await addUser(t, "technician", "Four Tech A", [a]);
-  techB = await addUser(t, "technician", "Four Tech B", [b]);
   for (const row of (await t.owner.query("select seed_key, id from ref_options where seed_key is not null")).rows) opt[row.seed_key] = row.id;
 });
 afterAll(async () => {
@@ -111,12 +107,11 @@ test("F03: a place cannot be archived between being checked and an item being pu
 });
 
 test("F04: a delivery is not added to another lab's stock when the supply has moved", async () => {
-  const approver = await addUser(t, "approver", "Four Approver");
   const wire = (await mutate<One>(t.db, t.admin, "item.create", { labId: a, kind: "supply", name: "Solder wire", quantity: 5, stockUnit: "reels" })).item;
   type P = { purchase: { id: string; version: number } };
-  const asked = (await mutate<P>(t.db, techA, "purchase.request", { labId: a, quantity: 10, description: "Solder wire", itemId: wire.id, reason: "Term 2" })).purchase;
-  const approved = (await mutate<P>(t.db, approver, "purchase.decide", { id: asked.id, expectedVersion: asked.version, decision: "approved", approvedQuantity: 10 })).purchase;
-  const ordered = (await mutate<P>(t.db, techA, "purchase.order", { id: approved.id, expectedVersion: approved.version, supplier: "RS" })).purchase;
+  const asked = (await mutate<P>(t.db, t.admin, "purchase.request", { labId: a, quantity: 10, description: "Solder wire", itemId: wire.id, reason: "Term 2" })).purchase;
+  const approved = (await mutate<P>(t.db, t.admin, "purchase.decide", { id: asked.id, expectedVersion: asked.version, decision: "approved", approvedQuantity: 10 })).purchase;
+  const ordered = (await mutate<P>(t.db, t.admin, "purchase.order", { id: approved.id, expectedVersion: approved.version, supplier: "RS" })).purchase;
   await t.owner.query("update items set lab_id = $1 where id = $2", [b, wire.id]); // the supply ends up in lab B
   const refused = await failure(mutate(t.db, t.admin, "purchase.receive", { id: ordered.id, expectedVersion: ordered.version, quantity: 4 }));
   expect(refused.code).toBe("SUPPLY_MOVED");
@@ -124,7 +119,7 @@ test("F04: a delivery is not added to another lab's stock when the supply has mo
   expect((await t.owner.query("select count(*)::int as n from purchase_receipts where request_id = $1", [asked.id])).rows[0].n).toBe(0);
 });
 
-test("F05 and F06: a seat stays with its lab; equipment holding one cannot change lab, and a seat of another lab is not shown", async () => {
+test("F05 and F06: a seat stays with its lab; equipment holding one cannot change lab, and a seat left on equipment of another lab is still shown", async () => {
   const activeStatus = (await t.owner.query("select id from ref_options where seed_key like '%lifecycle_status.active' limit 1")).rows[0].id;
   const licence = (await mutate<{ licence: { id: string } }>(t.db, t.admin, "licence.create", { labId: a, name: "CAD suite", seats: 2, facets: { lifecycle_status: activeStatus } })).licence;
   const pc = await make(a, "Licensed PC");
@@ -149,7 +144,6 @@ test("F05 and F06: a seat stays with its lab; equipment holding one cannot chang
   // rows left inconsistent by earlier versions: equipment now in B holding a seat of A's licence
   await t.owner.query("update items set parent_id = null where id = $1", [card.item.id]);
   await t.owner.query("update items set lab_id = $1 where id = $2", [b, card.item.id]);
-  expect(await seatsOnItem(t.db, techB, card.item.id)).toEqual([]); // B's technician cannot see A's licence through the item
   expect((await seatsOnItem(t.db, t.admin, card.item.id)).map((seat) => seat.licence)).toEqual(["CAD suite"]);
 });
 
@@ -167,7 +161,6 @@ test("F07 and F08: what is sent or archived is what was reviewed", async () => {
 });
 
 test("G01: a worker that has been replaced writes nothing more to the job", async () => {
-  await t.owner.query("update users set must_change_password = false where id = $1", [techA.id]);
   const ran: number[] = [];
   let takeOver = true;
   registerJob<{ steps: number }, { next: number }>("test.fence", {
@@ -186,15 +179,15 @@ test("G01: a worker that has been replaced writes nothing more to the job", asyn
       return { result: { by: "finished" } };
     },
   });
-  const job = (await mutate<{ job: Job }>(t.db, techA, "job.start", { kind: "test.fence", payload: { steps: 3 } })).job;
+  const job = (await mutate<{ job: Job }>(t.db, t.admin, "job.start", { kind: "test.fence", payload: { steps: 3 } })).job;
   await kick(t.db);
   expect(ran).toEqual([0, 1]); // the old worker stopped at once
   // and left the new owner's checkpoint alone: not marked failed, done or cancelled, progress not overwritten
-  expect(await getJob(t.db, techA, job.id)).toMatchObject({ status: "running", done: 1, message: "the new owner", error: null });
+  expect(await getJob(t.db, t.admin, job.id)).toMatchObject({ status: "running", done: 1, message: "the new owner", error: null });
   await t.owner.query("update jobs set heartbeat_at = now() - interval '10 minutes' where id = $1", [job.id]);
   await kick(t.db);
   expect(ran).toEqual([0, 1, 1, 2]);
-  expect(await getJob(t.db, techA, job.id)).toMatchObject({ status: "done", result: { by: "finished" } });
+  expect(await getJob(t.db, t.admin, job.id)).toMatchObject({ status: "done", result: { by: "finished" } });
 });
 
 /** A small workbook: one weekly tab per entry, plus an optional register. */
@@ -215,25 +208,17 @@ async function workbook(weeks: { name: string; date: string; rows: [room: string
 }
 const importJob = async (actor: Actor, payload: Record<string, unknown>) => (await mutate<{ job: Job }>(t.db, actor, "job.start", { kind: "workbook.import", payload })).job;
 
-test("G02: an import does nothing for someone who is no longer an administrator, or can no longer sign in", async () => {
-  const second = await addUser(t, "administrator", "Second Admin");
-  await t.owner.query("update users set must_change_password = false where id = $1", [second.id]);
-  const actor = (await (await import("@/lib/server/auth")).loadActor(t.db, second.id))!;
-  const file = await storeFile(t.db, actor, { name: "demoted.xlsx", bytes: await workbook([{ name: "WEEK 2026-09-18", date: "2026-09-18", rows: [["R", "Demotion probe", 2]] }]), purpose: "import" });
+test("G02: an import does nothing for someone who can no longer act", async () => {
+  // An import queued by a staff account from before the upgrade, which is deactivated while it waits.
+  const actor = await formerStaff(t, "Second Admin");
+  const file = await storeFile(t.db, actor, { name: "deactivated.xlsx", bytes: await workbook([{ name: "WEEK 2026-09-18", date: "2026-09-18", rows: [["R", "Deactivation probe", 2]] }]), purpose: "import" });
   const payload = { fileId: file.id, rooms: { R: a }, weeks: { "WEEK 2026-09-18": "2026-09-18" } };
-  const count = async () => (await t.owner.query("select count(*)::int as n from items i join item_names n on n.id = i.name_id where n.name = 'Demotion probe'")).rows[0].n;
+  const count = async () => (await t.owner.query("select count(*)::int as n from items i join item_names n on n.id = i.name_id where n.name = 'Deactivation probe'")).rows[0].n;
 
   const queued = await importJob(actor, payload);
-  await t.owner.query("update users set role = 'technician' where id = $1", [second.id]); // demoted while it waits
+  await t.owner.query("update users set active = false where id = $1", [actor.id]); // deactivated while it waits
   await kick(t.db);
-  expect(await getJob(t.db, t.admin, queued.id)).toMatchObject({ status: "failed" });
-  expect(await count()).toBe(0);
-
-  await t.owner.query("update users set role = 'administrator' where id = $1", [second.id]);
-  const again = await importJob(actor, payload);
-  await t.owner.query("update users set active = false where id = $1", [second.id]); // deactivated while it waits
-  await kick(t.db);
-  expect((await getJob(t.db, t.admin, again.id)).error).toContain("can no longer sign in");
+  expect((await getJob(t.db, t.admin, queued.id)).error).toContain("no longer active");
   expect(await count()).toBe(0);
 });
 
@@ -363,5 +348,4 @@ test("G12, G13 and G14: import steps keep distinct names apart, respect the regi
   expect(pair[0]!.itemId).toBe(pair[1]!.itemId);
   expect(pair.filter((entry) => entry.created)).toHaveLength(1);
   expect((await t.owner.query("select count(*)::int as n from items i join item_names n on n.id = i.name_id where n.normalized = 'raced item'")).rows[0].n).toBe(1);
-  expect((await failure(mutate(t.db, techA, "import.ensureItem", { labId: labC, name: "Nope", create: null }))).status).toBe(403);
 });

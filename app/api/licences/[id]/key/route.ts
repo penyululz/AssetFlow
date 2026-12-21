@@ -1,13 +1,15 @@
-import { route } from "@/lib/server/http";
-import { revealLicenceKey } from "@/lib/server/licences";
+import {route} from "@/lib/server/http";
+import {isUuid} from "@/lib/server/query-helpers";
+import {licenceAccess,licenceSite,revealLicenceKey} from "@/lib/server/licences";
 
-/**
- * POST /api/licences/{id}/key : the stored key, for people who may change the lab's records.
- * A POST, not a GET, because every read is written to the audit trail and must never be cached or prefetched.
- */
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return route(request, async ({ db, actor }) => {
-    const id = (await params).id;
-    return db.transaction((tx) => revealLicenceKey(tx, actor, /^[0-9a-f-]{36}$/i.test(id) ? id : "00000000-0000-0000-0000-000000000000"));
+export async function POST(request:Request,{params}:{params:Promise<{id:string}>}){
+  return route(request,"session",async({db,actor,principal})=>{
+    const {id}=await params;
+    const key=isUuid(id)?id:"00000000-0000-0000-0000-000000000000";
+    return db.transaction(async tx=>{
+      const lab=await licenceSite(tx,key,true);
+      await licenceAccess(tx,principal,lab,true);
+      return revealLicenceKey(tx,actor,key);
+    },{isolationLevel:"repeatable read"});
   });
 }

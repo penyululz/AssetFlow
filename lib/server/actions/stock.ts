@@ -1,5 +1,4 @@
 import { sql } from "drizzle-orm";
-import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue } from "../errors";
@@ -44,7 +43,6 @@ export async function lockSupply(tx: Tx, actor: Actor, itemId: string): Promise<
     await tx.execute(sql`select lab_id, tracking, quantity, stock_unit, archived_at is not null as archived, lifecycle, name_id from items where id = ${itemId} for update`),
   )[0];
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabWrite(tx, actor, item.lab_id);
   if (item.tracking !== "stock") throw conflict("NOT_STOCK", "Only supplies have stock to receive or use.");
   if (item.lifecycle !== "active") throw conflict("NOT_ACTIVE", "This supply is retired. Bring it back into use before moving stock.");
   if (item.archived) throw conflict("ARCHIVED", "This supply is archived. Restore it before moving stock.");

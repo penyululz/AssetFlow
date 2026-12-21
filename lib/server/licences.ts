@@ -1,10 +1,35 @@
 import { sql, type SQL } from "drizzle-orm";
 import { todayIn } from "@/lib/domain/weeks";
-import { requireLabWrite, visibleLabs, seesAllSites } from "./access";
+import {can} from "../domain/permissions";
+import {getSettings} from "./settings";
+import {requirePermission,type Principal} from "./principal";
+import {forbidden} from "./errors";
+
+export async function licenceAccess(tx:Tx,p:Principal,lab:string|null,reveal=false){
+  if(p.kind==="local") return;
+  if(!lab || (await getSettings(tx)).hiddenParts.includes("licences")) throw forbidden("Licence unavailable.","NOT_ALLOWED");
+  requirePermission(p,"licences.manage",lab);
+  if(reveal) requirePermission(p,"licences.reveal",lab);
+}
+export async function licenceSite(tx:Tx,id:string,lock=false){
+  return rows<{lab:string}>(await tx.execute(sql`select lab_id as lab from licences where id=${id} ${lock?sql`for update`:sql``}`))[0]?.lab ?? null;
+}
+export const safeLicence=(l:Licence,money=false)=>money?l:{...l,purchaseReference:null,costMinor:null,currency:null};
+export async function licenceFields(tx:Tx,p:Principal,input:{id?:string;labId?:string;licenceKey?:string|null;purchaseReference:string|null;costMinor:number|null;currency:string|null}){
+  if(p.kind!=="account") return;
+  const lab=input.labId ?? await licenceSite(tx,input.id!);
+  await licenceAccess(tx,p,lab,input.licenceKey!==undefined);
+  if(can(p.grants,"finance.view",lab) && can(p.grants,"finance.edit",lab)) return;
+  if(input.purchaseReference || input.costMinor!==null) throw forbidden("Financial access is required.","NOT_ALLOWED");
+  if(input.id){
+    const stored=rows<{purchaseReference:string|null;costMinor:number|null;currency:string|null}>(await tx.execute(sql`
+      select purchase_reference as "purchaseReference",cost_minor::float8 as "costMinor",currency from licences where id=${input.id}`))[0];
+    Object.assign(input,stored);
+  }
+}
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { notFound } from "./errors";
-import { requireLabRead } from "./inventory";
 import { iso, uuids } from "./query-helpers";
 
 /** The ten licence facets. All take one choice except programme tags. A licence must have a lifecycle status. */
@@ -67,6 +92,7 @@ export type Seat = {
 };
 
 export type LicenceQuery = {
+  hidePurchase?:boolean;
   labId?: string;
   q?: string;
   /** Lifecycle status option ids: any of them. */
@@ -84,11 +110,6 @@ export type LicenceQuery = {
 /** Licences of the labs a person may see, by name. Without `limit` every match is returned. */
 export async function listLicences(tx: Tx, actor: Actor, query: LicenceQuery): Promise<Licence[]> {
   const filters: SQL[] = [];
-  if (!seesAllSites(actor)) {
-    const labs = (await visibleLabs(tx, actor)).map((lab) => lab.id);
-    if (labs.length === 0) return [];
-    filters.push(sql`c.lab_id in ${uuids(labs)}`);
-  }
   const today = todayIn();
   if (query.labId) filters.push(sql`c.lab_id = ${query.labId}`);
   if (!query.archived && !query.ids) filters.push(sql`c.archived_at is null`);
@@ -96,7 +117,7 @@ export async function listLicences(tx: Tx, actor: Actor, query: LicenceQuery): P
   const q = query.q?.trim();
   if (q) {
     const pattern = `%${q.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
-    filters.push(sql`(c.name ilike ${pattern} or c.publisher ilike ${pattern} or c.purchase_reference ilike ${pattern})`);
+    filters.push(sql`(c.name ilike ${pattern} or c.publisher ilike ${pattern} ${query.hidePurchase?sql``:sql`or c.purchase_reference ilike ${pattern}`})`);
   }
   if (query.statusIds?.length) filters.push(sql`exists (select 1 from licence_facets f where f.licence_id = c.id and f.option_id in ${uuids(query.statusIds)})`);
   if (Number.isInteger(query.expiringWithinDays)) filters.push(sql`c.expiry_date is not null and c.expiry_date <= ${today}::date + ${query.expiringWithinDays!}::int`);
@@ -143,7 +164,6 @@ const seatColumns = sql`
 export async function getLicence(tx: Tx, actor: Actor, id: string): Promise<{ licence: Licence; seats: Seat[] }> {
   const licence = (await listLicences(tx, actor, { ids: [id] }))[0];
   if (!licence) throw notFound("That licence no longer exists.");
-  await requireLabRead(tx, actor, licence.labId);
   const seats = rows<Seat>(await tx.execute(sql`select ${seatColumns} where s.licence_id = ${id} order by (s.released_at is not null), s.assigned_at desc, s.id`));
   return { licence, seats };
 }
@@ -152,25 +172,19 @@ export async function getLicence(tx: Tx, actor: Actor, id: string): Promise<{ li
 export async function seatsOnItem(tx: Tx, actor: Actor, itemId: string): Promise<(Seat & { licence: string; licenceRef: string })[]> {
   const item = rows<{ lab_id: string }>(await tx.execute(sql`select lab_id from items where id = ${itemId}`))[0];
   if (!item) throw notFound("That item no longer exists.");
-  await requireLabRead(tx, actor, item.lab_id);
-  // Seeing the item is not enough: a seat is shown only if the person may also see the lab the licence belongs to.
-  const labs = !seesAllSites(actor) ? await visibleLabs(tx, actor) : null;
-  const scope = labs === null ? sql`true` : labs.length ? sql`c.lab_id in (${sql.join(labs.map((lab) => sql`${lab.id}::uuid`), sql`, `)})` : sql`false`;
   return rows<Seat & { licence: string; licenceRef: string }>(
     await tx.execute(sql`
       select c.name as licence, 'LIC-' || lpad(c.number::text, greatest(5, length(c.number::text)), '0') as "licenceRef", ${seatColumns}
-      join licences c on c.id = s.licence_id where s.item_id = ${itemId} and s.released_at is null and ${scope} order by c.name`),
+      join licences c on c.id = s.licence_id where s.item_id = ${itemId} and s.released_at is null order by c.name`),
   );
 }
 
 /**
- * The stored key of a licence. Only people who may change the lab's records can read it, and every read
- * is written to the audit trail. Call inside a transaction.
+ * The stored key of a licence. Every read is written to the audit trail. Call inside a transaction.
  */
 export async function revealLicenceKey(tx: Tx, actor: Actor, id: string): Promise<{ key: string | null }> {
   const found = rows<{ lab_id: string; licence_key: string | null }>(await tx.execute(sql`select lab_id, licence_key from licences where id = ${id}`))[0];
   if (!found) throw notFound("That licence no longer exists.");
-  await requireLabWrite(tx, actor, found.lab_id);
   await tx.execute(sql`insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail) values (${actor.id}, 'licence.revealKey', 'licence', ${id}, ${found.lab_id}, '{}'::jsonb)`);
   return { key: found.licence_key };
 }

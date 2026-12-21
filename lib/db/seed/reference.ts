@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { DEFAULT_TAG_PREFIXES } from "../../domain/tag-prefixes";
 import manifest from "./reference.json";
+import { seedEdition } from "../edition";
 
 type Option = { key: string; label: string; description?: string };
 type Row = { field: string; key: string; label: string; description: string | null; parentKey: string | null; sort: number };
@@ -43,7 +44,7 @@ export function referenceRows(): { fields: { key: string; label: string; descrip
 
 /**
  * Adds any required field or choice that is missing. Safe to run at every start and after every upgrade:
- * existing rows are matched on their permanent key and are never updated, so an administrator's
+ * existing rows are matched on their permanent key and are never updated, so the operator's
  * rename, reorder, move or archive is kept.
  */
 export async function seedReferenceData(pool: pg.Pool): Promise<{ added: number }> {
@@ -67,6 +68,7 @@ export async function seedReferenceData(pool: pg.Pool): Promise<{ added: number 
       );
       added += result.rowCount ?? 0;
     }
+    added += await seedEdition(client);
     await client.query("commit");
   } catch (error) {
     await client.query("rollback");

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { fieldsFor, listCustomFields, type CustomField } from "@/lib/server/custom-fields";
 import { getItemDetail } from "@/lib/server/inventory";
-import { addLab, failure, addUser, mutate, openTestDb, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number } };
 type Saved = { field: CustomField };
@@ -21,7 +21,7 @@ const add = (payload: Record<string, unknown>) => mutate<One>(t.db, tech, "item.
 beforeAll(async () => {
   t = await openTestDb("lr3_custom");
   lab = (await addLab(t, "AV Lab")).lab.id;
-  tech = await addUser(t, "technician", "Field Tech", [lab]);
+  tech = t.admin;
   group = await option("product_group", "Test AV equipment");
   category = await option("product_category", "Test display", group);
   projector = await option("product_type", "Test projector", category);
@@ -29,8 +29,7 @@ beforeAll(async () => {
 });
 afterAll(async () => t.close());
 
-test("only an administrator defines fields; a field applies to everything classified under where it is set", async () => {
-  expect((await failure(define({ scopeId: projector, label: "Lamp hours", kind: "number" }, tech))).status).toBe(403);
+test("a field applies to everything classified under where it is set", async () => {
   const lamp = (await define({ scopeId: projector, label: "Lamp hours", kind: "number", required: true })).field;
   const mount = (await define({ scopeId: category, label: "Mounting", kind: "choice", choices: "Ceiling\nTrolley\nWall" })).field;
   const warranty = (await define({ scopeId: group, label: "Warranty ends", kind: "date" })).field;
@@ -91,7 +90,6 @@ test("a field can be renamed and archived; its kind is fixed, and an answer in u
   const renamed = (await change({ label: "How it is mounted", choices: ["Ceiling", "Wall", "Floor stand"], kind: "text" })).field;
   expect(renamed).toMatchObject({ label: "How it is mounted", kind: "choice", choices: ["Ceiling", "Wall", "Floor stand"] });
   expect((await failure(change({ label: "Stale" }))).code).toBe("VERSION_CONFLICT");
-  expect((await failure(mutate(t.db, tech, "customField.archive", { id: renamed.id, expectedVersion: renamed.version }))).status).toBe(403);
 
   const archived = (await mutate<Saved>(t.db, t.admin, "customField.archive", { id: renamed.id, expectedVersion: renamed.version })).field;
   expect(archived.archived).toBe(true);

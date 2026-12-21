@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError, definitelyRejected, hasUnsettledSave, newRequestId, write } from "./api";
-import { clearDraft, getDraft, onDrafts, setDraft } from "./drafts";
+import { draftGeneration, clearDraft, getDraft, onDrafts, setDraft } from "./drafts";
 
 export const UNKNOWN_OUTCOME = "Could not confirm this was saved. What you entered is kept. Try again; it cannot be saved twice.";
 
@@ -138,6 +138,7 @@ export function useSaver(userId: string, key: string) {
     // An unknown outcome keeps its identity; otherwise this is a new request.
     const attemptId = before?.requestId ?? newRequestId();
     const submitted = resent ? resent.draft : kept?.raw();
+    const generation = draftGeneration();
     const attempt = (async (): Promise<Outcome<T>> => {
       try {
         let body: unknown;
@@ -146,12 +147,15 @@ export function useSaver(userId: string, key: string) {
         } catch (reason) {
           throw new NotSent(reason);
         }
+        if (generation !== draftGeneration()) return { ok: false, failure: new Error("Session ended") };
         // Remembered before the request leaves, so the identity and the request survive whatever happens to this screen.
         setDraft<Slot>(userId, slotKey, { requestId: attemptId, state: "pending", action, payload: body, draft: submitted });
         const result = await write<T>(action, body, attemptId);
+        if (generation !== draftGeneration()) return { ok: false, failure: new Error("Session ended") };
         clearDraft(userId, slotKey);
         return { ok: true, result, keptNewer: kept ? !kept.clearIf(submitted) : false };
       } catch (failure) {
+        if (generation !== draftGeneration()) return { ok: false, failure };
         if (failure instanceof NotSent) return { ok: false, failure };
         const sent = getDraft<Slot>(userId, slotKey);
         if (failure instanceof ApiError && failure.code === "EARLIER_SAVE") {

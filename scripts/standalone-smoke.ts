@@ -52,17 +52,17 @@ function start(): Promise<Running> {
 }
 const cliRun = (...args: string[]) => spawnSync(node, [cli, ...args], { env, encoding: "utf8", windowsHide: true });
 const databaseRunning = () => spawnSync(path.join(packaged ? path.join(install, "runtime") : path.join(project, ".tools"), "pgsql", "bin", "pg_ctl.exe"), ["status", "-D", path.join(data, "pgdata")], { stdio: "ignore", windowsHide: true }).status === 0;
-const needsSetup = async (url: string) => ((await (await fetch(`${url}/api/setup`)).json()) as { needsSetup: boolean }).needsSetup;
+const ready = async (url: string) => ((await (await fetch(`${url}/api/ready`)).json()) as { ready?: unknown }).ready === true;
 
 try {
   // 1. a first start, from nothing
   const began = Date.now();
   let app = await start();
   check("it starts from nothing and says where it can be opened", /^http:\/\/127\.0\.0\.1:\d+$/.test(app.url), `${Math.round((Date.now() - began) / 1000)} s, ${app.url}`);
-  check("a new installation opens without account setup", (await needsSetup(app.url)) === false);
+  check("a new installation opens without account setup", await ready(app.url));
   const cookie = "";
   const home = await fetch(app.url);
-  check("the home page opens without signing in", home.ok && (await home.text()).includes("Your workspace"));
+  check("the home page opens without signing in", home.ok && !home.redirected && (await home.text()).includes("Your first site"));
   const lab = await fetch(`${app.url}/api/mutate`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ action: "lab.create", requestId: crypto.randomUUID(), payload: { name: "Smoke Lab" } }) });
   check("a record is saved", lab.status === 200, `status ${lab.status}`);
   const saved = await lab.json() as { lab?: { id: string } };
@@ -104,6 +104,9 @@ try {
   const backedUp = cliRun("standalone-backup", backupFolder);
   check("a backup is taken while it is open", backedUp.status === 0 && existsSync(path.join(backupFolder, "manifest.json")), backedUp.stdout.trim() || backedUp.stderr.trim());
 
+  const recent=cliRun("standalone-recent");
+  check("the recovery picker lists the verified manual snapshot",recent.status===0 && JSON.parse(recent.stdout).some((c:{folder:string})=>c.folder===backupFolder));
+
   // 3. closing it stops everything
   app.child.stdin.write("stop\n");
   check("closing it ends the program", (await app.exited) === 0);
@@ -111,7 +114,7 @@ try {
 
   // 4. what was entered is still there, also after a newer start has changed ports
   app = await start();
-  check("opened again, the records are still there", (await needsSetup(app.url)) === false);
+  check("opened again, the records are still there", await ready(app.url));
   const second = await fetch(`${app.url}/api/mutate`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ action: "lab.create", requestId: crypto.randomUUID(), payload: { name: "Made after the backup" } }) });
   check("and changes still work without signing in", second.status === 200, `status ${second.status}`);
 
@@ -122,12 +125,15 @@ try {
   // 6. a start that was cut short left a lock behind: the next start is not shut out
   writeFileSync(path.join(data, "secrets", "maintenance.lock"), JSON.stringify({ pid: 999_999, what: "set-up", since: new Date().toISOString() }));
   app = await start();
-  check("a lock left by a start that was cut short does not shut the person out", (await needsSetup(app.url)) === false);
+  check("a lock left by a start that was cut short does not shut the person out", await ready(app.url));
   app.child.stdin.write("stop\n");
   await app.exited;
 
   // 7. the backup put back: the lab made after it is gone, the one before it is there, and what was replaced is kept
-  const restored = cliRun("standalone-restore", backupFolder);
+  const review=cliRun("standalone-review",backupFolder);
+  check("the backup opens in isolation",review.status===0,review.stderr.trim());
+  const {name,receipt}=JSON.parse(review.stdout);
+  const restored = spawnSync(node,[cli,"standalone-restore",backupFolder],{env,encoding:"utf8",windowsHide:true,input:JSON.stringify({name,receipt})});
   check("a backup is put back while it is closed", restored.status === 0, (restored.stdout.trim() || restored.stderr.trim()).slice(0, 200));
   check("what was there before the restore is kept beside it", readdirSync(data).some((name) => name.startsWith("files.before-")) || /kept as the database/.test(restored.stdout));
   app = await start();
@@ -139,10 +145,10 @@ try {
 
   // 8. a damaged backup is refused before anything is touched
   writeFileSync(path.join(backupFolder, "manifest.json"), "{}");
-  const refused = cliRun("standalone-restore", backupFolder);
+  const refused = cliRun("standalone-review", backupFolder);
   check("a damaged backup is refused", refused.status !== 0);
   app = await start();
-  check("and the records are untouched by the refusal", (await needsSetup(app.url)) === false);
+  check("and the records are untouched by the refusal", await ready(app.url));
   app.child.stdin.write("stop\n");
   await app.exited;
 } catch (error) {

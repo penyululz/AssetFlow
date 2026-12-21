@@ -3,7 +3,7 @@ import { findDuplicates } from "@/lib/server/inventory";
 
 /** Hints only: which item already uses this serial, IP address or AnyDesk ID. */
 export async function GET(request: Request) {
-  return route(request, async ({ db, actor }) => {
+  return route(request, "unmapped", async ({ db, actor }) => {
     const query = new URL(request.url).searchParams;
     return {
       duplicates: await findDuplicates(db, actor, {

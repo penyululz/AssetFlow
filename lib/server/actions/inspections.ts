@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { isDate, isFriday, weekLabel } from "@/lib/domain/weeks";
-import { requireLabWrite } from "../access";
 import type { Actor } from "../auth";
+import { checkedOutUnits } from "../checkouts";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue } from "../errors";
 import { CONDITIONS, onRoster, PRESENCES, rosterMoment, type Condition, type Presence } from "../inspections";
@@ -14,7 +14,7 @@ export type OpenInput = { labId: string; weekEnding: string };
 export function parseOpen(payload: unknown): OpenInput {
   const source = (payload ?? {}) as Record<string, unknown>;
   const issues: Issue[] = [];
-  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose a lab." });
+  if (!isUuid(source.labId)) issues.push({ path: "labId", message: "Choose a site." });
   if (!isDate(source.weekEnding) || !isFriday(source.weekEnding)) issues.push({ path: "weekEnding", message: "Reporting weeks end on a Friday." });
   if (issues.length) throw validation(issues);
   return { labId: source.labId as string, weekEnding: source.weekEnding as string };
@@ -22,7 +22,6 @@ export function parseOpen(payload: unknown): OpenInput {
 
 /** Starts the week's inspection for a lab, or returns the one that already exists. There is only ever one. */
 export async function runOpen(tx: Tx, actor: Actor, input: OpenInput) {
-  await requireLabWrite(tx, actor, input.labId);
   const lab = rows<{ code: string; archived: boolean }>(await tx.execute(sql`select code, archived_at is not null as archived from labs where id = ${input.labId}`))[0];
   if (!lab || lab.archived) throw validation([{ path: "labId", message: "Choose a site that is in use." }]);
   const created = rows<{ id: string }>(
@@ -52,14 +51,13 @@ type InspectionState = { id: string; lab_id: string; status: string };
 export async function editable(tx: Tx, actor: Actor, id: string): Promise<InspectionState> {
   const inspection = rows<InspectionState>(await tx.execute(sql`select id, lab_id, status from inspections where id = ${id} for update`))[0];
   if (!inspection) throw notFound("That inspection no longer exists.");
-  await requireLabWrite(tx, actor, inspection.lab_id);
   if (inspection.status !== "draft" && inspection.status !== "returned") {
     throw conflict("INSPECTION_LOCKED", "This week has been submitted. It can be changed only if it is returned for changes.");
   }
   return inspection;
 }
 
-type InspectedItem = { id: string; quantity: number; tracking: string };
+type InspectedItem = { id: string; quantity: number; tracking: string; poolRevision: number };
 
 /**
  * Locks the item row, so two people recording the same item take turns, and returns the item as it stood
@@ -67,7 +65,7 @@ type InspectedItem = { id: string; quantity: number; tracking: string };
  * happened to it since; its quantity for that week is the quantity it had then.
  */
 async function lockItem(tx: Tx, itemId: string, inspection: InspectionState): Promise<InspectedItem> {
-  const locked = rows<{ id: string }>(await tx.execute(sql`select id from items where id = ${itemId} for update`))[0];
+  const locked = rows<{ id: string; pool_revision: number }>(await tx.execute(sql`select id, pool_revision from items where id = ${itemId} for update`))[0];
   const item = locked
     ? rows<InspectedItem>(
         await tx.execute(sql`
@@ -77,7 +75,8 @@ async function lockItem(tx: Tx, itemId: string, inspection: InspectionState): Pr
       )[0]
     : undefined;
   if (!item) throw validation([{ path: "itemId", message: "This item was not part of this site's inspection that week." }]);
-  return item;
+  // The unit-count revision as it is now, under the lock: the result recorded next describes this count.
+  return { ...item, poolRevision: locked!.pool_revision };
 }
 
 /**
@@ -131,12 +130,12 @@ export function parseObserve(payload: unknown): ObserveInput {
   return { inspectionId: source.inspectionId as string, itemId: source.itemId as string, expectedRevision: source.expectedRevision as number, groups };
 }
 
-async function replaceObservations(tx: Tx, actor: Actor, inspection: InspectionState, itemId: string, groups: (GroupInput & { carriedFrom?: string })[]) {
+async function replaceObservations(tx: Tx, actor: Actor, inspection: InspectionState, itemId: string, poolRevision: number, groups: (GroupInput & { carriedFrom?: string })[]) {
   await tx.execute(sql`update observations set superseded_at = now() where inspection_id = ${inspection.id} and item_id = ${itemId} and superseded_at is null`);
   for (const g of groups) {
     await tx.execute(sql`
-      insert into observations (inspection_id, item_id, quantity, presence, condition, note, checked_by, carried_from)
-      values (${inspection.id}, ${itemId}, ${g.quantity}, ${g.presence}, ${g.condition}, ${g.note}, ${actor.id}, ${g.carriedFrom ?? null})`);
+      insert into observations (inspection_id, item_id, quantity, presence, condition, note, checked_by, carried_from, pool_revision)
+      values (${inspection.id}, ${itemId}, ${g.quantity}, ${g.presence}, ${g.condition}, ${g.note}, ${actor.id}, ${g.carriedFrom ?? null}, ${poolRevision})`);
   }
 }
 
@@ -152,7 +151,7 @@ export async function runObserve(tx: Tx, actor: Actor, input: ObserveInput) {
   if (total > item.quantity) {
     throw validation([{ path: "quantity", message: `These groups add up to ${total}, but there are only ${item.quantity}.` }]);
   }
-  await replaceObservations(tx, actor, inspection, item.id, input.groups);
+  await replaceObservations(tx, actor, inspection, item.id, item.poolRevision, input.groups);
   await touchInspection(tx, inspection.id);
   await tx.execute(sql`
     insert into audit_events (actor_id, action, entity, entity_id, lab_id, detail)
@@ -189,11 +188,15 @@ export function parseConfirm(payload: unknown): ConfirmInput {
 /**
  * "I looked, and it is as it was." Copies the last complete result into this week as a check made now.
  * Refused for items that have no earlier result, or whose earlier result does not account for every unit.
+ * Also refused, naming the items, when an assessment is newer than the earlier result (confirming would quietly
+ * undo it) or when the number checked out is no longer the number the result records On loan.
  */
 export async function runConfirm(tx: Tx, actor: Actor, input: ConfirmInput) {
   const inspection = await editable(tx, actor, input.inspectionId);
   const week = rows<{ week_ending: string }>(await tx.execute(sql`select to_char(week_ending, 'YYYY-MM-DD') as week_ending from inspections where id = ${inspection.id}`))[0]!;
   const confirmed: string[] = [];
+  const overtaken: string[] = [];
+  const loanChanged: string[] = [];
   for (const { itemId, expectedRevision, sourceObservationIds } of input.items) {
     const item = await lockItem(tx, itemId, inspection);
     await requireRevision(tx, inspection.id, itemId, expectedRevision);
@@ -217,8 +220,33 @@ export async function runConfirm(tx: Tx, actor: Actor, input: ConfirmInput) {
         { path: "itemIds", message: "The earlier result changed." },
       ]);
     }
-    await replaceObservations(tx, actor, inspection, itemId, previous.map((g) => ({ ...g, carriedFrom: g.id })));
+    const facts = rows<{ tag: string; newer: boolean }>(
+      await tx.execute(sql`
+        select i.tag, exists (select 1 from assessments a where a.item_id = i.id and a.superseded_at is null
+          and a.assessed_at > (select max(o.checked_at) from observations o where o.id in (${sql.join(previous.map((g) => sql`${g.id}::uuid`), sql`, `)}))) as newer
+        from items i where i.id = ${itemId}`),
+    )[0]!;
+    if (facts.newer) {
+      overtaken.push(facts.tag);
+      continue;
+    }
+    if (previous.filter((g) => g.presence === "loaned").reduce((sum, g) => sum + g.quantity, 0) !== (await checkedOutUnits(tx, itemId))) {
+      loanChanged.push(facts.tag);
+      continue;
+    }
+    await replaceObservations(tx, actor, inspection, itemId, item.poolRevision, previous.map((g) => ({ ...g, carriedFrom: g.id })));
     confirmed.push(itemId);
+  }
+  // Nothing is confirmed unless everything asked for can be: the whole request is refused, naming the items.
+  if (overtaken.length) {
+    throw conflict("NEWER_ASSESSMENT", `${overtaken.join(", ")}: An assessment is newer than last week's result. Record what you find now.`, [
+      { path: "itemIds", message: "An assessment is newer than last week's result." },
+    ]);
+  }
+  if (loanChanged.length) {
+    throw conflict("LOAN_CHANGED", `${loanChanged.join(", ")}: The number checked out has changed since this result. Record what you find now.`, [
+      { path: "itemIds", message: "The number checked out has changed." },
+    ]);
   }
   await touchInspection(tx, inspection.id);
   await tx.execute(sql`

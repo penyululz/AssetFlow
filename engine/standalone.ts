@@ -10,6 +10,7 @@
  *                              runs until told to stop: the line "stop" on its input, or its input closing
  *                              (which is what happens if the window that started it goes away for any reason).
  *   standalone-backup <folder> a backup of the records and uploaded files into a new folder, while it runs.
+ *   standalone-check-backup <folder> opens a backup in an isolated temporary workspace.
  *   standalone-restore <folder> puts a backup in place of the records. What was there is kept beside it,
  *                              under another name, and is put back if the restore does not succeed.
  *   standalone-unlock <file> <folder> unlocks a backup copy downloaded from Google Drive into a new folder,
@@ -20,29 +21,34 @@
  * Other people do not connect to it. They are given what it exports: the week's report and the lists, as
  * Excel or PDF.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import pg from "pg";
 import { unpackBackup } from "../lib/server/backup-pack";
+import {randomUUID} from "node:crypto";
+import { changeJournal, readJournal, inspectCopy } from "./backup-journal";
 import { startAutoBackups } from "./auto-backup";
-import { backup, restore, verifyBackup } from "./backup";
+import { backup, maintenanceLock, verifyBackup } from "./backup";
 import { init, runApp } from "./cli";
-import { paths, readSettings, writeSettings, type Settings } from "./config";
-import { databaseUrl, isRunning, startServer, stopServer } from "./database";
+import { paths, readSettings, standaloneDataDir, writeSettings, writeJson, type Settings } from "./config";
+import { isRunning, startServer, stopServer } from "./database";
 import { appReady } from "./readiness";
-import { loadAdminSecrets } from "./secrets";
+import { reviewRecovery, rehearseBackup, replaceWorkspace, type Confirmation } from "./recovery";
+import { loadAdminSecrets, loadSecrets } from "./secrets";
 
 /** The standalone data folder: AM_DATA_DIR if it is set, otherwise the person's own local application data. */
 export function useStandaloneFolder(): string {
-  process.env.AM_DATA_DIR ??= path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "AssetManagement");
+  // A service configuration must never redirect a desktop workspace.
+  delete process.env.AM_CONFIG_DIR;
+  delete process.env.AM_HOST_FILES;
+  process.env.AM_DATA_DIR ??= standaloneDataDir();
   mkdirSync(process.env.AM_DATA_DIR, { recursive: true });
   return process.env.AM_DATA_DIR;
 }
 
 /** A port on this computer that nothing is using right now. */
-const freePort = () =>
+export const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const server = net.createServer();
     server.once("error", reject);
@@ -56,7 +62,7 @@ const freePort = () =>
  * Makes the data folder ready and the database current, on ports that are free now. Safe on every start: it
  * is also how a newer version brings an older one's records up to date.
  */
-const isFree = (port: number) =>
+export const isFree = (port: number) =>
   new Promise<boolean>((resolve) => {
     const server = net.createServer();
     server.once("error", () => resolve(false));
@@ -92,6 +98,7 @@ export function clearLeftoverLock() {
 export async function prepare(): Promise<Settings> {
   useStandaloneFolder();
   clearLeftoverLock();
+  if (existsSync(paths().lock)) throw new Error("Another maintenance task is still running. Wait for it to finish before opening AssetFlow.");
   // A database left running by a start that was cut short (a power cut, the program killed) is stopped first,
   // properly, so this start has it to itself.
   if (existsSync(path.join(paths().pgdata, "PG_VERSION")) && isRunning()) stopServer();
@@ -105,7 +112,16 @@ export async function prepare(): Promise<Settings> {
   return config;
 }
 
+export function markMoved(confirmed:boolean) {
+  if (!confirmed) throw Error("Confirm the move before retiring this copy.");
+  useStandaloneFolder();
+  writeJson(path.join(paths().stateDir,"moved-to-host.json"),{movedAt:new Date().toISOString()});
+}
+
 export async function runStandalone() {
+  useStandaloneFolder();
+  if (existsSync(path.join(paths().stateDir,"moved-to-host.json")))
+    throw Error("This copy was moved to a shared host. Open that workspace to avoid separate changes.");
   const say = (line: string) => process.stdout.write(`${line}\n`);
   say("STATUS Preparing the records");
   const config = await prepare();
@@ -114,11 +130,11 @@ export async function runStandalone() {
   say("STATUS Starting AssetFlow");
   const app = runApp(config);
   let stopping = false;
-  let stopBackups = () => undefined as void;
-  const stop = (code = 0) => {
+  let stopBackups = async () => {};
+  const stop = async (code = 0) => {
     if (stopping) return;
     stopping = true;
-    stopBackups();
+    await stopBackups();
     app.kill();
     try {
       stopServer();
@@ -151,7 +167,7 @@ export async function runStandalone() {
   }
   say(`READY http://127.0.0.1:${config.ports.app}`);
   const backupsDir = process.env.AM_BACKUPS_DIR ?? path.join(os.homedir(), "Documents", "Asset Management backups");
-  stopBackups = startAutoBackups({ backupsDir, makeBackup: (folder) => backup(config, loadAdminSecrets(), undefined, folder) });
+  stopBackups = startAutoBackups({ backupsDir, makeBackup: (folder) => backup(config, loadAdminSecrets(), undefined, folder, "automatic") });
 }
 
 const need = (): Settings => {
@@ -176,57 +192,60 @@ export async function standaloneUnlock(file: string, folder: string, password: s
 export async function standaloneBackup(folder: string) {
   const config = need();
   if (!isRunning()) throw new Error("Open AssetFlow first: a backup is taken while it is running.");
-  return backup(config, loadAdminSecrets(), undefined, folder);
+  const result=await backup(config,loadAdminSecrets(),undefined,folder);
+  const checked=await inspectCopy(result.folder);
+  changeJournal(j=>{j.copies.push({...checked,id:randomUUID(),folder:result.folder,owned:true,
+    state:"local",destination:null,attempts:0,automatic:false});});
+  return result;
 }
 
-/**
- * Puts a backup in place of the records. AssetFlow must be closed.
- * The records and uploaded files that were there are kept under another name (given back in the result), and
- * are put back exactly as they were if anything goes wrong.
- */
-export async function standaloneRestore(folder: string): Promise<{ madeAt: string; keptDatabase: string | null; keptFiles: string | null }> {
+/** A short verified list for the native picker. The browser never receives paths. */
+export async function standaloneRecent(){
+  need();
+  if(existsSync(path.join(paths().configDir,"host.json"))) throw Error("Use the local host console.");
+  const result=[];
+  for(const c of readJournal().copies.reverse()){
+    if(!c.owned || c.localRemoved || c.state==="held") continue;
+    try{
+      const check=await inspectCopy(c.folder);
+      if(check.digest===c.digest) result.push({folder:c.folder,madeAt:c.madeAt,bytes:c.bytes});
+    }catch{continue;}
+    if(result.length===3) break;
+  }
+  return result;
+}
+
+/** A local folder, including one unlocked from Drive, can be checked even before the first launch. */
+export async function standaloneCheckBackup(folder: string) {
+  return rehearseBackup(folder, await freePort());
+}
+
+/** Keep the original database and uploads together until the replacement is ready. */
+export async function standaloneReview(folder:string){
+  const config=need();
+  if(existsSync(path.join(paths().configDir,"host.json"))) throw Error("Use the local host console.");
+  const started=!isRunning() && startServer(config);
+  try{
+    const result=await reviewRecovery(folder,config,loadSecrets(),await freePort());
+    if(result.mode!=="standalone") throw Error("Use the local host console.");
+    return result;
+  }finally{if(started) stopServer();}
+}
+
+export async function standaloneRestore(folder: string,confirmation:Confirmation) {
   const config = need();
-  await verifyBackup(folder); // a damaged backup is refused before anything is touched
-  if (isRunning()) throw new Error("Close AssetFlow first: a backup is restored while it is closed.");
-  const secrets = loadAdminSecrets();
-  const where = paths();
-  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
-  const asideDatabase = `${config.database}_before_${stamp}`;
-  const asideFiles = `${where.files}.before-${stamp}`;
-  const admin = async <T>(work: (client: pg.Client) => Promise<T>) => {
-    const client = new pg.Client({ connectionString: databaseUrl("postgres", secrets.superPassword, config, "postgres") });
-    await client.connect();
-    try {
-      return await work(client);
-    } finally {
-      await client.end();
-    }
-  };
-  startServer(config);
-  let movedDatabase = false;
-  let movedFiles = false;
+  if(existsSync(path.join(paths().configDir,"host.json"))) throw Error("Use the local host console.");
+  const release = maintenanceLock(undefined, "a restore");
   try {
-    movedDatabase = await admin(async (client) => {
-      if ((await client.query("select 1 from pg_database where datname = $1", [config.database])).rowCount === 0) return false;
-      await client.query(`alter database "${config.database}" rename to "${asideDatabase}"`);
-      return true;
-    });
-    if (existsSync(where.files)) {
-      renameSync(where.files, asideFiles);
-      movedFiles = true;
+    if (isRunning()) throw new Error("Close AssetFlow first: a backup is restored while it is closed.");
+    const secrets = loadSecrets();
+    if (!startServer(config)) throw new Error("Close AssetFlow before restoring the backup.");
+    try {
+      return await replaceWorkspace(folder, config, secrets,confirmation,undefined,"standalone");
+    } finally {
+      stopServer();
     }
-    const manifest = await restore(folder, config, secrets);
-    return { madeAt: manifest.madeAt, keptDatabase: movedDatabase ? asideDatabase : null, keptFiles: movedFiles ? asideFiles : null };
-  } catch (error) {
-    // Back to exactly what was there.
-    await admin(async (client) => {
-      if (!movedDatabase) return;
-      await client.query(`drop database if exists "${config.database}"`);
-      await client.query(`alter database "${asideDatabase}" rename to "${config.database}"`);
-    }).catch(() => undefined);
-    if (movedFiles && !existsSync(where.files)) renameSync(asideFiles, where.files);
-    throw error;
   } finally {
-    stopServer();
+    release();
   }
 }

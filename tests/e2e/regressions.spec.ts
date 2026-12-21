@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { ADMIN, apiAs, createLab, createPlace, createStaff, fillRequired, ownerPool, SERVER_LOG, signIn, unique } from "./helpers";
+import { api, createLab, createPlace, fillRequired, ownerPool, SERVER_LOG, unique } from "./helpers";
 
 const owner = ownerPool();
 test.afterAll(async () => owner.end());
@@ -14,14 +14,13 @@ test.afterAll(async () => owner.end());
 const itemCount = async (name: string) =>
   Number((await owner.query("select count(*) n from items i join item_names n on n.id = i.name_id where n.name = $1", [name])).rows[0].n);
 
-async function technicianWithLab(playwright: { request: Parameters<typeof apiAs>[0] }, baseURL: string) {
-  const admin = await apiAs(playwright.request, baseURL, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL, admin, "technician", [lab.id]);
+async function siteWithPlace(playwright: { request: Parameters<typeof api>[0] }, baseURL: string) {
+  const local = await api(playwright.request, baseURL);
+  const lab = await createLab(local);
   // The place exists beforehand, so the only save these tests see is the item's own.
-  await createPlace(admin, lab.id, "Room 1");
-  await admin.dispose();
-  return { lab, tech };
+  await createPlace(local, lab.id, "Room 1");
+  await local.dispose();
+  return { lab };
 }
 
 function recordWrites(page: Page): Request[] {
@@ -33,22 +32,21 @@ function recordWrites(page: Page): Request[] {
 }
 
 test("R1: pressing Enter in Item name saves the item", async ({ page, playwright, baseURL }) => {
-  const { lab, tech } = await technicianWithLab(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
+  const { lab } = await siteWithPlace(playwright, baseURL!);
+  await page.goto("/");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
   const name = unique("Enter Saves");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   await page.getByLabel("Item name").press("Enter");
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
   expect(await itemCount(name)).toBe(1);
 });
 
 test("R2: with every read failing or hanging, Save item still saves, sends one write, and the item appears", async ({ page, playwright, baseURL }) => {
-  const { lab, tech } = await technicianWithLab(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
+  const { lab } = await siteWithPlace(playwright, baseURL!);
   await page.goto("/inventory");
-  await expect(page.getByText("No items yet.")).toBeVisible();
+  await expect(page.getByTestId("inventory")).toBeVisible(); // the list is already drawn; the reads below fail after this
 
   // From here on: the change poll answers 500, and every other read never answers.
   await page.route("**/api/changes*", (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{}" }));
@@ -59,12 +57,12 @@ test("R2: with every read failing or hanging, Save item still saves, sends one w
   await expect(page.getByTestId("poll-status")).toBeVisible();
 
   const writes = recordWrites(page);
-  await page.getByRole("button", { name: "Add your first item" }).click();
+  await page.getByRole("button", { name: "Add item", exact: true }).click();
   const save = page.getByRole("button", { name: "Save item", exact: true });
   await expect(save).toBeEnabled();
   const name = unique("Saved While Offline-ish");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   await save.click();
 
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
@@ -75,8 +73,8 @@ test("R2: with every read failing or hanging, Save item still saves, sends one w
 });
 
 test("R4: the connection drops after the save committed; the page finds out what happened and one item exists", async ({ page, playwright, baseURL }) => {
-  const { lab, tech } = await technicianWithLab(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
+  const { lab } = await siteWithPlace(playwright, baseURL!);
+  await page.goto("/");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
 
   let dropped = false;
@@ -89,7 +87,7 @@ test("R4: the connection drops after the save committed; the page finds out what
   const writes = recordWrites(page);
   const name = unique("Reset After Commit");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
 
   await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
@@ -100,8 +98,8 @@ test("R4: the connection drops after the save committed; the page finds out what
 });
 
 test("R4: when even the follow-up check fails, Retry resends the same request and still one item exists", async ({ page, playwright, baseURL }) => {
-  const { lab, tech } = await technicianWithLab(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
+  const { lab } = await siteWithPlace(playwright, baseURL!);
+  await page.goto("/");
   await page.getByRole("button", { name: "Add item", exact: true }).click();
 
   let dropped = false;
@@ -121,7 +119,7 @@ test("R4: when even the follow-up check fails, Retry resends the same request an
   const writes = recordWrites(page);
   const name = unique("Manual Retry");
   await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
+  await fillRequired(page, "Room 1", undefined, lab.id);
   await page.getByRole("button", { name: "Save item", exact: true }).click();
 
   await expect(page.getByTestId("error-summary")).toContainText("AssetFlow did not answer. Your item is not lost.");
@@ -136,110 +134,13 @@ test("R4: when even the follow-up check fails, Retry resends the same request an
   expect(await itemCount(name)).toBe(1);
 });
 
-test("R5: the session expires while typing; sign-in appears over the form, the entry survives and the save completes", async ({ page, playwright, baseURL }) => {
-  const { lab, tech } = await technicianWithLab(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
-  const name = unique("Typed Before Expiry");
-  // Let the name-suggestion read finish first, so the save is the request that finds the session gone.
-  const suggestions = page.waitForResponse((response) => response.url().includes(`/api/names?q=${encodeURIComponent(name)}`));
-  await page.getByLabel("Item name").fill(name);
-  await suggestions;
-  await fillRequired(page);
-  await page.getByText("Optional details").click();
-  const duplicateCheck = page.waitForResponse((response) => response.url().includes("/api/duplicates"));
-  await page.getByLabel("Serial number").fill("SN-12345");
-  await duplicateCheck; // the duplicate-serial hint is a read too; let it finish before the session ends
-
-  // Hold the background poll so that the save itself is what meets the expired session.
-  await page.route("**/api/changes*", () => new Promise(() => undefined));
-  await owner.query("update sessions set expires_at = now() - interval '1 minute' where user_id = $1", [tech.id]);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
-
-  const dialog = page.getByRole("dialog", { name: "Please sign in again" });
-  await expect(dialog).toBeVisible();
-  await expect(page.getByLabel("Item name")).toHaveValue(name);
-  await expect(page.getByLabel("Serial number")).toHaveValue("SN-12345");
-  expect(await itemCount(name)).toBe(0);
-
-  await dialog.getByLabel("Password").fill(tech.password);
-  await dialog.getByRole("button", { name: "Sign in" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
-  expect(await itemCount(name)).toBe(1);
-  const serial = await owner.query("select serial from items i join item_names n on n.id = i.name_id where n.name = $1", [name]);
-  expect(serial.rows[0].serial).toBe("SN-12345");
-  await page.unrouteAll({ behavior: "ignoreErrors" });
-});
-
-test("R5: a background refresh meets the expired session; the typed entry is still there after signing in", async ({ page, playwright, baseURL }) => {
-  const { lab, tech } = await technicianWithLab(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
-  const name = unique("Typed Before Refresh");
-  await page.getByLabel("Item name").fill(name);
-  await fillRequired(page);
-
-  await owner.query("update sessions set expires_at = now() - interval '1 minute' where user_id = $1", [tech.id]);
-  await page.evaluate(() => window.dispatchEvent(new Event("focus"))); // the poll runs and gets 401
-
-  const dialog = page.getByRole("dialog", { name: "Please sign in again" });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel("Password").fill(tech.password);
-  await dialog.getByRole("button", { name: "Sign in" }).click();
-  await expect(dialog).toBeHidden();
-
-  await expect(page.getByLabel("Item name")).toHaveValue(name);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
-  await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
-  expect(await itemCount(name)).toBe(1);
-});
-
-test("R7: a technician with no labs is told who can fix it, and the administrator sees the flag on Home and Users", async ({ page, playwright, baseURL, browser }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician");
-
-  await signIn(page, tech.login, tech.password);
-  await expect(page.getByRole("button", { name: "Add item", exact: true })).toBeDisabled();
-  await expect(page.getByTestId("add-item-why")).toHaveText(`You have no site assigned. ${ADMIN.name} can assign you.`);
-
-  const adminContext = await browser.newContext({ baseURL, viewport: page.viewportSize() });
-  const adminPage = await adminContext.newPage();
-  await signIn(adminPage, ADMIN.login, ADMIN.password);
-  await expect(adminPage.getByTestId("no-labs-flag")).toContainText(tech.name);
-  await adminPage.getByTestId("no-labs-flag").getByRole("link", { name: "Assign sites" }).click();
-  const card = adminPage.getByTestId("users").locator("li", { hasText: tech.name });
-  await expect(card.getByTestId("needs-labs")).toContainText("Technician has no sites");
-
-  // One click opens the assignment, one tick and one save fix it.
-  await card.getByRole("button", { name: "Assign sites" }).click();
-  await card.getByLabel(new RegExp(lab.name)).check();
-  await card.getByRole("button", { name: "Save sites" }).click();
-  await expect(card.getByTestId("needs-labs")).toHaveCount(0);
-  await adminContext.close();
-
-  await page.reload();
-  await expect(page.getByRole("button", { name: "Add item", exact: true })).toBeEnabled();
-  await admin.dispose();
-});
-
-test("R7: an approver is told inventory is read-only", async ({ page, playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const approver = await createStaff(playwright.request, baseURL!, admin, "approver");
-  await admin.dispose();
-  await signIn(page, approver.login, approver.password);
-  await expect(page.getByRole("button", { name: "Add item", exact: true })).toBeDisabled();
-  await expect(page.getByTestId("add-item-why")).toHaveText(`Inventory is read-only for your role. ${ADMIN.name} can add items.`);
-});
-
 test("R8: an unexpected server error is HTTP 500 with a plain message and a reference ID that matches the server log", async ({ playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
   await owner.query("revoke insert on items from labreport_app");
   let response;
   try {
-    response = await admin.post("/api/mutate", {
+    response = await local.post("/api/mutate", {
       data: { action: "item.create", requestId: randomUUID(), payload: { labId: lab.id, kind: "tool", name: unique("Fault"), tracking: "individual" } },
     });
   } finally {
@@ -256,40 +157,30 @@ test("R8: an unexpected server error is HTTP 500 with a plain message and a refe
   await expect.poll(() => readFileSync(SERVER_LOG, "utf8"), { timeout: 5_000 }).toContain(body.refId);
   const line = readFileSync(SERVER_LOG, "utf8").split("\n").find((entry) => entry.includes(body.refId))!;
   expect(line).toMatch(/permission denied/i);
-  await admin.dispose();
+  await local.dispose();
 });
 
-test("HTTP statuses: 400 validation, 401 no session, 403 not assigned, 404 unknown request, 409 duplicate tag", async ({ playwright, baseURL }) => {
-  const admin = await apiAs(playwright.request, baseURL!, ADMIN.login, ADMIN.password);
-  const lab = await createLab(admin);
-  const other = await createLab(admin);
-  const tech = await createStaff(playwright.request, baseURL!, admin, "technician", [lab.id]);
-  const techApi = await apiAs(playwright.request, baseURL!, tech.login, tech.password);
-  const anonymous = await playwright.request.newContext({ baseURL });
-  const post = (api: typeof admin, payload: unknown) => api.post("/api/mutate", { data: { action: "item.create", requestId: randomUUID(), payload } });
+test("HTTP statuses: 400 validation, 404 unknown request, 409 duplicate tag, 403 a request from another site's page", async ({ playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const post = (context: typeof local, payload: unknown) => context.post("/api/mutate", { data: { action: "item.create", requestId: randomUUID(), payload } });
   const tag = `DUP-${randomUUID().slice(0, 8)}`;
 
-  expect((await post(admin, { labId: lab.id, kind: "tool", name: "", tracking: "individual" })).status()).toBe(400);
-  expect((await post(anonymous, { labId: lab.id, kind: "tool", name: "X", tracking: "individual" })).status()).toBe(401);
-  expect((await post(techApi, { labId: other.id, kind: "tool", name: "X", tracking: "individual" })).status()).toBe(403);
-  expect((await admin.get(`/api/mutations/${randomUUID()}`)).status()).toBe(404);
-  expect((await post(admin, { labId: lab.id, kind: "tool", name: "Tagged", tracking: "individual", tag })).status()).toBe(200);
-  const duplicate = await post(admin, { labId: lab.id, kind: "tool", name: "Tagged", tracking: "individual", tag: tag.toLowerCase() });
+  expect((await post(local, { labId: lab.id, kind: "tool", name: "", tracking: "individual" })).status()).toBe(400);
+  expect((await local.get(`/api/mutations/${randomUUID()}`)).status()).toBe(404);
+  expect((await post(local, { labId: lab.id, kind: "tool", name: "Tagged", tracking: "individual", tag })).status()).toBe(200);
+  const duplicate = await post(local, { labId: lab.id, kind: "tool", name: "Tagged", tracking: "individual", tag: tag.toLowerCase() });
   expect(duplicate.status()).toBe(409);
   expect((await duplicate.json()).code).toBe("DUPLICATE_TAG");
 
-  // a technician cannot read another lab's inventory by URL either
-  expect((await techApi.get(`/api/inventory?lab=${other.id}`)).status()).toBe(403);
-  expect((await techApi.get("/api/users")).status()).toBe(403);
   // a request from another site's page is refused
-  const foreign = await admin.post("/api/mutate", { headers: { Origin: "https://evil.example" }, data: {} });
+  const foreign = await local.post("/api/mutate", { headers: { Origin: "https://evil.example" }, data: {} });
   expect(foreign.status()).toBe(403);
-  await Promise.all([admin.dispose(), techApi.dispose(), anonymous.dispose()]);
+  await local.dispose();
 });
 
-test("a click on Add item made before the page's scripts have loaded still opens the panel", async ({ page, playwright, baseURL }) => {
-  const { tech } = await technicianWithLab(playwright, baseURL!);
-  await signIn(page, tech.login, tech.password);
+test("a click on Add item made before the page's scripts have loaded still opens the panel", async ({ page }) => {
+  await page.goto("/");
 
   let release: () => void = () => undefined;
   const held = new Promise<void>((resolve) => (release = resolve));

@@ -1,10 +1,13 @@
 ﻿import { AppShell } from "@/components/AppShell";
 import { JobsScreen } from "@/components/JobsScreen";
+import { sharedPage } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 
 export const dynamic = "force-dynamic";
 
 export default async function JobsPage() {
+  const shared = await sharedPage("jobs");
+  if (shared) return shared;
   const summary = await pageSummary();
   return (
     <AppShell summary={summary}>

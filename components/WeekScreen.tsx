@@ -1,13 +1,18 @@
 "use client";
 
+import {EquipmentEntry,type InspectionFocus} from "./EquipmentEntry";
+import {FlowHeading,Glyph,gaps} from "./FlowUI";
+import {WorkspaceHelp} from "./WorkspaceNav";
+import {WeeklyFinding} from "./WeeklyFinding";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useKept, useSaver, useSaveSettled } from "@/lib/client/save";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { Condition, ObservedGroup, Presence, WeekRow, WeekView } from "@/lib/client/types";
+import { rebalanceLoans } from "@/lib/domain/condition";
 import { nextFriday, previousFriday } from "@/lib/domain/weeks";
-import { useShell } from "./AppShell";
+import { useManagement } from "./AppShell";
 import { Icon, type IconName } from "./Icon";
 import { Stepper } from "./ItemFields";
 import { ChecklistStep, MaintenanceStep, PreviewStep } from "./WeekSteps";
@@ -35,6 +40,8 @@ const CONDITION: { value: Condition; label: string; icon: IconName; tone: string
 const presenceLabel = (value: Presence) => PRESENCE.find((entry) => entry.value === value)!.label;
 const conditionOf = (value: Condition) => CONDITION.find((entry) => entry.value === value)!;
 
+const inspectionConditions = (["not_working","needs_repair","working","not_tested","incomplete"] as const).map(conditionOf);
+
 type Draft = { quantity: number; presence: Presence; condition: Condition; note: string };
 const toDraft = (group: ObservedGroup): Draft => ({ quantity: group.quantity, presence: group.presence, condition: group.condition, note: group.note ?? "" });
 
@@ -56,15 +63,45 @@ export function GroupSummary({ groups, total }: { groups: ObservedGroup[]; total
   );
 }
 
-export function WeekScreen({ labId, friday }: { labId: string; friday: string }) {
-  const shell = useShell();
-  const canWrite = shell.summary.canAddItems && (shell.user.role === "administrator" || shell.summary.labs.some((lab) => lab.id === labId));
+export function WeekScreen({ labId, friday, initialStep=1, repairs=false, intake=false }: { intake?:boolean; repairs?:boolean; labId: string; friday: string; initialStep?:1|2|3|4 }) {
+  const shell = useManagement();
+  const canWrite = shell.summary.canAddItems;
+  // Hosted, the week opens inside the workspace and back leads to the site's home.
+  const weekHref = (week: string) => (shell.hosted ? `/inspections?lab=${labId}&week=${week}` : `/labs/${labId}/week/${week}`);
+  const back = shell.hosted ? { href: `/?lab=${labId}`, label: "Home" } : { href: "/labs?view=inspections", label: "Inspections" };
   const [week, setWeek] = useState<WeekView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyUnchecked, setOnlyUnchecked] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  useEffect(()=>{
+    if(!shell.hosted||!week)return;
+    const id=new URLSearchParams(location.search).get("item");
+    if(!id)return;
+    document.getElementById("inspect-"+id)?.focus();
+  },[shell.hosted,!!week]);
+  const [active,selectItem]=useState<string>();
+  const [assessment,assess]=useState<string>();
+  const returnTo=useRef<string|undefined>(undefined);
+  useEffect(()=>{
+    if(!assessment&&returnTo.current){
+      document.getElementById("assessment-"+returnTo.current)?.focus();
+      returnTo.current=undefined;
+    }
+  },[assessment]);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(initialStep);
+  const help=useContext(WorkspaceHelp);
+  const root=useRef<HTMLDivElement>(null);
+  const previousStep=useRef(step);
+  const previousItem=useRef(active);
+  useEffect(()=>{
+    if(shell.hosted&&(previousStep.current!==step||previousItem.current!==active)){
+      window.scrollTo(0,0);
+      root.current?.querySelector("h1")?.focus({preventScroll:true});
+    }
+    previousStep.current=step;
+    previousItem.current=active;
+  },[step,active,shell.hosted]);
   const inspectionId = useRef<string | null>(null);
 
   const loads = useRef(0);
@@ -125,7 +162,7 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
             Try again
           </button>
         </p>
-        <Link href="/labs">Back to Sites</Link>
+        <Link href={back.href}>Back to {back.label}</Link>
       </div>
     );
   }
@@ -137,16 +174,77 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
   const shown = onlyUnchecked ? week.rows.filter((row) => row.uncheckedQuantity > 0) : week.rows;
   const percent = week.progress.units ? Math.round((week.progress.checkedUnits / week.progress.units) * 100) : 0;
 
+  const stepNav=<nav className="steps" aria-label="Steps of the weekly report">
+    <ol>
+      {STEPS.map(([number, label]) => (
+        <li key={number}>
+          <button type="button" aria-current={step === number ? "step" : undefined} onClick={() => setStep(number)}>
+            <span className="step-number">{number}</span>
+            <span>{label}</span>
+          </button>
+        </li>
+      ))}
+    </ol>
+    <p className="muted">
+      Step {step} of 4. Go through the steps in any order. Each result has its own Save button. Unsaved ones are marked and kept while you move between steps.
+    </p>
+  </nav>;
+  const assessed=shell.hosted&&step===1&&assessment?week.rows.find(r=>r.item.id===assessment&&r.current&&!r.departed):undefined;
+  if(assessed&&week.inspection)return <WeeklyFinding key={assessed.item.id} item={assessed.item} site={week.lab.name} lab={labId}
+    inspection={week.inspection} editable={editable} refresh={load} close={()=>{returnTo.current=assessed.item.id;assess(undefined);}}/>;
+  const entry=editable&&shell.hosted&&step===1&&active?week.rows.find(r=>r.item.id===active&&!r.departed):undefined;
+  if(entry){
+    const available=week.rows.filter(r=>!r.departed);
+    const at=available.indexOf(entry);
+    const next=[...available.slice(at+1),...available.slice(0,at)].find(r=>r.uncheckedQuantity>0&&!r.current);
+    const focus:InspectionFocus={week,intake,step:setStep,select:id=>selectItem(current=>current===entry.item.id?id:current),next:next?.item.id,previous:available[at-1]?.item.id};
+    return <div className="af-stack" ref={root}>
+      <EquipmentEntry row={entry} focus={focus}>
+        <ul className="af-entry-list" data-testid="inspect-list">
+          <InspectRow labId={labId} key={entry.item.id} row={entry} inspection={week.inspection} weekKey={labId+":"+friday}
+            editable selected={false} onSelect={()=>{}} ensureInspection={ensureInspection} onSaved={load} focus={focus}/>
+        </ul>
+      </EquipmentEntry>
+      {entry.item.tracking==="group"&&<details><summary>All inspection steps</summary>{stepNav}</details>}
+    </div>;
+  }
+  const stepProps={labId,friday,editable,ensureInspection,goTo:setStep,onChanged:()=>void load()};
+  const form=step===2?<MaintenanceStep {...stepProps} repairs={repairs}/>:step===3?<ChecklistStep {...stepProps}/>:step===4?<PreviewStep {...stepProps}/>:null;
+  if(shell.hosted&&step!==1){
+    const sent=step===4&&week.inspection?.status==="submitted";
+    const title=sent?"Inspection submitted":step===2?"Maintenance and incidents":step===3?"Site checklist":locked?"Inspection report":"Review inspection";
+    const advice=step===2?"Only work that belongs to the reporting week appears in the saved report. Review open issues before proceeding.":
+      step===3?"Record a reason for failed or inapplicable checks. Correct issues before submitting where possible.":
+      "A submitted report saves an exact copy of these results. You can return to any earlier step before submitting.";
+    return <div className="af-wizard af-week af-review-state" data-step={step} ref={root}>
+      <FlowHeading title={title} kicker={"Inspections  /  "+week.lab.name} subtitle={sent?"Report submitted":undefined}/>
+      {!sent&&stepNav}
+      {locked&&step!==4&&<p className="notice plain">This report is locked. Open step 4 to see the submitted report.</p>}
+      <div className="af-panels">
+        <div className="af-stack">
+          {form}
+
+        </div>
+        <aside className="af-panel">
+          <Glyph name={sent?"clipboard24":"info24"}/><h2>{sent?"What happens next":"Good to know"}</h2>
+          <p>{sent?"A different authorised person reviews the report. If they request a change, the next submission creates a new revision.":advice}</p>
+          <button type="button" className="af-text af-wide" onClick={help}>Help centre</button>
+        </aside>
+      </div>
+      {sent?<details><summary>Review inspection steps</summary>{stepNav}</details>:null}
+    </div>;
+  }
   return (
-    <div className="stack-lg">
-      <nav aria-label="Breadcrumb">
-        <Link href="/labs" className="back-link">
-          <Icon name="back" size={16} /> Sites
+    <div className="stack-lg" ref={root}>
+      {!shell.hosted&&<nav aria-label="Breadcrumb">
+        <Link href={back.href} className="back-link">
+          <Icon name="back" size={16} /> {back.label}
         </Link>
-      </nav>
+      </nav>}
       <header className="page-head">
         <div>
-          <h1>Weekly inspection</h1>
+          {shell.hosted&&<p className="af-cap">{gaps("Inspections / "+week.lab.name)}</p>}
+          <h1 tabIndex={-1}>Weekly inspection</h1>
           <p className="week-identity">
             <span className="tag plain">{week.ref}</span>
             <strong>
@@ -156,10 +254,10 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
           </p>
         </div>
         <div className="actions">
-          <Link className="button small" href={`/labs/${labId}/week/${previousFriday(friday)}`}>
+          <Link className="button small" href={weekHref(previousFriday(friday))}>
             <Icon name="back" size={16} /> Previous week
           </Link>
-          <Link className="button small" href={`/labs/${labId}/week/${nextFriday(friday)}`}>
+          <Link className="button small" href={weekHref(nextFriday(friday))}>
             Next week
           </Link>
         </div>
@@ -171,26 +269,8 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
         </p>
       )}
 
-      <nav className="steps" aria-label="Steps of the weekly report">
-        <ol>
-          {STEPS.map(([number, label]) => (
-            <li key={number}>
-              <button type="button" aria-current={step === number ? "step" : undefined} onClick={() => setStep(number)}>
-                <span className="step-number">{number}</span>
-                <span>{label}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
-        <p className="muted">
-          Step {step} of 4. Go through the steps in any order. Each result has its own Save button; unsaved ones are marked and kept while you move between steps.
-        </p>
-      </nav>
-
-      {step === 2 && <MaintenanceStep labId={labId} friday={friday} editable={editable} ensureInspection={ensureInspection} goTo={setStep} onChanged={() => void load()} />}
-      {step === 3 && <ChecklistStep labId={labId} friday={friday} editable={editable} ensureInspection={ensureInspection} goTo={setStep} onChanged={() => void load()} />}
-      {step === 4 && <PreviewStep labId={labId} friday={friday} editable={editable} ensureInspection={ensureInspection} goTo={setStep} onChanged={() => void load()} />}
-
+      {stepNav}
+      {form}
       {step === 1 && (
       <>
       <section className="card progress-card" aria-labelledby="progress-title">
@@ -248,8 +328,10 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
           {shown.map((row) => (
             <InspectRow
               key={row.item.id}
+              labId={labId} assess={shell.hosted?()=>assess(row.item.id):undefined}
+              startEntry={shell.hosted?()=>selectItem(row.item.id):undefined}
               row={row}
-              weekKey={`${labId}:${friday}`}
+              weekKey={`${labId}:${friday}`} inspection={week.inspection}
               editable={editable && !row.departed}
               selected={selected.has(row.item.id)}
               onSelect={(on) => {
@@ -275,26 +357,58 @@ export function WeekScreen({ labId, friday }: { labId: string; friday: string })
   );
 }
 
-function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspection, onSaved }: { row: WeekRow; weekKey: string; editable: boolean; selected: boolean; onSelect: (on: boolean) => void; ensureInspection: () => Promise<string>; onSaved: () => Promise<void> }) {
-  const shell = useShell();
+type Split={working:string;repair:string;fault:string};
+function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSelect, ensureInspection, onSaved,focus,startEntry,assess }: { labId:string;assess?:()=>void;focus?:InspectionFocus;startEntry?:()=>void;row: WeekRow; inspection:{id:string;version:number}|null; weekKey: string; editable: boolean; selected: boolean; onSelect: (on: boolean) => void; ensureInspection: () => Promise<string>; onSaved: () => Promise<void> }) {
+  const shell = useManagement();
   const { item } = row;
   const isGroup = item.tracking === "group";
-  const start = (): Draft[] =>
-    row.current ? row.current.groups.map(toDraft) : row.previous ? row.previous.groups.map(toDraft) : [{ quantity: item.quantity, presence: "present", condition: "working", note: "" }];
+  const [moreConditions,showMore]=useState(false);
+  const out = row.checkedOut;
+  // With nothing recorded yet, units that are checked out start as On loan; the rest start as present and working.
+  const fresh = (): Draft[] =>
+    out > 0
+      ? [
+          ...(item.quantity - out > 0 ? [{ quantity: item.quantity - out, presence: "present" as const, condition: "working" as const, note: "" }] : []),
+          { quantity: Math.min(out, item.quantity), presence: "loaned" as const, condition: "not_tested" as const, note: "" },
+        ]
+      : [{ quantity: item.quantity, presence: "present", condition: "working", note: "" }];
+  // Started from an earlier result, the On loan units are brought in line with what is checked out now.
+  const start = (): Draft[] => (row.current ? row.current.groups.map(toDraft) : row.previous ? rebalanceLoans(row.previous.groups.map(toDraft), Math.min(out, item.quantity)) : fresh());
   // An open, unsaved result is kept under the week and the item, so it is still there after visiting another step or page.
   const draftKey = `observe:${weekKey}:${item.id}`;
-  const form = useKept<{ groups: Draft[]; base: number } | null>(shell.user.id, draftKey, null);
+  const form = useKept<{ groups: Draft[]; base: number; split?:Split; detailed?:boolean } | null>(shell.user.id, draftKey, null);
   const saver = useSaver(shell.user.id, draftKey);
-  const open = form.value !== null;
-  const groups = form.value?.groups ?? [];
-  const setGroups = (next: Draft[]) => form.set({ groups: next, base: form.value?.base ?? row.revision });
+  const open = focus!==undefined || (!startEntry&&form.value!==null);
+  const original=form.value?.groups??(focus?start():[]);
+  // Only present, uncomplicated groups can use the two-count editor without losing information.
+  const simple=!!focus&&isGroup&&(!out||!!form.value?.split)&&!form.value?.detailed&&
+    original.every(g=>g.presence==="present"&&(g.condition==="needs_repair"||g.condition==="working"&&!g.note))&&
+    new Set(original.map(g=>g.condition)).size===original.length;
+  const working=original.find(g=>g.condition==="working"),repair=original.find(g=>g.condition==="needs_repair");
+  const split=form.value?.split??{working:String(working?.quantity??0),repair:String(repair?.quantity??0),fault:repair?.note??""};
+  const setSplit=(change:Partial<Split>)=>form.set({groups:original,base:form.value?.base??row.revision,split:{...split,...change}});
+  const splitGroups:Draft[]=[
+    {quantity:Number(split.working),condition:"working",presence:"present",note:""},
+    {quantity:Number(split.repair),condition:"needs_repair",presence:"present",note:split.fault}
+  ];
+  const groups=simple?splitGroups.filter(g=>g.quantity>0):original;
+  const setGroups = (next: Draft[]) => form.set({ groups: next, base: form.value?.base ?? row.revision, detailed:true });
   // Closing drops what was entered, unless a save of it is unsettled: then the form stays, so nothing that may have been saved is lost sight of.
-  const close = () => void saver.discard(form);
+  const close = () => {if(saver.discard(form))focus?.select();};
   // Someone else recorded this item after this form was opened. Their result is shown above; nothing is replaced until this person chooses to.
-  const overtaken = open && form.value!.base !== row.revision;
+  const overtaken = open && !!form.value && form.value.base !== row.revision;
   const state = saver.busy ? "saving" : "idle";
   const total = groups.reduce((sum, group) => sum + group.quantity, 0);
   const over = total > item.quantity;
+  const invalidSplit=simple&&(!/^\d+$/.test(split.working)||!/^\d+$/.test(split.repair)||
+    (Number(split.repair)===0&&!!split.fault.trim()));
+  const incomplete=simple&&(invalidSplit||total!==item.quantity);
+  const advance=!!focus?.next&&!isGroup&&!overtaken&&!row.current;
+  // Warnings only: a result that disagrees with the checkouts can still be saved.
+  const presentTotal = groups.filter((group) => group.presence === "present").reduce((sum, group) => sum + group.quantity, 0);
+  const loanedTotal = groups.filter((group) => group.presence === "loaned").reduce((sum, group) => sum + group.quantity, 0);
+  const presentWarning = presentTotal > item.quantity - out && out > 0;
+  const loanedWarning = loanedTotal > out;
   const id = `inspect-${item.id}`;
 
   const patch = (index: number, change: Partial<Draft>) =>
@@ -310,21 +424,35 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (saver.busy || over) return;
+    if (saver.busy || over || incomplete) return;
     // What is being submitted. Anything changed while the save is on its way makes a newer draft, which is kept, with the form open.
     const submitted = form.raw();
     const outcome = await saver.save("inspection.observe", async () => ({ inspectionId: await ensureInspection(), itemId: item.id, expectedRevision: row.revision, groups }));
     if (outcome.ok) {
       await onSaved();
-      form.clearIf(submitted);
+      if(form.clearIf(submitted))focus?.select(advance?focus.next:undefined);
       return;
     }
     const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
     if (code === "VERSION_CONFLICT" || code === "EARLIER_SAVE") await onSaved(); // show what is saved now; the unsaved result stays in the form
   }
+  const warnings = (
+    <>
+              {presentWarning && (
+                <p className="balance-preview" role="status" data-testid="group-loan-warning-present">
+                  <Icon name="warning" /> {out === 1 ? "1 checked out. Record it as On loan, or record its return first." : `${out} checked out. Record them as On loan, or record their return first.`}
+                </p>
+              )}
+              {loanedWarning && (
+                <p className="balance-preview" role="status" data-testid="group-loan-warning-loaned">
+                  <Icon name="warning" /> {out === 0 ? "None checked out. Record the checkout, or correct this result." : `Only ${out} checked out. Record the checkout, or correct this result.`}
+                </p>
+              )}
+    </>
+  );
   return (
-    <li className="card inspect-row" data-checked={(row.uncheckedQuantity === 0 && row.overQuantity === 0) || undefined} data-item={item.tag}>
-      <div className="inspect-head">
+    <li id={"inspect-"+item.id} tabIndex={-1} className={focus?"af-current-entry":"card inspect-row"} data-checked={(row.uncheckedQuantity === 0 && row.overQuantity === 0) || undefined} data-item={item.tag}>
+      {!focus&&<div className="inspect-head">
         {editable && !row.current && row.previous?.canConfirm && (
           <input type="checkbox" className="inspect-select" checked={selected} onChange={(event) => onSelect(event.target.checked)} aria-label={`Select ${item.name} ${item.tag} to confirm unchanged`} />
         )}
@@ -334,13 +462,17 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
           <span className="muted">{[isGroup ? `${item.quantity} units` : null, item.model, item.location].filter(Boolean).join(", ")}</span>
         </div>
         {editable && (
-          <button type="button" className={row.current ? "button small" : "button primary small"} onClick={() => (open ? close() : form.set({ groups: start(), base: row.revision }))} aria-expanded={open} aria-controls={`${id}-form`} aria-label={`${row.current ? "Change the result for" : "Record"} ${item.name} ${item.tag}`}>
-            {row.current ? "Change" : "Record"}
+          <button type="button" className={row.current ? "button small" : "button primary small"} onClick={()=>{
+            if(open){close();return;}
+            if(!form.value)form.set({groups:start(),base:row.revision});
+            startEntry?.();
+          }} aria-expanded={startEntry?undefined:open} aria-controls={startEntry?undefined:`${id}-form`} aria-label={`${startEntry&&form.value?"Resume":row.current ? "Change the result for" : "Record"} ${item.name} ${item.tag}`}>
+            {startEntry&&form.value?"Resume":row.current?"Change":"Record"}
           </button>
         )}
-      </div>
+      </div>}
 
-      {row.current ? (
+      {(!focus||overtaken||row.current||row.previous)&&(row.current ? (
         <p className="inspect-result" data-testid="result">
           <GroupSummary groups={row.current.groups} total={item.quantity} />
           <span className="muted">
@@ -367,24 +499,43 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
           {row.previous ? (
             <span className="muted carried">
               Last checked {formatDate(row.previous.checkedAt)} (week ending {formatDate(row.previous.weekEnding)}): <GroupSummary groups={row.previous.groups} total={item.quantity} />
-              {row.previous.canConfirm ? ". If it is not checked before the week is submitted, this result is carried over and marked as not re-checked." : ". It does not cover every unit, so it cannot be carried over: record what is there now."}
+              {row.previous.newerAssessment
+                ? `. Assessment ${row.previous.newerAssessment.ref} on ${formatDate(row.previous.newerAssessment.at)} is newer than this result, so it cannot be confirmed unchanged. Record what you find now.`
+                : row.previous.loanChanged && (row.previous.complete ?? row.previous.canConfirm)
+                  ? ". The number checked out has changed since this result. Record what you find now."
+                  : row.previous.canConfirm
+                    ? ". If it is not checked before the week is submitted, this result is carried over and marked as not re-checked."
+                    : ". It does not cover every unit, so it cannot be carried over: record what is there now."}
             </span>
           ) : (
             <span className="muted">No earlier result.</span>
           )}
         </p>
-      )}
+      ))}
 
+      {assess&&row.current&&!row.departed&&inspection&&!open&&<button type="button" className="af-text" id={"assessment-"+item.id} onClick={assess}>Assessment and evidence</button>}
       {editable && row.current && row.current.groups.some((entry) => entry.condition !== "working" || entry.presence !== "present") && !open && (
         <p>
-          <Link href={`/inventory/${item.id}?tab=work`}>Report an issue or create work for {item.tag}</Link>
+          <Link href={shell.hosted ? `/inventory/${item.id}?lab=${labId}` : `/inventory/${item.id}?tab=work`}>Report an issue or create work for {item.tag}</Link>
         </p>
       )}
       {open && (
-        <form onSubmit={save} className="stack inset" id={`${id}-form`} noValidate>
-          {groups.map((group, index) => (
+        <form onSubmit={save} onReset={event=>{event.preventDefault();if(saver.canDiscard)close();}} className={focus?"af-observations":"stack inset"} id={`${id}-form`} noValidate>
+          {simple?<div className="af-stack">
+            <label className="ws-field">Working<input type="number" min={0} max={item.quantity} value={split.working} onChange={e=>setSplit({working:e.target.value})}/></label>
+            <label className="ws-field">Needs repair<input type="number" min={0} max={item.quantity} value={split.repair} onChange={e=>setSplit({repair:e.target.value})}/></label>
+            <label className="ws-field">Fault<input type="text" maxLength={500} value={split.fault} onChange={e=>setSplit({fault:e.target.value})}/></label>
+            {incomplete&&<p role="status" className="notice">{invalidSplit?
+              "Enter whole counts. Only add a fault for units that need repair.":
+              total+" of "+item.quantity+" units entered. Account for every unit before saving."}</p>}
+            <div className="af-review-links">
+              <button type="button" className="af-text" disabled={invalidSplit||!groups.length||state==="saving"}
+                onClick={()=>setGroups(groups)}>Record another issue</button>
+              {focus.previous&&<button type="reset" className="af-text" disabled={!saver.canDiscard}>Cancel</button>}
+            </div>
+          </div>:groups.map((group, index) => (
             <fieldset key={index} className="observe-group">
-              <legend className="label">{isGroup ? `Group ${index + 1}` : "What did you find?"}</legend>
+              <legend className={focus&&!isGroup?"visually-hidden":"label"}>{isGroup ? `Group ${index + 1}` : "What did you find?"}</legend>
               {isGroup && (
                 <div className="field">
                   <label className="label" htmlFor={`${id}-q${index}`}>
@@ -394,7 +545,7 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
                 </div>
               )}
               <fieldset className="segmented">
-                <legend className="label">Is it here?</legend>
+                <legend className="label">{focus?"Where is the equipment?":"Is it here?"}</legend>
                 {PRESENCE.map((entry) => (
                   <label key={entry.value}>
                     <input type="radio" name={`${id}-p${index}`} checked={group.presence === entry.value} onChange={() => patch(index, { presence: entry.value })} />
@@ -403,8 +554,13 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
                 ))}
               </fieldset>
               <fieldset className="segmented" disabled={group.presence === "missing"}>
-                <legend className="label">Condition</legend>
-                {CONDITION.map((entry) => (
+                <legend className="label">{focus?"How is it working?":"Condition"}
+                  {focus&&!isGroup&&group.condition!=="incomplete"&&<button type="button" className="af-text"
+                    disabled={group.presence==="missing"} aria-expanded={moreConditions} onClick={()=>showMore(!moreConditions)}>
+                    {moreConditions?"Fewer conditions":"More conditions"}
+                  </button>}
+                </legend>
+                {(focus?inspectionConditions:CONDITION).filter(entry=>!focus||isGroup||moreConditions||group.condition==="incomplete"||entry.value!=="incomplete").map((entry) => (
                   <label key={entry.value}>
                     <input type="radio" name={`${id}-c${index}`} checked={group.condition === entry.value} onChange={() => patch(index, { condition: entry.value })} />
                     <span>{entry.label}</span>
@@ -424,7 +580,7 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
               )}
             </fieldset>
           ))}
-          {isGroup && (
+          {isGroup && !simple && (
             <>
               <button
                 type="button"
@@ -445,8 +601,10 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
                   </>
                 )}
               </p>
+              {warnings}
             </>
           )}
+          {(!isGroup||simple) && warnings}
           {overtaken && (
             <p className="notice" role="alert">
               <Icon name="info" /> Someone else recorded this item after you started. Their result is shown above. Yours is not saved: save it to replace theirs, or cancel.
@@ -454,12 +612,15 @@ function InspectRow({ row, weekKey, editable, selected, onSelect, ensureInspecti
           )}
           {saver.problem}
           <div className="actions">
-            <button type="submit" className="button primary" disabled={state === "saving" || over}>
-              {state === "saving" ? "Saving…" : overtaken ? "Replace with my result" : "Save result"}
+            <button type="submit" className="button primary" disabled={state === "saving" || over || incomplete}>
+              {state === "saving" ? "Saving…" : overtaken ? "Replace with my result" : simple?"Save "+item.quantity+(item.quantity===1?" result":" results"):advance?"Save and check next":"Save result"}
             </button>
-            <button type="button" className="button quiet" onClick={close} disabled={!saver.canDiscard}>
+            {focus?.intake&&!isGroup&&<a className="button" href={"/maintenance?lab="+labId+"&item="+item.id+"&issue=1"}
+              target="_blank" rel="noopener" title="Review existing work or report an issue in a new tab">View issue</a>}
+            {(!focus||isGroup&&(!simple||!focus.previous))&&<button type="button" className="button quiet" onClick={close} disabled={!saver.canDiscard}>
               Cancel
-            </button>
+            </button>}
+            {focus?.previous&&<button type="button" className="button" onClick={()=>focus.select(focus.previous)} disabled={state==="saving"}>Previous item</button>}
           </div>
         </form>
       )}

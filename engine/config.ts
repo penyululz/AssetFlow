@@ -12,13 +12,19 @@
  *   backups   backups made without choosing a place
  *   logs      logs
  *
- * Passwords are generated on the computer, never shown, and stored encrypted by Windows (DPAPI).
+ * Credentials use Windows DPAPI or private files owned by the Linux service account.
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
+import { programFile } from "./platform";
 import path from "node:path";
 
+type External = {kind:"external"; host:"db"|"127.0.0.1"; port:number};
+export function serverAddress(config:Settings) {
+  return config.server ? {host:config.server.host,port:config.server.port} : {host:"127.0.0.1",port:config.ports.database};
+}
 export type Settings = {
+  server?:External;
   /** A short random label for this data folder. */
   id: string;
   /** The two ports the engine uses, on this computer only (127.0.0.1): its database and the application. */
@@ -30,24 +36,33 @@ export type Settings = {
 export const DEFAULT_PORTS = { database: 54329, app: 3100 };
 
 /** The data folder: AM_DATA_DIR if set (tests), otherwise %LOCALAPPDATA%\AssetManagement, in the person's own profile. */
+/** Where the standalone desktop keeps its data. Shared workspaces never use it (engine/host.ts). */
+export const standaloneDataDir = () => path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "AssetManagement");
 export const dataDir = () => process.env.AM_DATA_DIR ?? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "AssetManagement");
 /** The installation folder: AM_INSTALL_DIR if set, otherwise the folder above this file's own. */
 export const installDir = () => process.env.AM_INSTALL_DIR ?? path.resolve(import.meta.dirname, "..");
 
 export function paths(root = dataDir()) {
+  // Explicit rehearsal folders must never share the active service configuration.
+  const override = process.env.AM_CONFIG_DIR;
+  const active = process.env.AM_DATA_DIR && path.relative(dataDir(), root) === "";
+  if (active && override && !path.isAbsolute(override)) throw new Error("AM_CONFIG_DIR must be absolute.");
+  const media = active && process.env.AM_HOST_FILES;
+  if (media && !path.isAbsolute(media)) throw Error("AM_HOST_FILES must be absolute.");
+  const configDir = active && override ? path.resolve(override) : path.join(root, "config");
   return {
     root,
     secretsDir: path.join(root, "secrets"),
     adminSecrets: path.join(root, "secrets", "admin.bin"),
-    configDir: path.join(root, "config"),
-    config: path.join(root, "config", "settings.json"),
-    appSecrets: path.join(root, "config", "app.bin"),
+    configDir,
+    config: path.join(configDir, "settings.json"),
+    appSecrets: path.join(configDir, "app.bin"),
     stateDir: path.join(root, "state"),
     lock: path.join(root, "secrets", "maintenance.lock"),
     // Exists only while a database cluster is being created: holds the one-time password file initdb reads.
     bootstrapDir: path.join(root, "bootstrap"),
     pgdata: path.join(root, "pgdata"),
-    files: path.join(root, "files"),
+    files: path.join(media || root, "files"),
     backups: path.join(root, "backups"),
     logs: path.join(root, "logs"),
   };
@@ -58,8 +73,11 @@ export function programs(root = installDir()) {
   // AM_TOOLS_DIR is for development copies of the project that share one set of tools (the snapshot used for verification).
   const tools = process.env.AM_TOOLS_DIR ?? (existsSync(path.join(root, "runtime")) ? path.join(root, "runtime") : path.join(root, ".tools"));
   return {
-    node: path.join(tools, "node", "node.exe"),
+    node: programFile(path.join(tools, "node"), "node"),
     pgBin: path.join(tools, "pgsql", "bin"),
+    // Secure sharing (3.4 Stage 6). Included only when the build was given reviewed copies (packaging/gateway-programs.json).
+    caddy: programFile(path.join(tools, "caddy"), "caddy"),
+    cloudflared: programFile(path.join(tools, "cloudflared"), "cloudflared"),
     next: path.join(root, "node_modules", "next", "dist", "bin", "next"),
     migrations: path.join(root, "drizzle"),
     /** The built engine. It exists only after `npm run build:engine`. */
@@ -79,8 +97,11 @@ export function validateSettings(value: unknown): Settings {
   for (const key of ["database", "app"]) if (!isPort(ports[key])) problems.push(`ports.${key}`);
   if (ports.database === ports.app) problems.push("ports (the two are the same)");
   if (typeof source.database !== "string" || !/^[a-z][a-z0-9_]{0,50}$/.test(source.database)) problems.push("database");
+  const server=source.server as Partial<External>|undefined;
+  if(server!==undefined && (!server || server.kind!=="external" ||
+    (server.host!=="127.0.0.1" && server.host!=="db") || !isPort(server.port))) problems.push("server");
   if (problems.length) throw new Error(`The settings file is not usable (${problems.join(", ")}). Restore it from a backup of the data folder, or start with a new data folder.`);
-  return { id: source.id as string, ports: { database: ports.database as number, app: ports.app as number }, database: source.database as string };
+  return { ...(server?{server:{kind:"external" as const,host:server.host!,port:server.port!}}:{}), id: source.id as string, ports: { database: ports.database as number, app: ports.app as number }, database: source.database as string };
 }
 
 export function readSettings(root = dataDir()): Settings | null {

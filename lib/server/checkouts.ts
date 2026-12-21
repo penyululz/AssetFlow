@@ -1,6 +1,6 @@
+import { labIn, type LabScope } from "./labs";
 import { sql, type SQL } from "drizzle-orm";
 import { todayIn } from "@/lib/domain/weeks";
-import { visibleLabs, seesAllSites } from "./access";
 import type { Actor } from "./auth";
 import { rows, type Tx } from "./db";
 import { conflict } from "./errors";
@@ -22,6 +22,9 @@ export type Checkout = {
   /** The recipient's name as it was at handover. */
   recipient: string;
   purpose: string | null;
+  /** Why it was handed out in a doubtful condition; null when none was given. */
+  conditionReason: string | null;
+  included: string | null;
   dueDate: string | null;
   /** Still out after its due date, judged today. */
   overdue: boolean;
@@ -53,33 +56,37 @@ export type CheckoutRequest = {
   requesterId: string;
   purpose: string | null;
   neededBy: string | null;
-  status: "pending" | "partly_fulfilled" | "fulfilled" | "cancelled";
+  /** The dates asked for, and the dates staff set aside (inclusive). */
+  wantedFrom: string | null;
+  wantedUntil: string | null;
+  reservedFrom: string | null;
+  reservedUntil: string | null;
+  status: "pending" | "reserved" | "partly_fulfilled" | "fulfilled" | "cancelled";
   closeNote: string | null;
+  /** Every change of state, oldest first. */
+  history: { from: string | null; to: string; actor: string; note: string | null; reservedFrom: string | null; reservedUntil: string | null; at: string }[];
   version: number;
   createdAt: string;
 };
 
-/** Labs whose records a person may see; null means every lab. */
-async function labScope(tx: Tx, actor: Actor): Promise<SQL | null> {
-  if (seesAllSites(actor)) return null;
-  const labs = (await visibleLabs(tx, actor)).map((lab) => lab.id);
-  return labs.length ? sql`i.lab_id in ${uuids(labs)}` : sql`false`;
-}
+export type CheckoutQuery = {
+  labId?: string; itemId?: string; status?: "active" | "returned"; ids?: string[]; awaitingMe?: boolean; after?: string; limit?: number;
+  /** Only checkouts at these sites (3.4 Stage 2). */
+  labs?: LabScope;
+  /** Only handovers waiting for this person to confirm them. */
+  recipientUserId?: string;
+};
 
-export type CheckoutQuery = { labId?: string; itemId?: string; status?: "active" | "returned"; ids?: string[]; awaitingMe?: boolean; after?: string; limit?: number };
-
-/**
- * Checkouts a person may see: those of items in their labs, and those handed to them (so they can accept
- * or decline one from a lab they are not assigned to). Active first, then newest. No row limit unless asked.
- */
+/** Checkouts, active first, then newest. No row limit unless asked. */
 export async function listCheckouts(tx: Tx, actor: Actor, query: CheckoutQuery): Promise<Checkout[]> {
-  const labs = await labScope(tx, actor);
-  const filters: SQL[] = [labs ? sql`(${labs} or c.recipient_user_id = ${actor.id})` : sql`true`];
+  const filters: SQL[] = [sql`true`];
   if (query.labId) filters.push(sql`i.lab_id = ${query.labId}`);
   if (query.itemId) filters.push(sql`c.item_id = ${query.itemId}`);
   if (query.status) filters.push(sql`c.status = ${query.status}`);
   if (query.ids) filters.push(query.ids.length ? sql`c.id in ${uuids(query.ids)}` : sql`false`);
-  if (query.awaitingMe) filters.push(sql`c.recipient_user_id = ${actor.id} and c.status = 'active' and c.acceptance = 'pending'`);
+  if (query.awaitingMe) filters.push(sql`c.status = 'active' and c.acceptance = 'pending'`);
+  if (query.labs) filters.push(labIn(sql`i.lab_id`, query.labs));
+  if (query.recipientUserId) filters.push(sql`c.recipient_user_id = ${query.recipientUserId}`);
   const after = /^([01])\|(\d{1,9})$/.exec(query.after ?? "");
   if (after) filters.push(sql`((c.status = 'returned')::int, -c.number) > (${Number(after[1])}, ${-Number(after[2])})`);
   const limit = query.limit ? sql`limit ${Math.min(Math.max(query.limit, 1), 501)}` : sql``;
@@ -88,7 +95,7 @@ export async function listCheckouts(tx: Tx, actor: Actor, query: CheckoutQuery):
     await tx.execute(sql`
       select c.id, 'CO-' || lpad(c.number::text, greatest(5, length(c.number::text)), '0') as ref, c.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
         c.quantity, c.returned_quantity as "returnedQuantity", c.recipient_kind as "recipientKind", c.recipient_user_id as "recipientUserId",
-        c.recipient_name as recipient, c.purpose, to_char(c.due_date, 'YYYY-MM-DD') as "dueDate", ${iso("c.checked_out_at")} as "checkedOutAt",
+        c.recipient_name as recipient, c.purpose, c.included, c.condition_reason as "conditionReason", to_char(c.due_date, 'YYYY-MM-DD') as "dueDate", ${iso("c.checked_out_at")} as "checkedOutAt",
         u.name as "checkedOutBy", c.status, ${iso("c.closed_at")} as "closedAt",
         case when r.id is null then null else 'RQ-' || lpad(r.number::text, greatest(5, length(r.number::text)), '0') end as "requestRef",
         c.acceptance, ${iso("c.acceptance_at")} as "acceptanceAt", c.acceptance_note as "acceptanceNote", c.version,
@@ -111,22 +118,36 @@ export async function listCheckouts(tx: Tx, actor: Actor, query: CheckoutQuery):
   }));
 }
 
-/** Requests a person may see: those for items in their labs, and their own. Open ones first, oldest first. */
-export async function listRequests(tx: Tx, actor: Actor, query: { labId?: string; itemId?: string; open?: boolean; ids?: string[] }): Promise<CheckoutRequest[]> {
-  const labs = await labScope(tx, actor);
-  const filters: SQL[] = [labs ? sql`(${labs} or r.requester_id = ${actor.id})` : sql`true`];
+/** Requests for equipment. Open ones first, oldest first. */
+export async function listRequests(
+  tx: Tx, actor: Actor, query: { labId?: string; itemId?: string; open?: boolean; ids?: string[]; labs?: LabScope; requesterId?: string },
+): Promise<CheckoutRequest[]> {
+  const filters: SQL[] = [sql`true`];
+  if (query.labs) filters.push(labIn(sql`i.lab_id`, query.labs));
+  if (query.requesterId) filters.push(sql`r.requester_id = ${query.requesterId}`);
   if (query.labId) filters.push(sql`i.lab_id = ${query.labId}`);
   if (query.itemId) filters.push(sql`r.item_id = ${query.itemId}`);
-  if (query.open) filters.push(sql`r.status in ('pending', 'partly_fulfilled')`);
+  if (query.open) filters.push(sql`r.status in ('pending', 'reserved', 'partly_fulfilled')`);
   if (query.ids) filters.push(query.ids.length ? sql`r.id in ${uuids(query.ids)}` : sql`false`);
-  return rows<Omit<CheckoutRequest, "outstanding">>(
+  const found = rows<Omit<CheckoutRequest, "outstanding" | "history">>(
     await tx.execute(sql`
       select r.id, 'RQ-' || lpad(r.number::text, greatest(5, length(r.number::text)), '0') as ref, r.item_id as "itemId", i.tag, n.name as "itemName", i.lab_id as "labId",
         r.quantity, r.fulfilled_quantity as "fulfilledQuantity", u.name as requester, r.requester_id as "requesterId", r.purpose,
-        to_char(r.needed_by, 'YYYY-MM-DD') as "neededBy", r.status, r.close_note as "closeNote", r.version, ${iso("r.created_at")} as "createdAt"
+        to_char(r.needed_by, 'YYYY-MM-DD') as "neededBy", to_char(r.wanted_from, 'YYYY-MM-DD') as "wantedFrom", to_char(r.wanted_until, 'YYYY-MM-DD') as "wantedUntil",
+        to_char(r.reserved_from, 'YYYY-MM-DD') as "reservedFrom", to_char(r.reserved_until, 'YYYY-MM-DD') as "reservedUntil", r.status, r.close_note as "closeNote", r.version, ${iso("r.created_at")} as "createdAt"
       from checkout_requests r join items i on i.id = r.item_id join item_names n on n.id = i.name_id join users u on u.id = r.requester_id
-      where ${sql.join(filters, sql` and `)} order by (r.status not in ('pending', 'partly_fulfilled')), r.number ${query.open ? sql`` : sql`limit 300`}`),
-  ).map((entry) => ({ ...entry, outstanding: entry.quantity - entry.fulfilledQuantity }));
+      where ${sql.join(filters, sql` and `)} order by (r.status not in ('pending', 'reserved', 'partly_fulfilled')), r.number ${query.open ? sql`` : sql`limit 300`}`),
+  );
+  if (!found.length) return [];
+  const steps = rows<CheckoutRequest["history"][number] & { requestId: string }>(await tx.execute(sql`
+    select e.request_id as "requestId", e.from_status as from, e.to_status as to, u.name as actor, e.note,
+      to_char(e.reserved_from, 'YYYY-MM-DD') as "reservedFrom", to_char(e.reserved_until, 'YYYY-MM-DD') as "reservedUntil", ${iso("e.at")} as at
+    from checkout_request_events e join users u on u.id = e.actor_id where e.request_id in ${uuids(found.map((entry) => entry.id))} order by e.id`));
+  return found.map((entry) => ({
+    ...entry,
+    outstanding: entry.quantity - entry.fulfilledQuantity,
+    history: steps.filter((step) => step.requestId === entry.id).map(({ requestId: _requestId, ...step }) => step),
+  }));
 }
 
 /** Units of an item that are in someone's hands right now. Call with the item row locked. */

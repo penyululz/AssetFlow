@@ -6,6 +6,7 @@ import { clearDraft, getDraft, setDraft } from "@/lib/client/drafts";
 import { useEscape } from "@/lib/client/useEscape";
 import type { ItemDetail, ItemRow } from "@/lib/client/types";
 import { useShell } from "./AppShell";
+import { usePeople } from "./PeopleScreen";
 import { ErrorSummary, fieldLinks } from "./ErrorSummary";
 import { Icon } from "./Icon";
 import { OptionalFields, PlacementFields, Stepper, type DetailValues } from "./ItemFields";
@@ -24,8 +25,8 @@ const STATE_TEXT: Record<SaveState, string> = {
 };
 
 const FIELD_LABELS: Record<string, string> = {
-  name: "Item name", quantity: "Quantity", tag: "Tag", location: "Spot", model: "Model", serial: "Serial number",
-  purchaseDate: "Purchase date", notes: "Notes", teachingUse: "Teaching use", coreRole: "Core-system role", ipAddress: "IP address", anydeskId: "AnyDesk ID",
+  name: "Item name", quantity: "Quantity", tag: "Tag", location: "Spot", brand: "Brand", model: "Model", serial: "Serial number", assetNumber: "Asset number", personId: "Person in charge",
+  purchaseDate: "Purchase date", notes: "Notes", teachingUse: "Used for", coreRole: "Main role", ipAddress: "IP address", anydeskId: "AnyDesk ID",
 };
 
 const toValues = (detail: ItemDetail): Values => ({
@@ -33,8 +34,10 @@ const toValues = (detail: ItemDetail): Values => ({
   quantity: detail.quantity,
   tag: detail.tag,
   location: detail.location ?? "",
+  brand: detail.brand ?? "",
   model: detail.model ?? "",
   serial: detail.serial ?? "",
+  assetNumber: detail.assetNumber ?? "",
   purchaseDate: detail.purchaseDate ?? "",
   notes: detail.notes ?? "",
   teachingUse: detail.teachingUse ?? "",
@@ -45,11 +48,13 @@ const toValues = (detail: ItemDetail): Values => ({
   productTypeId: detail.productTypeId ?? "",
   custom: detail.custom ?? {},
   placeId: detail.place?.id ?? (detail.wholeSite ? WHOLE_SITE : ""),
+  personId: detail.person?.id ?? "",
 });
 
 /** Side panel for editing one item. A stale save is never applied silently: the two versions are shown side by side. */
 export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; onClose: () => void; onSaved: (item: ItemRow) => void }) {
   const shell = useShell();
+  const { people } = usePeople(true);
   const uid = useId();
   const fieldId = (path: string) => `${uid}-${path}`;
   const draftKey = `edit-item:${itemId}`;
@@ -79,7 +84,8 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
         // A kept draft is saved against the version it was started from. If the item changed while the
         // panel was closed, the save is refused as a conflict and both versions are shown, never overwritten.
         setVersion(kept ? kept.baseVersion : loaded.version);
-        setValues(kept ? kept.values : toValues(loaded));
+        // A draft kept before brand, asset number and person in charge existed lacks them: they start from what is saved.
+        setValues(kept ? { ...toValues(loaded), ...kept.values } : toValues(loaded));
         setState(kept ? "unsaved" : "clean");
         requestAnimationFrame(() => document.getElementById(fieldId("name"))?.focus());
       })
@@ -155,8 +161,10 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
   const differences =
     latest && values
       ? Object.keys(FIELD_LABELS).flatMap((key) => {
-          const theirs = String(toValues(latest)[key as keyof Values] ?? "");
-          const mine = String(values[key as keyof Values] ?? "");
+          // A person is shown by name, not by the ID that is stored.
+          const show = (source: Values, person: ItemDetail["person"]) => (key === "personId" ? (person?.name ?? people?.find((entry) => entry.id === source.personId)?.name ?? "") : String(source[key as keyof Values] ?? ""));
+          const theirs = show(toValues(latest), latest.person);
+          const mine = show(values, detail?.person?.id === values.personId ? detail.person : null);
           return theirs === mine ? [] : [{ key, label: FIELD_LABELS[key]!, theirs, mine }];
         })
       : [];
@@ -223,6 +231,7 @@ export function ItemEditPanel({ itemId, onClose, onSaved }: { itemId: string; on
               kind={detail.kind}
               name={values.name}
               tagHint="Changing a tag does not free the old one for reuse."
+              currentPerson={detail.person}
             />
           </div>
           <footer className="panel-foot">

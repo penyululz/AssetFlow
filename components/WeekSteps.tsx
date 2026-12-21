@@ -9,14 +9,16 @@ import type { ChecklistAnswer, RefOption, RevisionMeta, WeekReport, WorkOrder } 
 import { COMPLETED, TRANSITIONS } from "@/lib/client/work-status";
 import { todayIn } from "@/lib/domain/weeks";
 import { StepForm } from "./ActionsScreen";
-import { useShell } from "./AppShell";
+import { useManagement } from "./AppShell";
 import { Icon } from "./Icon";
+import {Glyph} from "./FlowUI";
 import { ReportView } from "./ReportsScreen";
 
 type Loaded = { report: WeekReport; revisions: RevisionMeta[] };
 export type StepProps = { labId: string; friday: string; editable: boolean; ensureInspection: () => Promise<string>; goTo: (step: 1 | 2 | 3 | 4) => void; onChanged: () => void };
 
 const failureText = saveFailureText;
+const units=(n:number)=>n+(n===1?" unit":" units");
 const ACTIVITY: Record<string, string> = {
   issue_raised: "Issue reported", issue_partly_resolved: "Issue partly resolved", issue_resolved: "Issue resolved", issue_reopened: "Issue reopened",
   work_created: "Work order created", work_progress: "Work order updated", work_completed: "Work completed", work_cancelled: "Work cancelled", work_reopened: "Work reopened",
@@ -61,15 +63,16 @@ function Loading({ error, retry }: { error: string | null; retry: () => void }) 
  * weekly report without going to Issues and work orders. The report itself lists them as they were at the
  * end of the week. The list comes 100 at a time, like the Actions screen: beyond that, use Actions.
  */
-function useLiveOrders(labId: string) {
+function useLiveOrders(labId: string, hosted:boolean, repairs:boolean) {
   const [orders, setOrders] = useState<WorkOrder[] | null>(null);
   const [statuses, setStatuses] = useState<RefOption[]>([]);
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
+    if(hosted&&!repairs)return;
     try {
       const [found, options] = await Promise.all([
         read<{ workOrders: WorkOrder[] }>(`/api/workorders?lab=${labId}&open=1`),
-        read<{ options: RefOption[] }>("/api/reference?field=work_status"),
+        hosted?{options:[]}:read<{ options: RefOption[] }>("/api/reference?field=work_status"),
       ]);
       setOrders(found.workOrders);
       setStatuses(options.options);
@@ -77,26 +80,31 @@ function useLiveOrders(labId: string) {
     } catch {
       setFailed(true);
     }
-  }, [labId]);
+  }, [labId,hosted,repairs]);
   useEffect(() => void load(), [load]);
   const labelOf = (key: string) => statuses.find((option) => option.seedKey === key)?.label ?? key;
   return { orders, failed, load, labelOf };
 }
 
 /** Step 2: what is open in this lab, and an explicit "nothing to report" when there is nothing. */
-export function MaintenanceStep({ labId, friday, editable, ensureInspection, goTo, onChanged }: StepProps) {
-  const shell = useShell();
+export function MaintenanceStep({ labId, friday, editable, ensureInspection, goTo, onChanged, repairs=false }: StepProps&{repairs?:boolean}) {
+  const shell = useManagement();
   const { data, error, load } = useReport(labId, friday);
-  const live = useLiveOrders(labId);
+  const live = useLiveOrders(labId,!!shell.hosted,repairs);
   const [busy, setBusy] = useState(false);
   const [changing, setChanging] = useState<{ id: string; to: string } | null>(null);
   if (!data) return <Loading error={error} retry={load} />;
-  const canWrite = shell.summary.canAddItems;
+  // Hosted, work orders move on in the repair workspace, which checks repair access; here they are only listed.
+  const canWrite = shell.summary.canAddItems && !shell.hosted;
   const weekOver = friday < todayIn();
   const { report } = data;
   const activity = report.activity ?? [];
   // Work finished or an issue resolved during the week is still something that happened this week.
   const nothingOpen = report.issues.length === 0 && report.workOrders.length === 0 && activity.length === 0;
+
+  const issue=report.issues[0];
+  const order=report.workOrders.find(o=>o.tag===issue?.tag)??report.workOrders[0];
+  const repair=live.orders?.find(o=>o.ref===order?.ref&&(!issue||o.tag===issue.tag));
 
   async function declare(noIncidents: boolean) {
     setBusy(true);
@@ -113,7 +121,30 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
 
   return (
     <div className="stack-lg">
-      <section className="card stack" aria-labelledby="step2-title">
+      {shell.hosted?<section className="af-panel" aria-labelledby="step2-title">
+        <h2 id="step2-title">Review maintenance</h2>
+        <dl>
+          <div><dt>Site</dt><dd>{report.lab.name}</dd></div>
+          <div><dt>Open issues</dt><dd>{report.issues.length}</dd></div>
+          <div><dt>Work orders</dt><dd>{report.workOrders.length}{order&&report.workOrders.length===1?" "+order.status:""}</dd></div>
+        </dl>
+        {nothingOpen?<label className="af-choice">
+          <input type="checkbox" checked={report.noIncidentsDeclared} disabled={!editable||busy} onChange={event=>void declare(event.target.checked)}/>
+          I confirm there was no maintenance and no incident to report this week
+        </label>:<div className="af-advice" role="status"><Glyph name="info"/>
+          <span><strong>{issue?issue.tag+" needs attention":order?order.ref+" · "+order.status:"Activity this week"}</strong>
+            {issue?.summary??order?.title??activity[0]?.text}
+            {repair&&issue&&" · "+repair.ref+" · "+repair.status}
+          </span>
+        </div>}
+        {repairs&&<a className="af-text" aria-label={repair?"Open repair record · "+repair.ref+" · "+repair.tag:undefined} href={repair?"/maintenance/"+repair.id+"?lab="+labId:"/maintenance?lab="+labId}>
+          {repair?"Open repair record":"Open repairs"}
+        </a>}
+        <div className="ws-row">
+          <button type="button" className="af-primary" disabled={busy} onClick={()=>goTo(3)}>Continue to checklist</button>
+          <button type="button" className="button" disabled={busy} onClick={()=>goTo(1)}>Back</button>
+        </div>
+      </section>:<section className="card stack" aria-labelledby="step2-title">
         <h2 id="step2-title">Maintenance and incidents</h2>
         <p className="muted">
           Problems and work in this site as of the week ending {formatDate(friday)}. Issues stay here, with their original date, until resolved.
@@ -137,7 +168,7 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
             Report a new issue from an item in step 1
           </button>
         </div>
-      </section>
+      </section>}
       {activity.length > 0 && (
         <section className="card stack" aria-labelledby="step2-activity">
           <h3 id="step2-activity">During this week</h3>
@@ -239,25 +270,85 @@ export function MaintenanceStep({ labId, friday, editable, ensureInspection, goT
   );
 }
 
+type InspectionNote = {note:string; base:number};
+const noteKey=(labId:string,friday:string)=>"inspection-notes:"+labId+":"+friday;
+
+function InspectionNotes({report,labId,friday,editable,ensureInspection,goTo,onChanged,reload}:StepProps&{
+  report:WeekReport;reload:()=>Promise<void>;
+}){
+  const shell=useManagement();
+  const version=report.notesVersion??0;
+  const key=noteKey(labId,friday);
+  const draft=useKept<InspectionNote>(shell.user.id,key,{note:report.inspectionNotes??"",base:version});
+  const saver=useSaver(shell.user.id,key);
+  const conflict=draft.dirty&&draft.value.base!==version;
+  const busy=saver.busy;
+  async function saveNotes(advance:boolean){
+    if(busy)return;
+    if(editable&&draft.dirty){
+      if(conflict&&advance)return;
+      const submitted=draft.raw();
+      const result=await (saver.retry()??saver.save("inspection.notes",async()=>({
+        inspectionId:await ensureInspection(),note:draft.value.note,expectedVersion:version
+      })));
+      await reload();
+      if(!result.ok)return;
+      onChanged();
+      if(!draft.clearIf(submitted))return;
+    }
+    if(advance)goTo(4);
+  }
+  return <>
+    <label className="ws-field">Inspection notes
+      <input type="text" maxLength={500} value={editable?draft.value.note:report.inspectionNotes??""}
+        disabled={!editable||busy||saver.state!=="idle"}
+        onChange={event=>draft.set({...draft.value,note:event.target.value})}/>
+    </label>
+    {editable&&draft.dirty&&<>
+      {conflict&&<p role="alert">Saved notes: {report.inspectionNotes||"None"}</p>}
+      {saver.problem}
+      <div className="ws-row">
+        <button className="button" type="button" disabled={busy||saver.state==="earlier"} onClick={()=>void saveNotes(false)}>
+          {saver.state==="unknown"?"Retry save":conflict?"Replace saved notes":"Save notes"}
+        </button>
+        <button className="button" type="button" disabled={!saver.canDiscard} onClick={()=>saver.discard(draft)}>Discard my change</button>
+      </div>
+    </>}
+    <button type="button" className="af-text" disabled={busy} onClick={()=>goTo(2)}>Review open issues</button>
+    <div className="ws-row">
+      <button type="button" className="af-primary" disabled={busy||(editable&&conflict)} onClick={()=>void saveNotes(true)}>Review inspection</button>
+      <button type="button" className="button" disabled={busy} onClick={()=>goTo(2)}>Back</button>
+    </div>
+  </>;
+}
+
 /** Step 3: the lab's checklist for this week. Each answer is saved on its own. */
-export function ChecklistStep({ labId, friday, editable, ensureInspection, onChanged }: StepProps) {
+export function ChecklistStep(props: StepProps) {
+  const { labId, friday, editable, ensureInspection, onChanged }=props;
   const { data, error, load } = useReport(labId, friday);
+  const shell=useManagement();
   const [replaced, setReplaced] = useState(false);
   if (!data) return <Loading error={error} retry={load} />;
   const checklist = data.report.checklist;
+  const notes=shell.hosted&&<InspectionNotes {...props} report={data.report} reload={load}/>;
   if (!checklist) {
+    if(shell.hosted)return <section className="af-panel">
+      <h2>Complete the site checklist</h2>
+      <p className="muted">This site has no checklist. You can still record inspection notes.</p>
+      {notes}
+    </section>;
     return (
       <section className="card stack">
         <h2>Checklists</h2>
-        <p className="muted">This site has no checklist. An administrator can add one under Checklists.</p>
+        <p className="muted">This site has no checklist. Add one under Checklists.</p>
       </section>
     );
   }
   const answered = checklist.items.filter((item) => item.result !== null).length;
   return (
-    <section className="card stack" aria-labelledby="step3-title">
-      <h2 id="step3-title">Checklists</h2>
-      <p className="muted" data-testid="checklist-progress">
+    <section className={shell.hosted?"af-panel af-site-checks":"card stack"} aria-labelledby="step3-title">
+      <h2 id="step3-title">{shell.hosted?"Complete the site checklist":"Checklists"}</h2>
+      <p className={shell.hosted?"visually-hidden":"muted"} data-testid="checklist-progress" aria-live="polite">
         {checklist.name}, version {checklist.version}. {answered} of {checklist.items.length} answered.
       </p>
       {replaced && (
@@ -286,6 +377,7 @@ export function ChecklistStep({ labId, friday, editable, ensureInspection, onCha
           />
         ))}
       </ul>
+      {notes}
     </section>
   );
 }
@@ -294,7 +386,9 @@ const RESULT_LABEL = { pass: "Pass", fail: "Fail", na: "Not applicable" } as con
 type AnswerDraft = { result: ChecklistAnswer["result"]; note: string; base: number };
 
 function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSaved, onReplaced }: { item: ChecklistAnswer; templateId: string; draftKey: string; editable: boolean; ensureInspection: () => Promise<string>; onSaved: () => Promise<void>; onReplaced: () => Promise<void> }) {
-  const shell = useShell();
+  const shell = useManagement();
+  const [expanded,expand]=useState(false);
+  const toggle=useRef<HTMLButtonElement>(null);
   const version = item.version ?? 0;
   // Unsaved answers are kept under the week, the checklist version and the question, so moving to another step and back does not lose them.
   const form = useKept<AnswerDraft>(shell.user.id, draftKey, { result: item.result, note: item.note ?? "", base: version });
@@ -315,7 +409,10 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
     if (outcome.ok) {
       // Reload first, then drop the draft, so the saved answer is on screen the whole time.
       await onSaved();
-      form.clearIf(submitted);
+      if(form.clearIf(submitted)&&shell.hosted){
+        expand(false);
+        toggle.current?.focus({preventScroll:true});
+      }
       return;
     }
     const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
@@ -327,9 +424,18 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
     }
   }
 
+  const open=!shell.hosted||expanded||dirty||!!saver.error;
   return (
     <li>
-      <form
+      {shell.hosted&&<button ref={toggle} type="button" className="af-answer" aria-expanded={open} aria-controls={id}
+        disabled={saver.busy||dirty} data-result={item.result??"unanswered"} onClick={()=>expand(!open)}>
+        <span className="af-result-icon">{item.result==="pass"?<Glyph name="check16"/>:item.result==="fail"?"!":item.result==="na"?"–":null}</span>
+        <span className="af-copy"><strong>{item.text}{!item.required&&" (optional)"}</strong>
+          <small>{item.result==="pass"&&item.note?<><span className="visually-hidden">Pass · </span>{item.note}</>:
+            item.result?RESULT_LABEL[item.result]+(item.note?" · "+item.note:""):"Not answered"}</small>
+        </span>
+      </button>}
+      <form id={id} hidden={!open}
         className="stack"
         noValidate
         onSubmit={(event) => {
@@ -337,7 +443,7 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
           void save();
         }}
       >
-        <fieldset className="segmented" disabled={!editable}>
+        <fieldset className="segmented" disabled={!editable||saver.busy}>
           <legend className="label">
             {item.text} {!item.required && <span className="muted">(optional)</span>}
           </legend>
@@ -346,17 +452,21 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
               <input
                 type="radio"
                 name={id}
-                checked={result === value}
+                value={value} checked={result === value}
                 onChange={() => {
-                  change({ result: value });
+                  const nextNote=shell.hosted&&result!==value?"":note;
+                  change({ result: value, note: nextNote });
                   // A pass needs nothing else, so it is saved at once. Fail and Not applicable wait for the note.
-                  if (value === "pass") void save("pass");
+                  if (value === "pass"&&!overtaken) void save("pass",nextNote);
                 }}
               />
               <span>{RESULT_LABEL[value]}</span>
             </label>
           ))}
         </fieldset>
+        {shell.hosted&&result==="pass"&&<label className="ws-field">Check note (optional)
+          <input maxLength={500} type="text" value={note} disabled={!editable||saver.busy} onChange={event=>change({note:event.target.value})}/>
+        </label>}
         {(result === "fail" || result === "na") && (
           <div className="field">
             <label className="label" htmlFor={`${id}-note`}>
@@ -408,9 +518,10 @@ const STEP_NAME = { 1: "Inspect", 2: "Maintenance and incidents", 3: "Checklists
 
 /** Step 4: the report as it would be submitted, everything still missing, and the Submit button. */
 export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, onChanged }: StepProps) {
-  const shell = useShell();
+  const shell = useManagement();
   const { data, error, load } = useReport(labId, friday);
   const submitKey = `submit:${labId}:${friday}`;
+  const pendingNotes=useKept<InspectionNote|null>(shell.user.id,noteKey(labId,friday),null).dirty;
   // What was sent is kept until the host has answered, so a retry is the same request and cannot be turned into a different one.
   const sent = useKept<{ inspectionId: string; expectedVersion: number; previewToken: string } | null>(shell.user.id, submitKey, null);
   const saver = useSaver(shell.user.id, submitKey);
@@ -423,7 +534,7 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy||pendingNotes) return;
     setNotice(null);
     let payload = sent.value;
     if (!payload) {
@@ -444,7 +555,7 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
     const outcome = await saver.save("inspection.submit", payload);
     if (outcome.ok) {
       sent.clear();
-      shell.toast({ message: `Submitted ${report.ref} for review.` });
+      if(!shell.hosted)shell.toast({ message: `Submitted ${report.ref} for review.` });
     } else if (definitelyRejected(outcome.failure) || (outcome.failure instanceof ApiError && outcome.failure.code === "EARLIER_SAVE")) {
       sent.clear(); // the host refused it, so the next attempt is a new request for the report as it is then
       const code = outcome.failure instanceof ApiError ? outcome.failure.code : "";
@@ -452,6 +563,21 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
     }
     await load();
     onChanged();
+  }
+  if(shell.hosted&&status==="submitted"&&latest){
+    return <section className="af-panel af-receipt" data-testid="week-status" role="status">
+      <span className="af-tile"><Glyph name="check26"/></span>
+      <h2>Inspection sent for review</h2>
+      <dl>
+        <div><dt>Reference</dt><dd>{latest.ref}</dd></div>
+        <div><dt>Submitted by</dt><dd>{latest.submittedBy}</dd></div>
+        <div><dt>Review status</dt><dd>Waiting for review</dd></div>
+      </dl>
+      <div className="actions">
+        <Link className="af-primary" href={`/reports/${latest.inspectionId}?revision=${latest.revision}&lab=${labId}`}>View submission</Link>
+        <Link className="button" href={`/?lab=${labId}`}>My work</Link>
+      </div>
+    </section>;
   }
   return (
     <div className="stack-lg">
@@ -475,9 +601,19 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
       )}
 
       {editable && (
-        <form onSubmit={submit} className="card stack" noValidate>
-          <h2>Before you submit</h2>
-          {report.blockers.length === 0 ? (
+        <form onSubmit={submit} className={shell.hosted?"af-panel":"card stack"} noValidate>
+          <h2>{shell.hosted?"Review before submitting":"Before you submit"}</h2>
+          {shell.hosted&&<dl>
+            <div><dt>Week ending</dt><dd>{formatDate(friday)}</dd></div>
+            <div><dt>Registered</dt><dd>{units(report.availability.eligibleUnits)}</dd></div>
+            <div><dt>Checked this week</dt><dd>{units(report.availability.checkedUnits)}</dd></div>
+            <div><dt>Carried forward</dt><dd>{units(report.availability.carriedUnits??0)}</dd></div>
+          </dl>}
+          {report.blockers.length===0&&shell.hosted?<div className="af-advice">
+            <Glyph name="info"/><span>{report.availability.carriedUnits?
+              <><strong>{units(report.availability.carriedUnits)} {report.availability.carriedUnits===1?"was":"were"} not rechecked</strong>The report will show the previous results and their original dates.</>:
+              <><strong>Everything needed is in place</strong>Submitting locks this report until it is approved or returned for changes.</>}</span>
+          </div>:report.blockers.length === 0 ? (
             <p className="saved-note">
               <Icon name="check" />
               <span>Everything needed is in place.</span>
@@ -519,12 +655,15 @@ export function PreviewStep({ labId, friday, editable, ensureInspection, goTo, o
               <Icon name="info" /> {notice}
             </p>
           )}
+          {pendingNotes&&<p role="alert">Save or discard your inspection notes in the checklist before submitting.</p>}
+          {shell.hosted&&<button type="button" disabled={busy} className="af-text" onClick={()=>goTo(1)}>Go back to equipment</button>}
           <div className="actions">
-            <button type="submit" className="button primary large" disabled={busy || report.blockers.length > 0}>
-              {busy ? "Submitting…" : status === "returned" ? "Submit again for review" : "Submit for review"}
+            <button type="submit" className={shell.hosted?"af-primary":"button primary large"} disabled={busy || pendingNotes || report.blockers.length > 0}>
+              {busy ? "Submitting…" : status === "returned" ? "Submit again for review" : shell.hosted?"Submit report":"Submit for review"}
             </button>
+            {shell.hosted&&<button type="button" className="button" disabled={busy} onClick={()=>goTo(3)}>Edit checklist</button>}
           </div>
-          <p className="hint">Submitting sends this report to an approver. It cannot be edited unless returned to you.</p>
+          {(!shell.hosted||!!report.availability.carriedUnits)&&<p className="hint">Submitting locks this report until it is approved or returned for changes.</p>}
         </form>
       )}
 

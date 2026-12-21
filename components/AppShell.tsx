@@ -1,16 +1,25 @@
 "use client";
+import { WorkspaceHelp } from "./WorkspaceNav";
+import { destinations, pageMatches, type HostedPage } from "@/lib/domain/hosted-path";
 
 import { setTimeZone } from "@/lib/domain/zone";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import {backupPage} from "./BackupFrame";
+import {LocalPreferences,localSettings} from "./LocalWorkspacePages";
+import {FlowBrand,FlowRow,Glyph,type GlyphName} from "./FlowUI";
+import { usePathname, useRouter,useSearchParams } from "next/navigation";
 import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, getConnection, onConnection, post, read, setSessionGate, type Connection } from "@/lib/client/api";
-import { clearAllDrafts, hasDrafts } from "@/lib/client/drafts";
+import { getConnection, onConnection, read, type Connection } from "@/lib/client/api";
+import { hasDrafts } from "@/lib/client/drafts";
 import type { Actor, ChangePage, HomeSummary, ItemRow, Kind, LabRef } from "@/lib/client/types";
 import { hiddenHrefs } from "@/lib/domain/parts";
-import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
-import { AddItemPanel } from "./AddItemPanel";
+
+import dynamic from "next/dynamic";
 import { Icon, type IconName } from "./Icon";
+
+const AddItemPanel = dynamic(() => import("./AddItemPanel").then(module => module.AddItemPanel), {
+  loading: () => <div className="toast" role="status">Opening item form…</div>,
+});
 
 type ChangeListener = (page: ChangePage) => void;
 type ItemListener = (item: ItemRow) => void;
@@ -33,6 +42,38 @@ type Shell = {
 };
 
 const ShellContext = createContext<Shell | null>(null);
+type Management = Pick<Shell,"user"|"toast"|"addLab"|"removeLab"> & {
+  hosted?:boolean;
+  onChanges?:Shell["onChanges"];
+  summary:{labs:LabRef[];canAddItems:boolean;settings?:{defaultCurrency:string;licenceWarningDays:number}};
+};
+export const ManagementContext = createContext<Management|null>(null);
+export function useManagement():Management {
+  const local=useContext(ShellContext);
+  const managed=useContext(ManagementContext);
+  const value=managed ?? local;
+  if(!value) throw new Error("Missing form context.");
+  return value;
+}
+export function SharedForms({lab,name,write,children}:{lab:LabRef;name:string;write:boolean;children:ReactNode}){
+  const [notice,toast]=useState<Toast>();
+  const context=useMemo(()=>({user:{id:"site-"+lab.id,name},hosted:true,summary:{labs:[lab],canAddItems:write},
+    addLab:()=>{},removeLab:()=>{},toast}),[lab,name,write]);
+  return <ManagementContext.Provider value={context}>
+    {notice && <p role="status">{notice.message}</p>}
+    <div className="ws-management">{children}</div>
+  </ManagementContext.Provider>;
+}
+export function useFormChanges(load:()=>void){
+  const {onChanges}=useManagement();
+  useEffect(()=>{
+    if(onChanges) return onChanges(()=>load());
+    const refresh=()=>load();
+    window.addEventListener("workspace-changes",refresh);
+    return ()=>window.removeEventListener("workspace-changes",refresh);
+  },[onChanges,load]);
+}
+
 export function useShell(): Shell {
   const shell = useContext(ShellContext);
   if (!shell) throw new Error("useShell must be used inside AppShell");
@@ -55,60 +96,13 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const user = summary.user;
   const pathname = usePathname();
   const router = useRouter();
-  const [addItemOpen, setAddItemOpen] = useState(false);
+  // Load on first use and retain the panel after close so a kept draft can be reopened.
+  const [addItemOpen, setAddItemOpen] = useState<boolean | null>(null);
   const [connection, setConnection] = useState<Connection>(getConnection());
   const [pollFailed, setPollFailed] = useState(false);
   const [toast, setToast] = useState<(Toast & { key: number }) | null>(null);
   const itemListeners = useRef(new Set<ItemListener>());
   const changeListeners = useRef(new Set<ChangeListener>());
-
-  // ---- session expiry: a dialog over the current screen; nothing typed is lost ----
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const waiters = useRef<(() => void)[]>([]);
-  const [signInError, setSignInError] = useState<string | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
-
-  useEffect(() => {
-    if (user.localWorkspace) {
-      setSessionGate(null);
-      return;
-    }
-    setSessionGate(
-      () =>
-        new Promise<void>((resolve) => {
-          waiters.current.push(resolve);
-          const dialog = dialogRef.current;
-          if (dialog && !dialog.open) {
-            setSignInError(null);
-            paletteRef.current?.close();
-            dialog.showModal();
-          }
-        }),
-    );
-    return () => setSessionGate(null);
-  }, [user.localWorkspace]);
-
-  async function submitSignIn(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setSigningIn(true);
-    setSignInError(null);
-    try {
-      const result = await post<{ user: Actor }>("/api/auth/sign-in", { login: form.get("login"), password: form.get("password") });
-      if (result.user.id !== user.id) {
-        // Someone else signed in on this browser: the previous person's drafts are not theirs to see.
-        clearAllDrafts();
-        window.location.assign("/");
-        return;
-      }
-      dialogRef.current?.close();
-      waiters.current.splice(0).forEach((resolve) => resolve());
-    } catch (error) {
-      setSignInError(error instanceof ApiError ? error.message : "AssetFlow did not answer. Your entries are kept. Try again.");
-    } finally {
-      setSigningIn(false);
-    }
-  }
 
   // ---- change poll: serialised, backs off, and only ever updates the status note ----
   useEffect(() => onConnection(setConnection), []);
@@ -120,7 +114,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     let delay = POLL_MS;
 
     async function poll() {
-      if (running || stopped) return;
+      if (running || stopped || document.hidden) return;
       running = true;
       clearTimeout(timer);
       try {
@@ -141,7 +135,8 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     }
     const onFocus = () => void poll();
     const onVisible = () => {
-      if (!document.hidden) void poll();
+      if (document.hidden) clearTimeout(timer);
+      else void poll();
     };
     void poll();
     window.addEventListener("focus", onFocus);
@@ -180,15 +175,6 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const signOut = useCallback(async () => {
-    try {
-      await post("/api/auth/sign-out", {});
-    } finally {
-      clearAllDrafts();
-      window.location.assign("/sign-in");
-    }
-  }, []);
-
   const shell = useMemo<Shell>(
     () => ({
       user,
@@ -212,129 +198,48 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     [user, summary],
   );
 
-  // `primary` destinations are the ones kept on the phone's bottom bar; everything is in the menu.
-  // `short` is the name used on the tablet rail and the phone's bottom bar, where the full one does not fit.
-  type NavEntry = { href: string; label: string; short?: string; icon: IconName; primary?: boolean };
-  // With one lab, this week's inspection is one click away; with several, the Labs screen lists them.
-  const oneLab = summary.labs.length === 1 ? summary.labs[0]! : null;
-  const weekHref = oneLab ? `/labs/${oneLab.id}/week/${fridayOnOrAfter(todayIn())}` : null;
-  // An account for tickets only is shown tickets only. The server refuses it everything else whatever is drawn here.
-  const ticketsOnly = user.role === "requester";
-  // In the order the work is done: set up the sites and their places, record what is there, keep it working,
-  // move it, then the records. The owner asked for this order on 14 December 2026, and for the groups to read as
-  // numbered steps so a new person sees where to start. `crumb` is the group's short name in the page header.
-  const staffGroups: { heading?: string; crumb?: string; step?: number; entries: NavEntry[] }[] = [
-    { entries: [{ href: "/", label: "Home", icon: "home", primary: true }] },
-    {
-      heading: "Set up where things are",
-      crumb: "Sites and places",
-      entries: [
-        // "Site" is the name on screen for the top-level container the records call a lab; the address stays /labs.
-        { href: "/labs", label: user.role === "technician" ? "My sites" : "Sites", icon: "building", primary: true },
-        { href: "/places", label: "Places", icon: "pin" },
-      ],
-    },
-    { heading: "Add your items", crumb: "Inventory", entries: [{ href: "/inventory", label: "Inventory", icon: "box", primary: true }] },
-    {
-      heading: "Keep them working",
-      crumb: "Maintenance",
-      entries: [
-        { href: "/maintenance", label: "Needs maintenance", short: "Repairs", icon: "wrench" },
-        ...(weekHref ? [{ href: weekHref, label: "Weekly inspection", icon: "clipboard" as const }] : []),
-        { href: "/actions", label: "Issues and work orders", short: "Issues", icon: "warning", primary: true },
-        { href: "/tickets", label: "Tickets", icon: "ticket" },
-      ],
-    },
-    {
-      heading: "Move and lend",
-      crumb: "Movement",
-      entries: [
-        { href: "/transfers", label: "Transfers", icon: "move" },
-        { href: "/checkouts", label: "Checkouts", icon: "people" },
-        { href: "/purchases", label: "Procurement", short: "Buying", icon: "cart" },
-      ],
-    },
-    {
-      heading: "Records",
-      entries: [
-        { href: "/reports", label: "Reports", icon: "file" },
-        { href: "/licences", label: "Licences", icon: "key" },
-        // Background work (/jobs) is not in the menu (owner's request, 14 Dec 2026). It opens from where work is started:
-        // the "Open it" link after a monthly export, and the Import page.
-      ],
-    },
+  type NavEntry={href:string; label:string; icon:GlyphName & IconName};
+  const hidden=hiddenHrefs(summary.settings.hiddenParts);
+  const groups:{heading:string;entries:NavEntry[]}[]=[
+    {heading:"Workspace",entries:[
+      {href:"/",label:"Home",icon:"home"},
+      {href:"/inventory",label:"Assets",icon:"box"},
+      {href:"/labs?view=inspections",label:"Inspections",icon:"clipboard"},
+      {href:"/maintenance",label:"Maintenance",icon:"wrench"},
+      {href:"/checkouts",label:"Loans",icon:"move"},
+      {href:"/reports",label:"Reports",icon:"file"},
+    ]},
+    {heading:"Resources",entries:[
+      {href:"/labs?view=sites",label:"Sites & people",icon:"pin"},
+      {href:"/inventory?view=stock",label:"Stock",icon:"stack"},
+      {href:"/transfers",label:"Transfers",icon:"move"},
+      {href:"/purchases",label:"Purchases",icon:"cart"},
+      {href:"/licences",label:"Licences",icon:"key"}
+    ]}
   ];
-  // Parts the organisation does not use are left out of the menu (Settings). A requester's account is only ever shown its tickets.
-  const hidden = hiddenHrefs(summary.settings.hiddenParts);
-  // Steps are numbered after hiding, so the numbers never skip.
-  const shownGroups = staffGroups
-    .map((group) => ({ ...group, entries: group.entries.filter((entry) => !hidden.has(entry.href)) }))
-    .filter((group) => group.entries.length > 0)
-    .map((group, index) => (group.heading ? { ...group, step: index } : group));
-  const navGroups = ticketsOnly ? [{ heading: "Workspace", entries: [{ href: "/tickets", label: "Tickets", icon: "ticket", primary: true } as NavEntry] }] : shownGroups;
-  const adminEntries: NavEntry[] =
-    user.role === "administrator"
-      ? [
-          ...(!user.localWorkspace ? [{ href: "/users", label: "Users", icon: "people" as const }] : []),
-          { href: "/checklists", label: "Checklists", icon: "check" },
-          { href: "/reference", label: "Reference data", icon: "stack" },
-          { href: "/custom-fields", label: "Custom fields", icon: "pencil" },
-          { href: "/import", label: "Import a workbook", icon: "upload" },
-          { href: "/settings", label: "Settings", icon: "gear" },
-        ]
-      : [];
-  const nav = [...navGroups.flatMap((group) => group.entries), ...adminEntries];
-  // Where the person is, for the header: the group and the screen, taken from the same list the sidebar draws.
-  const here = (() => {
-    if (pathname === "/notifications") return { group: "Records", page: "Notifications" };
-    if (pathname === "/jobs") return { group: "Records", page: "Background work" };
-    for (const group of navGroups) {
-      const entry = group.entries.find((candidate) => isCurrentPath(candidate.href));
-      if (entry) return { group: group.crumb ?? group.heading ?? "", page: pathname.startsWith("/inventory/") ? "Inventory › Asset" : entry.label };
-    }
-    const admin = adminEntries.find((candidate) => pathname.startsWith(candidate.href));
-    return admin ? { group: "Configuration", page: admin.label } : null;
-  })();
-  function isCurrentPath(href: string) {
-    const week = weekHref !== null && pathname.includes("/week/");
-    return href === "/" ? pathname === "/" : href === weekHref ? week : href === "/labs" ? pathname.startsWith("/labs") && !week : pathname.startsWith(href);
-  }
-  const isCurrent = isCurrentPath;
-
-  // ---- the administration screens fold away under one entry; the choice is remembered on this device ----
-  const onAdminPage = adminEntries.some((entry) => pathname.startsWith(entry.href));
-  const [adminOpen, setAdminOpen] = useState(false);
-  useEffect(() => {
-    try {
-      setAdminOpen(window.localStorage.getItem("am-admin-nav") === "open");
-    } catch {
-      // storage unavailable: the group simply starts closed
-    }
-  }, []);
-  const adminShown = adminOpen || onAdminPage;
-  const toggleAdmin = () => {
-    const next = !adminShown;
-    setAdminOpen(next);
-    try {
-      window.localStorage.setItem("am-admin-nav", next ? "open" : "closed");
-    } catch {
-      // not remembered, nothing else is affected
-    }
-  };
-  const navLink = (entry: NavEntry, inDrawer: boolean) => (
-    <li key={entry.href} data-primary={(!inDrawer && entry.primary) || undefined}>
-      <Link
-        href={entry.href}
-        className="nav-link"
-        aria-current={isCurrent(entry.href) ? "page" : undefined}
-        title={!inDrawer && collapsed ? entry.label : undefined}
-        onClick={inDrawer ? () => drawerRef.current?.close() : undefined}
-      >
-        <Icon name={entry.icon} />
-        <span data-short={inDrawer ? undefined : entry.short}>{entry.label}</span>
-      </Link>
-    </li>
-  );
+  const navGroups=groups.map(g=>({...g,entries:g.entries.filter(e=>!hidden.has(e.href))}));
+  const adminEntries:NavEntry[]=[
+    {href:"/places",label:"Rooms and storage",icon:"pin"},
+    {href:"/people",label:"People in charge",icon:"people"},
+    {href:"/audits",label:"Asset audits",icon:"clipboard"},
+    {href:"/actions",label:"Issues and work orders",icon:"warning"},
+    {href:"/checklists",label:"Checklists",icon:"check"},
+    {href:"/reference",label:"Reference data",icon:"stack"},
+    {href:"/custom-fields",label:"Custom fields",icon:"pencil"},
+    {href:"/import",label:"Import a workbook",icon:"upload"},
+    {href:localSettings,label:"Settings",icon:"gear"},
+  ];
+  const nav=[...navGroups.flatMap(g=>g.entries),...adminEntries];
+  const currentQuery=useSearchParams();
+  const preferencesPage=pathname==="/settings"&&currentQuery.get("view")==="local";
+  const current=pathname==="/settings"?localSettings:pathname.includes("/week/")?"/labs?view=inspections":
+    pathname==="/inventory"&&currentQuery.get("view")==="stock"?"/inventory?view=stock":
+    pathname==="/labs"&&["inspections","review","checklist"].includes(currentQuery.get("view")??"")?"/labs?view=inspections":
+    pathname==="/labs"?"/labs?view=sites":pathname.startsWith("/inventory/")?"/inventory":pathname;
+  const navLink=({href,label,icon}:Omit<NavEntry,'icon'>&{icon:GlyphName})=><Link key={href} href={href} prefetch={false}
+    onClick={()=>drawerRef.current?.close()} aria-label={label} title={label} aria-current={current===href?"page":undefined}>
+    <Glyph name={icon}/><span>{label}</span></Link>;
+  const help=useRef<HTMLDialogElement>(null);
 
   // ---- the sidebar can be folded to icons on a wide screen; the choice is remembered on this device ----
   const [collapsed, setCollapsed] = useState(false);
@@ -355,51 +260,30 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     }
   };
 
-  // ---- on a phone, everything that does not fit on the bottom bar is in a menu ----
-  const drawerRef = useRef<HTMLDialogElement>(null);
-  const openDrawer = () => {
-    const drawer = drawerRef.current;
-    // Only on a phone-width screen, where the menu is actually drawn, and never twice.
-    if (drawer && !drawer.open && window.matchMedia("(max-width: 600px)").matches) drawer.showModal();
-  };
-  // The menu is only drawn on a phone-width screen. If the screen becomes wider while it is open (the phone is
-  // turned, the window is resized), it is closed: an open modal that is not drawn would leave the page unusable.
-  useEffect(() => {
-    const phone = window.matchMedia("(max-width: 600px)");
-    const closeOutsidePhone = () => {
-      if (!phone.matches && drawerRef.current?.open) drawerRef.current.close();
-    };
-    closeOutsidePhone();
-    phone.addEventListener("change", closeOutsidePhone);
-    return () => phone.removeEventListener("change", closeOutsidePhone);
-  }, []);
-  // Going to another page closes the menu.
-  useEffect(() => drawerRef.current?.close(), [pathname]);
+  const drawerRef=useRef<HTMLDialogElement>(null);
+  const openDrawer=()=>drawerRef.current?.showModal();
+  useEffect(()=>{drawerRef.current?.close();help.current?.close();},[pathname,currentQuery]);
 
   // ---- command palette (Ctrl+K or /) ----
   const paletteRef = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const commands = useMemo(() => {
-    const all: { label: string; hint?: string; icon: IconName; run: () => void }[] = [];
+    const all: { label: string; hint?: string; page?: string; icon: IconName; run: () => void }[] = [];
     if (summary.canAddItems) all.push({ label: "Add item", icon: "plus", run: () => setAddItemOpen(true) });
-    if (ticketsOnly || !hidden.has("/tickets")) all.push({ label: "New ticket", icon: "ticket", run: () => router.push("/tickets?new=1") });
-    if (user.role === "administrator") {
-      all.push({ label: "Create a site", icon: "building", run: () => router.push("/labs?new=1") });
-      if (!user.localWorkspace) all.push({ label: "Create a staff account", icon: "people", run: () => router.push("/users?new=1") });
-    }
-    for (const entry of nav) all.push({ label: `Go to ${entry.label}`, icon: entry.icon, run: () => router.push(entry.href) });
-    for (const lab of ticketsOnly ? [] : summary.labs) {
-      all.push({ label: `Inventory of ${lab.code} – ${lab.name}`, icon: "box", run: () => router.push(`/inventory?lab=${lab.id}`) });
+    all.push({ label: "Create a site", icon: "building", run: () => router.push("/labs?new=1") });
+    for (const entry of nav) all.push({ label: `Go to ${entry.label}`, page: entry.href.slice(1).split("?")[0], icon: entry.icon, run: () => router.push(entry.href) });
+    for (const lab of summary.labs) {
+      all.push({ label: `Assets of ${lab.code} – ${lab.name}`, icon: "box", run: () => router.push(`/inventory?lab=${lab.id}`) });
     }
     const typed = query.trim();
-    const matching = typed ? all.filter((command) => command.label.toLowerCase().includes(typed.toLowerCase())) : all;
-    if (typed && !ticketsOnly) {
-      matching.unshift({ label: `Find “${typed}” in inventory`, hint: "name, tag, serial, model, IP or AnyDesk", icon: "search", run: () => router.push(`/inventory?q=${encodeURIComponent(typed)}`) });
+    const matching = typed ? all.filter((command) => command.label.toLowerCase().includes(typed.toLowerCase()) || (command.page && command.page in destinations && pageMatches(command.page as HostedPage, typed))) : all;
+    if (typed) {
+      matching.unshift({ label: `Find “${typed}” in assets`, hint: "name, tag, serial, model, IP or AnyDesk", icon: "search", run: () => router.push(`/inventory?q=${encodeURIComponent(typed)}`) });
     }
     return matching.slice(0, 9);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, summary, user.role]);
+  }, [query, summary]);
 
   const openPalette = useCallback(() => {
     setQuery("");
@@ -441,147 +325,72 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     command.run();
   };
 
+  if(pathname==="/settings"&&backupPage(currentQuery.get("backups"))){
+    return <ShellContext.Provider value={shell}>{children}</ShellContext.Provider>;
+  }
   return (
     <ShellContext.Provider value={shell}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <div className="shell" data-collapsed={collapsed || undefined}>
-        <nav className="nav" aria-label="Main">
-          <div className="nav-brand">
-            <img className="brand-icon" src="/branding/assetflow-v1/app-icon-96.png" alt="" width={28} height={28} />
-            <span className="nav-brand-name">AssetFlow</span>
-            {/* At the top, beside the name: where a person looks for it, and always in view however long the menu is. */}
-            <button type="button" className="button quiet nav-collapse" onClick={toggleCollapsed} aria-pressed={collapsed} aria-label={collapsed ? "Show the menu names" : "Fold the menu to icons"} title={collapsed ? "Show the menu names" : "Fold the menu to icons"}>
-              <Icon name="panel" />
-            </button>
+      <div className={"shell af-local"+(collapsed?" ws-compact":"")} data-collapsed={collapsed || undefined}>
+        <nav className="af-rail" aria-label="Main">
+          <div className="af-product">
+            {collapsed?<FlowBrand/>:<Link href="/"><FlowBrand/></Link>}
+            <button type="button" aria-label={collapsed?"Show the menu names":"Fold the menu to icons"} aria-expanded={!collapsed} onClick={toggleCollapsed}><Glyph name="panel"/></button>
           </div>
-          <ul className="nav-list">
-            {navGroups.map((group) => (
-              <Fragment key={group.heading ?? "main"}>
-                {group.heading && (
-                  <li className="nav-heading" aria-hidden="true">
-                    <span>
-                      {"step" in group && group.step ? <b className="nav-step">{group.step}</b> : null}
-                      {group.heading}
-                    </span>
-                  </li>
-                )}
-                {group.entries.map((entry) => navLink(entry, false))}
-              </Fragment>
-            ))}
-            {adminEntries.length > 0 && (
-              <>
-                <li className="nav-admin">
-                  <button type="button" className="nav-link" onClick={toggleAdmin} aria-expanded={adminShown} title={collapsed ? "Configuration" : undefined}>
-                    <Icon name="sliders" />
-                    <span data-short="Setup">Configuration</span>
-                    <Icon name={adminShown ? "down" : "chevron"} size={16} />
-                  </button>
-                </li>
-                {adminShown && adminEntries.map((entry) => navLink(entry, false))}
-              </>
-            )}
-            <li className="nav-more">
-              <button type="button" className="nav-link" onClick={openDrawer} aria-haspopup="dialog" data-testid="nav-menu">
-                <Icon name="stack" />
-                <span>Menu</span>
-              </button>
-            </li>
-          </ul>
-          {/* Who is signed in, and Sign out. On this computer's own workspace nobody signs in, so there is nothing to show. */}
-          {!user.localWorkspace && (
-            <div className="nav-user">
-              <span className="nav-user-name">{user.name}</span>
-              <span className="nav-user-role">{user.role}</span>
-              <button type="button" className="button quiet" onClick={signOut}>
-                Sign out
-              </button>
-            </div>
-          )}
+          <div className="af-scroll">
+            {navGroups.map(g=><Fragment key={g.heading}><div className="af-group">{g.heading}</div>{g.entries.map(navLink)}</Fragment>)}
+            <div className="af-spacer"/>
+            {navLink(adminEntries[adminEntries.length-1]!)}
+            <button type="button" aria-label="Help centre" title="Help centre" onClick={()=>help.current?.showModal()}><Glyph name="info"/><span>Help centre</span></button>
+          </div>
+          <Link href={localSettings} className="af-person" title="Local workspace"><b>LW</b><span><strong>Local workspace</strong><small>Standalone</small></span></Link>
         </nav>
-        <dialog className="drawer" ref={drawerRef} aria-label="Menu" data-testid="drawer" onClick={(event) => event.target === event.currentTarget && drawerRef.current?.close()}>
-          <div className="drawer-body">
-            <div className="section-head">
-              <strong className="auth-brand"><img className="brand-icon" src="/branding/assetflow-v1/app-icon-96.png" alt="" width={28} height={28} /> AssetFlow</strong>
-              <button type="button" className="button quiet" onClick={() => drawerRef.current?.close()}>
-                Close
-              </button>
-            </div>
-            <ul className="nav-list">
-              {[...navGroups, ...(adminEntries.length > 0 ? [{ heading: "Configuration", entries: adminEntries }] : [])].map((group) => (
-                <Fragment key={group.heading ?? "main"}>
-                  {group.heading && (
-                    <li className="nav-heading" aria-hidden="true">
-                      <span>
-                        {"step" in group && group.step ? <b className="nav-step">{group.step}</b> : null}
-                        {group.heading}
-                      </span>
-                    </li>
-                  )}
-                  {group.entries.map((entry) => navLink(entry, true))}
-                </Fragment>
-              ))}
-            </ul>
-            {!user.localWorkspace && (
-              <div className="drawer-user">
-                <span className="nav-user-name">{user.name}</span>
-                <span className="nav-user-role">{user.role}</span>
-                <button type="button" className="button" onClick={signOut}>
-                  Sign out
-                </button>
-              </div>
-            )}
+        <nav className="af-mobile" aria-label="Mobile workspace">
+          {navLink({href:"/",icon:"home22",label:"Home"})}
+          {navLink({href:"/inventory",icon:"box22",label:"Assets"})}
+          {navLink({href:"/inventory?scan=1",icon:"scan22",label:"Scan"})}
+          {navLink({href:"/maintenance",icon:"clipboard22",label:"Work"})}
+          <button type="button" onClick={openDrawer} data-testid="nav-menu"><Glyph name="stack22"/>Menu</button>
+        </nav>
+        <dialog className="af-directory" ref={drawerRef} aria-label="Menu" data-testid="drawer">
+          <div className="af-panel-title"><h2>All tools</h2><button type="button" className="button" onClick={()=>drawerRef.current?.close()}>Close</button></div>
+          <div className="af-index-links">{nav.map(navLink)}
+            <button type="button" className="button" onClick={()=>{drawerRef.current?.close();help.current?.showModal();}}>Help centre</button>
           </div>
         </dialog>
+        <dialog className="af-directory" ref={help} aria-label="Help centre">
+          <div className="af-panel-title"><h2>Help centre</h2><button type="button" className="button" onClick={()=>help.current?.close()}>Close</button></div>
+          <FlowRow href="/labs" icon="pin" title="Set up a site" detail="Add a location for equipment and inspections"/>
+          <FlowRow href="/inventory?scan=1" icon="scan" title="Find an asset" detail="Scan a label or type a tag"/>
+          <FlowRow href="/import" icon="upload" title="Import a workbook" detail="Review the records before saving"/>
+          <FlowRow href="/settings?backups=history#settings-google" icon="archive" title="Backup history" detail="Check recent copies and schedules"/>
+        </dialog>
         <div className="shell-main">
-          <div className="topbar">
-            {here && (
-              <p className="topbar-context" data-testid="page-context">
-                {here.group && <span className="topbar-group">{here.group} /</span>}
-                <span className="topbar-page">{here.page}</span>
-              </p>
-            )}
-            {/* Opens the same list as Ctrl+K or /: it jumps to a screen or runs a command, and hands a typed word to the inventory search. */}
-            <button type="button" className="palette-trigger" onClick={openPalette} aria-keyshortcuts="Control+K /" title="Jump to a screen, run a command, or search the inventory (Ctrl+K or /)">
-              <Icon name="search" size={16} />
-              <span>{ticketsOnly ? "Jump to a screen or run a command" : "Jump to a screen or search inventory"}</span>
-              <span className="keys" aria-hidden="true">
-                <kbd>Ctrl+K</kbd>
-                <kbd>/</kbd>
-              </span>
+          <header className="af-bar">
+            <FlowBrand/>
+            <button type="button" className="af-local-search" onClick={openPalette} aria-keyshortcuts="Control+K /" title="Search records and screens">
+              <Glyph name="search"/><span>Search assets or screens</span><kbd>Ctrl K</kbd>
             </button>
-            <span className="status-note" aria-live="polite">
-              {pollFailed && (
-                <span data-testid="poll-status">
-                  <Icon name="clock" size={16} />
-                  {connection.lastOkAt ? `Showing data from ${timeOf(connection.lastOkAt)}. Updating…` : "Updating…"}
-                </span>
-              )}
-            </span>
-            <Link className="button quiet icon-button bell" href="/notifications" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-testid="bell">
-              <Icon name="bell" />
-              {unread > 0 && <span className="bell-count">{unread}</span>}
+            <span className="status-note" aria-live="polite">{pollFailed&&<span data-testid="poll-status">{connection.lastOkAt?"Showing data from "+timeOf(connection.lastOkAt)+". Updating…":"Updating…"}</span>}</span>
+            <Link className="af-outline" href="/labs?view=sites"><Glyph name="pin18"/>All sites</Link>
+            <button className="af-index" type="button" onClick={openDrawer}>All tools</button>
+            <Link href="/notifications" aria-label={unread?"Notifications, "+unread+" unread":"Notifications"} className="bell" data-testid="bell">
+              <Glyph name="bell22"/>{unread>0&&<span className="bell-count">{unread}</span>}
             </Link>
-            {/* The one way to add an item, on every screen. It is the page's main action only where nothing else is. */}
-            {!ticketsOnly && <button
-              type="button"
-              className="button"
-              onClick={() => setAddItemOpen(true)}
-              data-open-add-item=""
-              disabled={!summary.canAddItems}
-              aria-describedby={summary.canAddItems ? undefined : "add-item-why"}
-            >
-              <Icon name="plus" /> Add item
-            </button>}
-          </div>
+            <button type="button" className="af-mobile-only" aria-label="Open navigation" onClick={openDrawer}><Glyph name="panel23"/></button>
+            <Link href="/inventory?scan=1" className="af-outline"><Glyph name="scan18"/>Scan asset</Link>
+            {!preferencesPage&&(pathname!=="/"||summary.labs.length>0)&&<button type="button" className="af-primary" onClick={()=>setAddItemOpen(true)} aria-label="Add item" data-open-add-item=""><Glyph name="plus18"/><span>Add item</span></button>}
+          </header>
+
           <main id="main" tabIndex={-1}>
-            {children}
+            {preferencesPage?<LocalPreferences summary={summary}/>:<WorkspaceHelp.Provider value={()=>help.current?.showModal()}>{children}</WorkspaceHelp.Provider>}
           </main>
         </div>
       </div>
 
-      {!ticketsOnly && <AddItemPanel open={addItemOpen} onClose={() => setAddItemOpen(false)} />}
+      {addItemOpen !== null && <AddItemPanel open={addItemOpen} onClose={() => setAddItemOpen(false)} />}
 
       {toast && (
         <div className="toast" role="status" key={toast.key} data-testid="toast">
@@ -618,7 +427,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
             id="palette-input"
             type="search"
             value={query}
-            placeholder="Type a screen or command, or a name or tag to search the inventory"
+            placeholder="Type a screen or command, or a name or tag to search the assets"
             autoComplete="off"
             role="combobox"
             aria-expanded="true"
@@ -668,30 +477,6 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
         </form>
       </dialog>
 
-      {!user.localWorkspace && <dialog ref={dialogRef} className="dialog" aria-labelledby="session-title" onCancel={(event) => event.preventDefault()}>
-        <form onSubmit={submitSignIn} className="stack">
-          <h2 id="session-title">Please sign in again</h2>
-          <p>Your session ended. Your unsaved entries are kept and your save continues after you sign in.</p>
-          {signInError && (
-            <p className="error-text" role="alert">
-              {signInError}
-            </p>
-          )}
-          <label className="field">
-            <span className="label">Login</span>
-            <input name="login" type="text" defaultValue={user.login} autoComplete="username" required />
-          </label>
-          <label className="field">
-            <span className="label">Password</span>
-            <input name="password" type="password" autoComplete="current-password" required autoFocus />
-          </label>
-          <div className="actions">
-            <button type="submit" className="button primary" disabled={signingIn}>
-              {signingIn ? "Signing in…" : "Sign in"}
-            </button>
-          </div>
-        </form>
-      </dialog>}
     </ShellContext.Provider>
   );
 }

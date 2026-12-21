@@ -1,8 +1,6 @@
 /** The weekly workflow after Inspect: checklists, the "nothing to report" declaration, submission and review. */
-import { notify } from "../attention";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
-import { requireAdministrator, requireLabWrite } from "../access";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, forbidden, notFound, validation, type Issue } from "../errors";
@@ -45,7 +43,6 @@ export function parseTemplate(payload: unknown): TemplateInput {
  * already used them, and their stored reports, still show exactly what was asked at the time.
  */
 export async function runSaveTemplate(tx: Tx, actor: Actor, input: TemplateInput) {
-  requireAdministrator(actor, "change checklists");
   await tx.execute(sql`select pg_advisory_xact_lock(3004)`);
   const previous = rows<{ version: number }>(
     await tx.execute(sql`select coalesce(max(version), 0) as version from checklist_templates where lab_id is not distinct from ${input.labId}`),
@@ -132,6 +129,32 @@ export async function runAnswer(tx: Tx, actor: Actor, input: AnswerInput) {
   return { inspectionId: inspection.id, itemKey: input.itemKey, result: input.result, note: input.note, version: saved[0]!.version };
 }
 
+// Notes belong to the whole inspection, independently of any checklist template.
+type NotesInput = { inspectionId: string; expectedVersion: number; note: string | null };
+export function parseNotes(payload: unknown): NotesInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  if (!isUuid(source.inspectionId)) throw validation([{ path: "inspectionId", message: "Choose an inspection." }]);
+  const version = source.expectedVersion;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {
+    throw validation([{ path: "expectedVersion", message: "Reload the inspection before editing the notes." }]);
+  }
+  if (typeof source.note !== "string" || source.note.length > 500) {
+    throw validation([{ path: "note", message: "Use up to 500 characters for inspection notes." }]);
+  }
+  return { inspectionId: source.inspectionId, expectedVersion: version, note: text(source.note) };
+}
+
+export async function runNotes(tx: Tx, actor: Actor, input: NotesInput) {
+  const inspection = await editable(tx, actor, input.inspectionId);
+  const saved = rows<{version:number}>(await tx.execute(sql`
+    update inspections set inspection_notes = ${input.note}, notes_version = notes_version + 1
+    where id = ${inspection.id} and notes_version = ${input.expectedVersion}
+    returning notes_version as version`))[0];
+  if (!saved) throw conflict("VERSION_CONFLICT", "Inspection notes changed. Review the saved notes before replacing them.");
+  await audit(tx, actor, "inspection.notes", "inspection", inspection.id, inspection.lab_id, { version: saved.version, cleared: input.note === null });
+  return { inspectionId: inspection.id, version: saved.version };
+}
+
 // ---- inspection.declare -----------------------------------------------------
 
 export type DeclareInput = { inspectionId: string; noIncidents: boolean };
@@ -187,7 +210,6 @@ export function parseSubmit(payload: unknown): SubmitInput {
  */
 export async function runSubmit(tx: Tx, actor: Actor, input: SubmitInput) {
   const inspection = await lockInspection(tx, input.inspectionId, input.expectedVersion);
-  await requireLabWrite(tx, actor, inspection.lab_id);
   if (inspection.status !== "draft" && inspection.status !== "returned") throw conflict("ALREADY_SUBMITTED", "This week has already been submitted.");
   await pinTemplate(tx, inspection.id, inspection.lab_id);
   const report = await buildWeekReport(tx, actor, inspection.lab_id, inspection.week_ending);
@@ -211,8 +233,8 @@ export async function runSubmit(tx: Tx, actor: Actor, input: SubmitInput) {
   for (const row of toCarry) {
     const sources = row.current!.groups.map((group) => group.id);
     const copied = await tx.execute(sql`
-      insert into observations (inspection_id, item_id, quantity, presence, condition, note, checked_at, checked_by, carried_from, auto_carried)
-      select ${inspection.id}, item_id, quantity, presence, condition, note, checked_at, checked_by, id, true
+      insert into observations (inspection_id, item_id, quantity, presence, condition, note, checked_at, checked_by, carried_from, auto_carried, pool_revision)
+      select ${inspection.id}, item_id, quantity, presence, condition, note, checked_at, checked_by, id, true, pool_revision
       from observations where id in (${sql.join(sources.map((id) => sql`${id}::uuid`), sql`, `)}) and item_id = ${row.item.id} and superseded_at is null
       order by created_at, id`);
     // The token check above means these are the very results that were previewed; anything else is a fault, not a race.
@@ -245,17 +267,14 @@ export function parseReview(payload: unknown): ReviewInput {
   return { inspectionId: source.inspectionId as string, expectedVersion: source.expectedVersion as number, decision: source.decision as ReviewInput["decision"], comment };
 }
 
-/** An approver or administrator approves the submitted revision or returns it with a comment. Nobody reviews their own submission. */
+/** Approves the submitted revision or returns it with a comment. */
 export async function runReview(tx: Tx, actor: Actor, input: ReviewInput) {
-  if (actor.role !== "approver" && actor.role !== "administrator") throw forbidden("Only an approver or an administrator can review a submitted week.");
   const inspection = await lockInspection(tx, input.inspectionId, input.expectedVersion);
   if (inspection.status !== "submitted") throw conflict("NOT_SUBMITTED", "This week is not waiting for review.");
-  if (inspection.submitted_by === actor.id && !actor.localWorkspace) throw forbidden("You submitted this week, so someone else must review it.", "SELF_REVIEW");
   await tx.execute(sql`
     update report_revisions set decision = ${input.decision}, reviewer_id = ${actor.id}, reviewed_at = now(), comment = ${input.comment}
     where inspection_id = ${inspection.id} and revision = ${inspection.revision}`);
   await tx.execute(sql`update inspections set status = ${input.decision} where id = ${inspection.id}`);
-  await notify(tx, actor, inspection.submitted_by, "review", input.decision === "approved" ? `Your weekly report for the week ending ${inspection.week_ending} was approved.` : `Your weekly report for the week ending ${inspection.week_ending} was returned for changes: ${input.comment}`, `/reports/${inspection.id}?revision=${inspection.revision}`, `review:${inspection.id}:${inspection.revision}`);
   await audit(tx, actor, "inspection.review", "inspection", inspection.id, inspection.lab_id, { decision: input.decision, revision: inspection.revision });
   return { inspectionId: inspection.id, revision: inspection.revision, status: input.decision };
 }

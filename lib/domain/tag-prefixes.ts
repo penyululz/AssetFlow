@@ -1,5 +1,5 @@
 /**
- * The tag prefixes the product types start with, by their permanent seed key. An administrator can change
+ * The tag prefixes the product types start with, by their permanent seed key. The operator can change
  * or clear any of them under Reference data. Types not listed here (parts, cables, consumables, software
  * and services) have none, so their items keep the kind letter: L1-E-001, L1-S-004.
  * Several types may share a prefix (every printer is PR); they then share one number sequence per site.

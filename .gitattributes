@@ -1,0 +1,8 @@
+packaging/linux/* text eol=lf
+packaging/docker/* text eol=lf
+
+pro/packaging/linux/* text eol=lf
+pro/packaging/docker/* text eol=lf
+packaging/local/* text eol=lf
+core/packaging/local/* text eol=lf
+core/packaging/linux/* text eol=lf

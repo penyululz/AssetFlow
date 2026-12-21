@@ -1,0 +1,25 @@
+/* Keep feedback local to the control. Never animate table layout or scrolling. */
+:is(.button, .ws-action, .af-primary, .af-row, .af-outline)[aria-busy="true"] {
+  cursor: progress;
+}
+:is(.af-primary, .af-row, .af-outline, .ws-action):focus-visible {
+  outline: 2px solid var(--am-accent);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.button, .ws-action, .af-primary, .af-outline, .af-row) {
+    transition: scale 175ms cubic-bezier(.2,.8,.2,1), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+  :is(.button, .ws-action, .af-primary, .af-outline):active:not(:disabled, [aria-disabled="true"]) {
+    scale: .975;
+    transition-duration: 70ms;
+  }
+  .af-row > .af-glyph:last-child { transition: translate 160ms ease-out; }
+  dialog[open]::backdrop { animation: af-dim 150ms ease-out; }
+  dialog[open] > :first-child { animation: af-reveal 175ms cubic-bezier(.2,.85,.2,1); }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .af-row:not(:disabled):hover > .af-glyph:last-child { translate: 3px; }
+}
+@keyframes af-dim { from { opacity: 0; } }
+@keyframes af-reveal { from { translate: 0 4px; opacity: .6; } }

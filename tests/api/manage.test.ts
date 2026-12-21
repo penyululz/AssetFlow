@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { signIn, actorFromToken } from "@/lib/server/auth";
 import { findDuplicates, getItemDetail, listInventory } from "@/lib/server/inventory";
 import { listLabs } from "@/lib/server/labs";
-import { addLab, failure, addUser, mutate, openTestDb, TEST_PASSWORD, type TestDb } from "../helpers/testdb";
+import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Item = { id: string; tag: string; name: string; version: number; quantity: number; archived: boolean };
 type Created = { item: Item };
@@ -33,7 +32,7 @@ describe("item.update", () => {
     expect(detail.ipAddress).toBe("10.1.2.30");
     expect(detail.specs).toEqual({ ram: "16 GB" });
     expect(detail.history.map((h) => h.action)).toEqual(["item.update", "item.create"]);
-    expect(detail.history[0]!.actor).toBe("Aisyah Admin");
+    expect(detail.history[0]!.actor).toBe("Local workspace");
   });
 
   test("a stale edit is a conflict and changes nothing", async () => {
@@ -62,17 +61,6 @@ describe("item.update", () => {
     const single = await make("Printer");
     const same = await mutate<Created>(t.db, t.admin, "item.update", { id: single.item.id, expectedVersion: single.item.version, name: "Printer", quantity: 5 });
     expect(same.item.quantity).toBe(1);
-  });
-
-  test("a technician cannot edit, archive or open an item in another lab; an approver cannot edit", async () => {
-    const { item } = await make("Switch", {}, lab2);
-    const tech = await addUser(t, "technician", "Edit Tech", [lab1]);
-    const approver = await addUser(t, "approver", "Edit Approver");
-    expect((await failure(mutate(t.db, tech, "item.update", { id: item.id, expectedVersion: item.version, name: "Mine" }))).status).toBe(403);
-    expect((await failure(mutate(t.db, tech, "item.archive", { id: item.id }))).status).toBe(403);
-    expect((await failure(getItemDetail(t.db, tech, item.id))).status).toBe(403);
-    expect((await failure(mutate(t.db, approver, "item.update", { id: item.id, expectedVersion: item.version, name: "Mine" }))).status).toBe(403);
-    expect((await getItemDetail(t.db, approver, item.id)).name).toBe("Switch");
   });
 });
 
@@ -129,9 +117,9 @@ describe("duplicate hints", () => {
 });
 
 describe("labs", () => {
-  test("an administrator edits a lab's name, code, location and capacity", async () => {
+  test("the local workspace edits a lab's name, code, location and capacity", async () => {
     const lab = (await addLab(t, "Draft Lab")).lab;
-    const labs = await listLabs(t.db, t.admin);
+    const labs = await listLabs(t.db);
     const row = labs.find((l) => l.id === lab.id)!;
     const updated = await mutate<{ lab: { code: string; capacity: number; version: number } }>(t.db, t.admin, "lab.update", {
       id: lab.id, expectedVersion: row.version, name: "Physics Lab", code: "PHY", location: "Block C", capacity: 30,
@@ -147,56 +135,18 @@ describe("labs", () => {
     const lab = (await addLab(t, "Closing Lab")).lab;
     const { item } = await make("Kept Item", {}, lab.id);
     await mutate(t.db, t.admin, "lab.archive", { id: lab.id });
-    expect((await listLabs(t.db, t.admin)).find((l) => l.id === lab.id)?.archived).toBe(true);
+    expect((await listLabs(t.db)).find((l) => l.id === lab.id)?.archived).toBe(true);
     expect((await failure(make("Late Item", {}, lab.id))).status).toBe(400);
     expect(Number((await t.owner.query("select count(*) n from items where id = $1", [item.id])).rows[0].n)).toBe(1);
     await mutate(t.db, t.admin, "lab.restore", { id: lab.id });
     expect((await make("Late Item", {}, lab.id)).item.tag).toMatch(/-E-002$/);
   });
 
-  test("lab counts show items and assigned technicians", async () => {
+  test("lab counts show items", async () => {
     const lab = (await addLab(t, "Counted Lab")).lab;
     await make("One", {}, lab.id);
     await make("Two", {}, lab.id);
-    await addUser(t, "technician", "Counted Tech", [lab.id]);
-    const row = (await listLabs(t.db, t.admin)).find((l) => l.id === lab.id)!;
-    expect(row).toMatchObject({ itemCount: 2, technicians: ["Counted Tech"] });
-  });
-});
-
-describe("staff accounts", () => {
-  test("deactivating ends the person's sessions; reactivating lets them back in", async () => {
-    const tech = await addUser(t, "technician", "Going Away");
-    const { token } = await signIn(t.db, { login: tech.login, password: TEST_PASSWORD, ip: "10.0.1.1" });
-    const row = (await t.owner.query("select version from users where id = $1", [tech.id])).rows[0];
-    const off = await mutate<{ user: { version: number } }>(t.db, t.admin, "user.update", { id: tech.id, expectedVersion: row.version, name: tech.name, role: "technician", active: false });
-    expect(await actorFromToken(t.db, token)).toBeNull();
-    await mutate(t.db, t.admin, "user.update", { id: tech.id, expectedVersion: off.user.version, name: tech.name, role: "technician", active: true });
-    expect((await signIn(t.db, { login: tech.login, password: TEST_PASSWORD, ip: "10.0.1.1" })).user.id).toBe(tech.id);
-  });
-
-  test("the last active administrator cannot be deactivated or demoted", async () => {
-    const row = (await t.owner.query("select version from users where id = $1", [t.admin.id])).rows[0];
-    const off = await failure(mutate(t.db, t.admin, "user.update", { id: t.admin.id, expectedVersion: row.version, name: t.admin.name, role: "administrator", active: false }));
-    const demote = await failure(mutate(t.db, t.admin, "user.update", { id: t.admin.id, expectedVersion: row.version, name: t.admin.name, role: "technician", active: true }));
-    expect(off.code).toBe("LAST_ADMINISTRATOR");
-    expect(demote.code).toBe("LAST_ADMINISTRATOR");
-  });
-
-  test("a password reset sets a temporary password, forces a change and ends existing sessions", async () => {
-    const tech = await addUser(t, "technician", "Forgot Password");
-    const { token } = await signIn(t.db, { login: tech.login, password: TEST_PASSWORD, ip: "10.0.1.2" });
-    await mutate(t.db, t.admin, "user.resetPassword", { id: tech.id, temporaryPassword: "a new temporary one" });
-    expect(await actorFromToken(t.db, token)).toBeNull();
-    const again = await signIn(t.db, { login: tech.login, password: "a new temporary one", ip: "10.0.1.2" });
-    expect(again.user.mustChangePassword).toBe(true);
-    const stored = await t.owner.query("select detail from audit_events where action = 'user.resetPassword' and entity_id = $1", [tech.id]);
-    expect(JSON.stringify(stored.rows)).not.toContain("a new temporary one");
-  });
-
-  test("only administrators manage accounts", async () => {
-    const tech = await addUser(t, "technician", "Not Admin", [lab1]);
-    expect((await failure(mutate(t.db, tech, "user.resetPassword", { id: t.admin.id, temporaryPassword: "let me in please" }))).status).toBe(403);
-    expect((await failure(mutate(t.db, tech, "lab.archive", { id: lab1 }))).status).toBe(403);
+    const row = (await listLabs(t.db)).find((l) => l.id === lab.id)!;
+    expect(row).toMatchObject({ itemCount: 2 });
   });
 });

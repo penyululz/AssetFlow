@@ -22,7 +22,10 @@ export function setDraft<T>(userId: string, form: string, value: T) {
 export function clearDraft(userId: string, form: string) {
   if (drafts.delete(key(userId, form))) notify();
 }
+let generation = 0;
+export const draftGeneration = () => generation;
 export function clearAllDrafts() {
+  generation++;
   drafts.clear();
   notify();
 }

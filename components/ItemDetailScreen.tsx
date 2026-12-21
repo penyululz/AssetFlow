@@ -1,6 +1,7 @@
 "use client";
 
-import { useSaveSettled } from "@/lib/client/save";
+import {AssetFinance} from "./AssetFinance";
+import { useKept, useSaveSettled } from "@/lib/client/save";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,22 +9,27 @@ import { DeleteDialog } from "./DeleteDialog";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
-import type { ItemDetail, TicketOptions } from "@/lib/client/types";
-import { NewTicketPanel } from "./TicketsScreen";
+import type { ItemDetail } from "@/lib/client/types";
 import type { Movement } from "@/lib/server/stock";
 import { ActionsScreen } from "./ActionsScreen";
 import { AssessmentsPanel } from "./AssessmentsPanel";
 import { CheckoutsScreen } from "./CheckoutsScreen";
 import { PartsPanel } from "./PartsPanel";
+import { PrintLabelsPanel } from "./PrintLabelsPanel";
 import { PlaceControl } from "./PlacesScreen";
 import { useShell } from "./AppShell";
 import { Icon } from "./Icon";
+import { ItemAcquisition } from "./AcquisitionFields";
 import { ItemEditPanel } from "./ItemEditPanel";
+import { ItemFilesTab, attachmentLabel } from "./ItemFilesTab";
+import { ItemPersonPanel } from "./ItemPersonPanel";
 import { SPEC_FIELDS } from "./ItemFields";
+import { activityLabel } from "@/lib/domain/activity";
 import { AvailabilityChip, KIND_LABEL, quantityText } from "./InventoryScreen";
 import { deriveAvailability } from "@/lib/domain/availability";
+import { conditionBands } from "@/lib/domain/condition";
 
-const MOVEMENT_LABEL: Record<string, string> = {
+export const MOVEMENT_LABEL: Record<string, string> = {
   opening: "Opening quantity",
   receive: "Received",
   use: "Used",
@@ -33,43 +39,51 @@ const MOVEMENT_LABEL: Record<string, string> = {
   transfer_in: "Received from a transfer",
 };
 
-const HISTORY_LABEL: Record<string, string> = {
-  "item.create": "Added",
-  "item.update": "Details changed",
-  "item.archive": "Archived",
-  "item.restore": "Restored",
-  "item.retire": "Lifecycle changed",
-  "item.splitOut": "Units sent on a transfer",
-  "item.splitIn": "Units added from a transfer",
-  "item.splitCreate": "Created from part of another group",
-  "item.writeOff": "Written off as lost",
-  "stock.dispose": "Stock disposed of",
-  "stock.transfer_out": "Stock sent on a transfer",
-  "stock.transfer_in": "Stock received from a transfer",
-  "item.transfer": "Moved to this site",
-  "item.transferOut": "Moved to another site",
-  "stock.receive": "Stock received",
-  "stock.use": "Stock used",
-  "stock.adjust": "Count corrected",
-};
+type Tab = "finance" | "details" | "files" | "history" | "stock" | "work" | "assess" | "custody";
+
+/** The line shown for a history entry. Attachment entries name the file, looked up among the item's attachments (removed ones too). */
+export function historyLine(entry: ItemDetail["history"][number], attachments: ItemDetail["attachments"]): { text: string; note: string | null } {
+  const detail = entry.detail ?? {};
+  const file = attachments.find((attachment) => attachment.id === detail.attachmentId);
+  const name = file?.name ?? "a file";
+  const text = (value: unknown) => (typeof value === "string" && value ? value : null);
+  switch (entry.action) {
+    case "item.person":
+      return { text: `Person in charge changed from ${text(detail.fromName) ?? "no one"} to ${text(detail.toName) ?? "no one"}.`, note: text(detail.note) };
+    case "item.attachment.add": {
+      const kind = text(detail.kind) as ItemDetail["attachments"][number]["kind"] | null;
+      const label = kind ? attachmentLabel(kind, (text(detail.documentType) as ItemDetail["attachments"][number]["documentType"]) ?? null) : "file";
+      return { text: `Added ${label}: ${name}.`, note: null };
+    }
+    case "item.attachment.main":
+      return { text: `Made ${name} the main photo.`, note: null };
+    case "item.attachment.remove":
+      return { text: `Removed ${name}: ${text(detail.reason) ?? "no reason recorded"}.`, note: null };
+    case "item.verified":
+      return { text: text(detail.ref) ? `Verified in audit ${text(detail.ref)}.` : "Verified in an audit.", note: null };
+    default:
+      return { text: activityLabel(entry.action), note: null };
+  }
+}
 
 export function ItemDetailScreen({ id }: { id: string }) {
   const shell = useShell();
   const { summary } = shell;
   const router = useRouter();
   const [retiring, setRetiring] = useState(false);
-  // The confirmation for deleting an archived item (administrators only).
+  // An old label was scanned: Inventory passes the scanned former tag along.
+  const [scanned, setScanned] = useState<string | null>(null);
+  useEffect(() => setScanned(new URLSearchParams(window.location.search).get("scanned")), [id]);
+  // The confirmation for deleting an archived item.
   const [deleting, setDeleting] = useState(false);
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [ticketing, setTicketing] = useState(false);
-  const [ticketOptions, setTicketOptions] = useState<TicketOptions | null>(null);
-  useEffect(() => {
-    if (!ticketing || ticketOptions) return;
-    read<TicketOptions>("/api/tickets/options", { timeoutMs: 8_000 }).then(setTicketOptions).catch(() => undefined);
-  }, [ticketing, ticketOptions]);
-  const [tab, setTab] = useState<"details" | "history" | "stock" | "work" | "assess" | "custody">("details");
+  const [printing, setPrinting] = useState(false);
+  // The chosen tab survives a reload, so a form open on it (and an upload under way) is still there.
+  const tabKept = useKept<Tab>(shell.user.id, `item:tab:${id}`, "details");
+  const tab = tabKept.value;
+  const setTab = tabKept.set;
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get("tab");
     if (wanted === "work" || wanted === "assess" || wanted === "custody") setTab(wanted);
@@ -88,7 +102,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
 
   const load = useCallback(async () => {
     try {
-      setItem(await read<ItemDetail>(`/api/items/${id}`));
+      setItem(await read<ItemDetail>(`/api/items/${id}?removed=1`));
       setError(null);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : "AssetFlow did not answer.");
@@ -109,39 +123,66 @@ export function ItemDetailScreen({ id }: { id: string }) {
             Try again
           </button>
         </p>
-        <Link href="/inventory">Back to Inventory</Link>
+        <Link href="/inventory">Back to Assets</Link>
       </div>
     );
   }
   if (!item) return <div className="skeleton" role="status" aria-busy="true" aria-label="Loading item" />;
 
-  const facts: [string, string | null][] = [
-    ["Site", `${item.labCode} – ${item.labName}`],
-    ["Kind", KIND_LABEL[item.kind]],
-    ["Product classification", item.productType ? [item.productGroup, item.productCategory, item.productType].filter(Boolean).join(" › ") : null],
-    ["Quantity", quantityText(item)],
-    ["Location", item.location],
-    ["Model", item.model],
-    ["Serial number", item.serial],
-    ["Purchase date", item.purchaseDate ? formatDate(item.purchaseDate) : null],
+  const person = item.person ? `${item.person.name}${item.person.active ? "" : " (inactive)"}` : "No one in charge";
+  const groups: { key: string; title: string; rows: [string, string | null][] }[] = [
+    {
+      key: "identity",
+      title: "Identity",
+      rows: [
+        ["Asset number", item.assetNumber],
+        ["Kind", KIND_LABEL[item.kind]],
+        ["Product classification", item.productType ? [item.productGroup, item.productCategory, item.productType].filter(Boolean).join(" › ") : null],
+        ["Quantity", quantityText(item)],
+        ["Brand", item.brand],
+        ["Model", item.model],
+        ["Serial number", item.serial],
+        ["In service since", item.inLabSince ? formatDate(item.inLabSince) : null],
+      ],
+    },
+    {
+      key: "where",
+      title: "Where and who",
+      rows: [
+        ["Site", `${item.labCode} – ${item.labName}`],
+        ["Place", item.place?.path ?? null],
+        ["Location", item.location],
+        ...(item.tracking === "stock" ? [] : ([["Person in charge", person]] as [string, string | null][])),
+        ["Last verified", item.lastVerifiedAt ? `${formatDate(item.lastVerifiedAt)}${item.lastVerifiedRef ? ` (${item.lastVerifiedRef})` : ""}` : "Never verified"],
+      ],
+    },
+    { key: "purchase", title: "Purchase", rows: [["Purchase date", item.purchaseDate ? formatDate(item.purchaseDate) : null]] },
+  ];
+  const more: [string, string | null][] = [
     ["IP address", item.ipAddress],
     ["AnyDesk ID", item.anydeskId],
-    ["Teaching use", item.teachingUse],
-    ["Core-system role", item.coreRole],
-    ["Notes", item.notes],
+    ["Used for", item.teachingUse],
+    ["Main role", item.coreRole],
   ];
   const specs = SPEC_FIELDS.filter(([key]) => item.specs?.[key]);
+  const canWrite = summary.canAddItems && !item.archived && item.lifecycle === "active";
+  const order: Tab[] = item.tracking === "stock" ? ["details", "files", "stock", "history"] : ["details", "files", "assess", "work", "custody", "finance", "history"];
 
   return (
     <div className="stack-lg">
       <nav aria-label="Breadcrumb">
         <Link href="/inventory" className="back-link">
-          <Icon name="back" size={16} /> Inventory
+          <Icon name="back" size={16} /> Assets
         </Link>
       </nav>
       <header className="page-head">
         <div className="item-title">
+          {item.mainPhotoFileId && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="item-photo" src={`/api/files/${item.mainPhotoFileId}?view=1`} alt={`Photo of ${item.name}`} />
+          )}
           <span className="tag large">{item.tag}</span>
+          {item.assetNumber && <span className="muted">Asset no. {item.assetNumber}</span>}
           <h1>{item.name}</h1>
           {item.archived && (
             <span className="chip-status">
@@ -150,16 +191,14 @@ export function ItemDetailScreen({ id }: { id: string }) {
           )}
         </div>
         <div className="actions">
-          {/* A ticket about this asset: the conversation and the triage. It changes nothing on the asset itself. */}
-          <button type="button" className="button" onClick={() => setTicketing(true)} aria-expanded={ticketing} data-testid="asset-new-ticket">
-            <Icon name="ticket" /> New ticket
-          </button>
-          <Link className="button quiet" href={`/tickets?view=all&item=${item.id}`}>
-            Tickets about this asset
-          </Link>
-        {item.archived && shell.user.role === "administrator" && (
+        {item.archived && (
           <button type="button" className="button danger" onClick={() => setDeleting(true)}>
             <Icon name="trash" /> Delete
+          </button>
+        )}
+        {!item.archived && (
+          <button type="button" className="button" onClick={() => setPrinting(!printing)} aria-expanded={printing}>
+            <Icon name="printer" /> Print label
           </button>
         )}
         {summary.canAddItems && !item.archived && (
@@ -172,17 +211,20 @@ export function ItemDetailScreen({ id }: { id: string }) {
                 Retire or dispose
               </button>
             ) : (
-              shell.user.role === "administrator" && (
-                <button type="button" className="button" onClick={() => setRetiring(!retiring)} aria-expanded={retiring}>
-                  Bring back into use
-                </button>
-              )
+              <button type="button" className="button" onClick={() => setRetiring(!retiring)} aria-expanded={retiring}>
+                Bring back into use
+              </button>
             )}
           </>
         )}
         </div>
       </header>
 
+      {scanned && scanned.toLowerCase() !== item.tag.toLowerCase() && (
+        <p className="notice plain" role="status" data-testid="former-tag-note">
+          <Icon name="info" /> {scanned} is a former tag of {item.tag}.
+        </p>
+      )}
       {item.lifecycle !== "active" && (
         <p className="notice plain" data-testid="lifecycle-note">
           <Icon name="info" /> {item.lifecycle === "retired" ? "Retired" : item.lifecycle === "lost" ? "Lost" : "Disposed of"}
@@ -194,6 +236,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
           <Icon name="move" /> In transit on a transfer. It stays on this site's records until the other site receives it.
         </p>
       )}
+      {printing && !item.archived && <PrintLabelsPanel id="item-label" title="Print label" source={{ item: item.id }} count={1} onClose={() => setPrinting(false)} />}
       {deleting && (
         <DeleteDialog kind="item" id={item.id} version={item.version} onClose={() => setDeleting(false)} onDeleted={() => router.push("/inventory?archived=1")} />
       )}
@@ -208,18 +251,22 @@ export function ItemDetailScreen({ id }: { id: string }) {
       )}
 
       {item.tracking !== "stock" && (
-        <p className="availability-line" data-testid="item-availability">
-          <AvailabilityChip item={item} />
-          <span className="muted">
-            {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, inStorage: item.place?.storage, matchesPool: item.assessment?.matchesPool, groups: item.assessment?.groups ?? null }).reason}
-            {item.assessment ? ` Assessed ${formatDate(item.assessment.assessedAt)}.` : ""}
-          </span>
-        </p>
+        <>
+          <p className="availability-line" data-testid="item-availability">
+            <AvailabilityChip item={item} />
+            <span className="muted">
+              {deriveAvailability({ lifecycle: item.lifecycle, inTransit: item.inTransit, quantity: item.quantity, activeWork: item.activeWork, checkedOut: item.checkedOut, inStorage: item.place?.storage, matchesPool: item.condition?.matchesPool, groups: item.condition?.groups ?? null, source: item.condition ? `${item.condition.label} on ${formatDate(item.condition.at)}` : undefined }).reason}
+            </span>
+          </p>
+          <p className="muted" data-testid="item-condition">
+            {item.condition ? `Current condition: ${conditionBands(item.condition.groups, item.quantity)} — ${item.condition.label}, ${formatDate(item.condition.at)}.` : "Current condition: not established."}
+          </p>
+        </>
       )}
 
       <div className="tabs" role="tablist" aria-label="Item sections">
-        {([["details", "Details"], ...(item.tracking === "stock" ? ([["stock", "Stock movements"]] as const) : ([["assess", "Assessments"], ["work", "Issues and work"], ["custody", "Custody"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
-          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const order: ("details" | "history" | "stock" | "work" | "assess" | "custody")[] = item.tracking === "stock" ? ["details", "stock", "history"] : ["details", "assess", "work", "custody", "history"]; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
+        {([["details", "Details"], ...(item.tracking === "stock" ? ([["files", "Photos and documents"], ["stock", "Stock movements"]] as const) : ([["files", "Photos and documents"], ["assess", "Assessments"], ["work", "Issues and work"], ["custody", "Custody"],["finance","Finance"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
             {label}
           </button>
         ))}
@@ -228,42 +275,60 @@ export function ItemDetailScreen({ id }: { id: string }) {
       <div>
         <section className="card" aria-labelledby="facts-title" role="tabpanel" id="panel-details" hidden={tab !== "details"}>
           <h2 id="facts-title">Details</h2>
-          <dl className="facts">
-            {facts.map(([label, value]) => (
+          {groups.map((group) => (
+            <div key={group.key}>
+              <h3>{group.title}</h3>
+              <dl className="facts" data-testid={`facts-${group.key}`}>
+                {group.rows.map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    {label === "Last verified" ? (
+                      <dd className={item.lastVerifiedAt ? undefined : "muted"} data-testid="last-verified">
+                        {item.lastVerifiedAt && item.lastVerifiedAuditId ? <Link href={`/audits/${item.lastVerifiedAuditId}`}>{value}</Link> : value}
+                      </dd>
+                    ) : (
+                      <dd className={value && !(label === "Person in charge" && !item.person) ? undefined : "muted"}>{value ?? "Not recorded"}</dd>
+                    )}
+                  </div>
+                ))}
+              </dl>
+              {group.key === "purchase" && item.tracking !== "stock" && (
+                <ItemAcquisition item={item} canWrite={canWrite && !item.inTransit} onChanged={load} />
+              )}
+            </div>
+          ))}
+          <h3>Specs and custom</h3>
+          <dl className="facts" data-testid="facts-specs">
+            {more.map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
                 <dd className={value ? undefined : "muted"}>{value ?? "Not recorded"}</dd>
               </div>
             ))}
+            {specs.map(([key, label]) => (
+              <div key={key}>
+                <dt>{label}</dt>
+                <dd>{item.specs![key]}</dd>
+              </div>
+            ))}
           </dl>
-          {specs.length > 0 && (
-            <>
-              <h3>Computer specifications</h3>
-              <dl className="facts">
-                {specs.map(([key, label]) => (
-                  <div key={key}>
-                    <dt>{label}</dt>
-                    <dd>{item.specs![key]}</dd>
-                  </div>
-                ))}
-              </dl>
-            </>
-          )}
           {item.customValues.length > 0 && (
-            <>
-              <h3>More about this kind of item</h3>
-              <dl className="facts" data-testid="custom-values">
-                {item.customValues.map((entry) => (
-                  <div key={entry.id}>
-                    <dt>{entry.label}</dt>
-                    <dd>{entry.kind === "yes_no" ? (entry.value === "yes" ? "Yes" : "No") : entry.kind === "date" ? formatDate(entry.value) : entry.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </>
+            <dl className="facts" data-testid="custom-values">
+              {item.customValues.map((entry) => (
+                <div key={entry.id}>
+                  <dt>{entry.label}</dt>
+                  <dd>{entry.kind === "yes_no" ? (entry.value === "yes" ? "Yes" : "No") : entry.kind === "date" ? formatDate(entry.value) : entry.value}</dd>
+                </div>
+              ))}
+            </dl>
           )}
+          <h3>Notes</h3>
+          <p className={item.notes ? undefined : "muted"} data-testid="facts-notes">
+            {item.notes ?? "Not recorded"}
+          </p>
         </section>
 
+        <ItemFilesTab item={{ id: item.id, name: item.name, lifecycle: item.lifecycle }} attachments={item.attachments} canWrite={summary.canAddItems && !item.archived} hidden={tab !== "files"} onChanged={load} />
         <section className="card" aria-labelledby="stock-title" role="tabpanel" id="panel-stock" hidden={tab !== "stock"}>
           <h2 id="stock-title">Stock movements</h2>
           {movements === null ? (
@@ -324,7 +389,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
         )}
         {item.tracking !== "stock" && (
           <section role="tabpanel" id="panel-custody" aria-labelledby="tab-custody" hidden={tab !== "custody"}>
-            {tab === "custody" && <CheckoutsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} canHandOut={!item.archived && item.lifecycle === "active" && !item.inTransit} onChanged={load} />}
+            {tab === "custody" && <CheckoutsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} canHandOut={!item.archived && item.lifecycle === "active" && !item.inTransit} capacity={{ quantity: item.quantity, checkedOut: item.checkedOut, individual: item.tracking === "individual", activeWork: item.activeWork, current: item.condition }} onChanged={load} />}
           </section>
         )}
         {item.tracking !== "stock" && (
@@ -332,12 +397,16 @@ export function ItemDetailScreen({ id }: { id: string }) {
             {tab === "work" && <ActionsScreen item={{ id: item.id, name: item.name, tag: item.tag, quantity: item.quantity }} onChanged={load} />}
           </section>
         )}
+        {item.tracking!=="stock" && <section role="tabpanel" aria-labelledby="tab-finance" id="panel-finance" hidden={tab!=="finance"}>
+          {tab==="finance" && <AssetFinance id={item.id} active={!item.archived && item.lifecycle==="active" && !item.inTransit}/>}
+        </section>}
         <section className="card" aria-labelledby="history-title" role="tabpanel" id="panel-history" hidden={tab !== "history"}>
           <h2 id="history-title">History</h2>
           <ol className="timeline">
             {item.history.map((entry, index) => (
               <li key={index}>
-                <strong>{HISTORY_LABEL[entry.action] ?? entry.action}</strong>
+                <strong>{historyLine(entry, item.attachments).text}</strong>
+                {historyLine(entry, item.attachments).note && <span className="muted">{historyLine(entry, item.attachments).note}</span>}
                 <span className="muted">
                   {entry.actor}, {formatDateTime(entry.at)}
                 </span>
@@ -348,24 +417,16 @@ export function ItemDetailScreen({ id }: { id: string }) {
       </div>
 
       {tab === "details" && (
-        <PlaceControl key={`${item.id}:${item.version}`} item={{ id: item.id, labId: item.labId, version: item.version, place: item.place, wholeSite: item.wholeSite }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />
+        <PlaceControl key={`${item.id}:${item.version}`} item={{ id: item.id, labId: item.labId, version: item.version, place: item.place, wholeSite: item.wholeSite }} canWrite={canWrite} onChanged={load} />
+      )}
+      {tab === "details" && item.tracking !== "stock" && (
+        <ItemPersonPanel key={`${item.id}:${item.version}:person`} item={{ id: item.id, version: item.version, person: item.person }} canWrite={canWrite} onChanged={load} />
       )}
       {tab === "details" && item.tracking !== "stock" && (
         <PartsPanel item={{ id: item.id, name: item.name, tag: item.tag, labId: item.labId, version: item.version, tracking: item.tracking }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />
       )}
 
       {editing && <ItemEditPanel itemId={item.id} onClose={() => setEditing(false)} onSaved={() => void load()} />}
-      {ticketing && (
-        <NewTicketPanel
-          options={ticketOptions}
-          asset={{ id: item.id, label: `${item.tag} ${item.name}, ${item.labCode} – ${item.labName}` }}
-          onClose={() => setTicketing(false)}
-          onSaved={(ticket) => {
-            setTicketing(false);
-            shell.toast({ message: `Submitted ${ticket.ref} about ${item.tag}.`, actionLabel: "Open", onAction: () => window.location.assign(`/tickets/${ticket.id}`) });
-          }}
-        />
-      )}
     </div>
   );
 }
@@ -424,4 +485,33 @@ function RetireForm({ item, onDone }: { item: ItemDetail; onDone: () => void }) 
       </div>
     </form>
   );
+}
+
+import { type Asset } from "./InventoryScreen";
+import type { Timeline } from "@/lib/server/asset-history";
+
+import { Button as ProfileButton, Card as ProfileCard, Problem as ProfileProblem } from "./WorkspaceUI";
+
+export function AssetTimeline({ id }: {id:string}) {
+  const [data, set] = useState<Timeline>();
+  const [error, fail] = useState("");
+  const [busy, loading] = useState(false);
+  const load = useCallback((before?:string) => {
+    loading(true);
+    read<Timeline>("/api/items/" + id + "/history" + (before ? "?before=" + before : ""))
+      .then(next => set(old => before && old ? { ...next, events:[...old.events, ...next.events] } : next))
+      .catch(() => fail("History unavailable.")).finally(() => loading(false));
+  }, [id]);
+  useEffect(() => load(), [load]);
+  return <ProfileCard title="Asset history">
+    <ProfileProblem message={error} />
+    {data?.events.map((event,i) => <div key={i} className="ws-entry af-event">
+      <time dateTime={event.at} title={formatDateTime(event.at)}>{formatDate(event.at)}</time>
+      <span><strong>{activityLabel(event.action)}</strong>
+        {event.outcome && " · " + event.outcome.replaceAll("_"," ")}<small>{event.actor} · {formatDateTime(event.at).slice(-5)}</small></span>
+    </div>)}
+    {busy && <p role="status">Loading history…</p>}
+    {data && !data.events.length && <p>No events to show.</p>}
+    {data?.next && <ProfileButton disabled={busy} onClick={() => load(data.next!)}>Earlier events</ProfileButton>}
+  </ProfileCard>;
 }
