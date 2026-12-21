@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { listInventory, type ItemRow } from "@/lib/server/inventory";
-import { listPeople, type Person } from "@/lib/server/people";
+import { listInventory, type ItemRow } from "@/lib/server/assets/inventory";
+import { listPeople, type Person } from "@/lib/server/sites/people";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: ItemRow };

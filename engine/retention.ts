@@ -1,8 +1,8 @@
 import {existsSync,lstatSync,rmSync} from "node:fs";
 import path from "node:path";
 import {changeJournal,readJournal,inspectCopy,destinationOf,type Copy} from "./backup-journal";
-import {retentionCandidates} from "../lib/server/backup-management";
-import {trashUpload,verifyUpload,type Fetch,type GoogleLink} from "../lib/server/google-drive";
+import {retentionCandidates} from "../lib/server/backup/backup-management";
+import {trashUpload,verifyUpload,type Fetch,type GoogleLink} from "../lib/server/backup/google-drive";
 
 export function cleanupWarning(){
   changeJournal(j=>{const warning="A previous copy could not be removed. Review backup storage.";

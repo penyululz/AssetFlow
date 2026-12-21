@@ -9,12 +9,12 @@ import { checkoutCapacity } from "@/lib/domain/condition";
 import { tidyName } from "@/lib/domain/names";
 import { isDate, todayIn } from "@/lib/domain/weeks";
 import type { Actor } from "../auth";
-import { checkedOutUnits, listCheckouts, listRequests, type Checkout, type CheckoutRequest } from "../checkouts";
-import { readCurrentCondition } from "../condition";
+import { checkedOutUnits, listCheckouts, listRequests, type Checkout, type CheckoutRequest } from "../movements/checkouts";
+import { readCurrentCondition } from "../assets/condition";
 import { rows, type Tx } from "../db";
 import { conflict, forbidden, notFound, validation, type Issue as FieldIssue } from "../errors";
 import { isUuid } from "../query-helpers";
-import { hasLoanHold, OPEN_END, readWindow, recordRequestStep, reservableUnits, reservedUnits } from "../reservations";
+import { hasLoanHold, OPEN_END, readWindow, recordRequestStep, reservableUnits, reservedUnits } from "../movements/reservations";
 
 const blank = (value: unknown) => value == null || value === "";
 const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);

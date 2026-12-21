@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { NotificationsScreen } from "@/components/NotificationsScreen";
+import { AppShell } from "@/components/shell/AppShell";
+import { NotificationsScreen } from "@/components/home/NotificationsScreen";
 import { sharedPage } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 

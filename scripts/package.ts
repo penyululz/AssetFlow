@@ -24,6 +24,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import path from "node:path";
 import { builtinModules, createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { copyDatabase } from "./database-runtime";
 import { verifyStagedPackages } from "./stage-versions";
 
 const require = createRequire(import.meta.url);
@@ -59,7 +60,7 @@ const npmVersion = execFileSync(node, [npm, "--version"], { encoding: "utf8", wi
 if ("npm@" + npmVersion !== manifest.packageManager) throw new Error(`Expected ${manifest.packageManager}, found npm@${npmVersion}`);
 const run = (args: string[], cwd = root) => execFileSync(node, args, { cwd, stdio: "inherit", env: { ...process.env, [linux ? "PATH" : "Path"]: path.dirname(node) + path.delimiter + (process.env.PATH ?? ""), NEXT_TELEMETRY_DISABLED: "1" } });
 // Links inside the build (Next links its external packages) are copied as what they point at: an installation has no links.
-const copy = (from: string, to: string, filter?: (source: string) => boolean) => cpSync(from, to, { recursive: true, filter: source => !source.endsWith(".map") && (!filter || filter(source)), dereference: true });
+const copy = (from: string, to: string, filter?: (source: string) => boolean) => cpSync(from, to, { recursive: true, filter: source => !/(\.map|\.nft\.json)$/.test(source) && (!filter || filter(source)), dereference: true });
 
 if (!process.argv.includes("--skip-build")) {
   console.log("Building the application…");
@@ -84,6 +85,8 @@ copy(standalone, stage, (source) => {
   const relative = path.relative(standalone, source);
   if (!relative) return true;
   if (relative.split(path.sep).some((part) => /^\.env(?:\.|$)/.test(part))) return false;
+  // Next's image resizer is switched off (next.config.ts), so its native library is never loaded.
+  if (/^node_modules[\\/](@img|sharp)([\\/]|$)/.test(relative)) return false;
   return [".next", "node_modules", "server.js", "package.json"].includes(relative.split(path.sep)[0]!);
 });
 copy(path.join(root, ".next", "static"), path.join(stage, ".next", "static"));
@@ -138,7 +141,7 @@ cpSync(node, path.join(runtime, "node", nodeName));
 verifyNode(path.join(runtime, "node", nodeName));
 console.log(`Verified staged Node ${expectedNode} and build npm ${npmVersion}`);
 cpSync(path.join(tools, "node", "LICENSE"), path.join(runtime, "node", "LICENSE"));
-for (const part of ["bin", "lib", "share"]) copy(path.join(tools, "pgsql", part), path.join(runtime, "pgsql", part), (source) => !/\.(pdb|lib|a)$/i.test(source) && !/[\\/]share[\\/](doc|man)([\\/]|$)/.test(source));
+copyDatabase(path.join(tools, "pgsql"), path.join(runtime, "pgsql"));
 
 const licenses = path.join(stage, "licenses");
 mkdirSync(licenses, { recursive: true });

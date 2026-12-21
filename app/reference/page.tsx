@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { ReferenceScreen } from "@/components/ReferenceScreen";
+import { AppShell } from "@/components/shell/AppShell";
+import { ReferenceScreen } from "@/components/settings/ReferenceScreen";
 import { pageSummary } from "@/lib/server/page";
 
 export const dynamic = "force-dynamic";

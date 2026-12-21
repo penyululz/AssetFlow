@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { getWeek } from "@/lib/server/inspections";
-import { buildWeekReport, type WeekReport } from "@/lib/server/reports";
+import { getWeek } from "@/lib/server/inspections/inspections";
+import { buildWeekReport, type WeekReport } from "@/lib/server/reports/reports";
 import { addLab, failure, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string } };

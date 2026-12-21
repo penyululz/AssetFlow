@@ -1,5 +1,5 @@
 import { deletePlan, DELETE_KINDS, type DeleteKind } from "@/lib/server/delete";
-import { deletionReview } from "@/lib/server/asset-access";
+import { deletionReview } from "@/lib/server/assets/asset-access";
 import { forbidden, validation } from "@/lib/server/errors";
 import { route } from "@/lib/server/http";
 

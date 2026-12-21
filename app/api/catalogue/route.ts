@@ -1,7 +1,7 @@
 import { route } from "@/lib/server/http";
 import { validation } from "@/lib/server/errors";
 import { isUuid } from "@/lib/server/query-helpers";
-import { requestCatalogue } from "@/lib/server/reservations";
+import { requestCatalogue } from "@/lib/server/movements/reservations";
 
 /**
  * GET /api/catalogue?lab=&from=&until=&q= : what can be borrowed at one site, with how many units could still be

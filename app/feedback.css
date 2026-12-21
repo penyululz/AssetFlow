@@ -15,11 +15,36 @@
     transition-duration: 70ms;
   }
   .af-row > .af-glyph:last-child { transition: translate 160ms ease-out; }
-  dialog[open]::backdrop { animation: af-dim 150ms ease-out; }
-  dialog[open] > :first-child { animation: af-reveal 175ms cubic-bezier(.2,.85,.2,1); }
+  /* A dialog grows into place and, where the page keeps it, shrinks away again. */
+  dialog {
+    transition: opacity 160ms ease-out, scale 160ms ease-out, overlay 160ms allow-discrete, display 160ms allow-discrete;
+    opacity: 0;
+    scale: .97;
+  }
+  dialog[open] { opacity: 1; scale: 1; transition-duration: 200ms, 340ms, 200ms, 200ms; transition-timing-function: ease-out, var(--am-settle), ease, ease; }
+  @starting-style { dialog[open] { opacity: 0; scale: .94; } }
+  dialog::backdrop { opacity: 0; transition: opacity 180ms ease-out, overlay 180ms allow-discrete, display 180ms allow-discrete; }
+  dialog[open]::backdrop { opacity: 1; }
+  @starting-style { dialog[open]::backdrop { opacity: 0; } }
+
+  /* Folded sections open to their own height instead of jumping. */
+  :root { interpolate-size: allow-keywords; }
+  details::details-content { height: 0; overflow: clip; transition: height 240ms var(--am-arrive), content-visibility 240ms allow-discrete; }
+  /* Opening shows the content at once: a refused save opens a section and puts the cursor in it straight away. */
+  details[open]::details-content { height: auto; transition: height 240ms var(--am-arrive); }
+
+  /* A saved mark lands with a small settle, once. */
+  .saved-note > .icon, .status-chip[data-tone="good"] > .icon { animation: af-pop 420ms var(--am-settle); }
+  /* Working: the control breathes until the answer comes. */
+  :is(.button, .ws-action, .af-primary, .af-row, .af-outline)[aria-busy="true"] { animation: af-working 900ms ease-in-out infinite alternate; }
+
+  /* From one page to the next: a short cross-fade in place of a white flash. Clicks are never held back by it. */
+  @view-transition { navigation: auto; }
+  ::view-transition { pointer-events: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 160ms; }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .af-row:not(:disabled):hover > .af-glyph:last-child { translate: 3px; }
 }
-@keyframes af-dim { from { opacity: 0; } }
-@keyframes af-reveal { from { translate: 0 4px; opacity: .6; } }
+@keyframes af-pop { from { scale: .4; } }
+@keyframes af-working { to { opacity: .62; } }

@@ -1,6 +1,6 @@
-import { AppShell } from "@/components/AppShell";
+import { AppShell } from "@/components/shell/AppShell";
 import { sharedPage } from "@/lib/edition/ui";
-import { ReportScreen } from "@/components/ReportsScreen";
+import { ReportScreen } from "@/components/reports/ReportsScreen";
 import { pageSummary } from "@/lib/server/page";
 
 export const dynamic = "force-dynamic";

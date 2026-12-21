@@ -1,7 +1,7 @@
 import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
-import { buildWeekReport, reportHistory } from "@/lib/server/reports";
-import { requireWeekReader } from "@/lib/server/inspection-access";
+import { buildWeekReport, reportHistory } from "@/lib/server/reports/reports";
+import { requireWeekReader } from "@/lib/server/inspections/inspection-access";
 
 /** The week's report as it stands now (preview), with what blocks submission, and its submitted revisions. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string; friday: string }> }) {

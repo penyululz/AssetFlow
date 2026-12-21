@@ -1,7 +1,14 @@
-/** Launch the packaged window (or AM_DESKTOP_SOURCE=1 for the development runtime) with disposable records. */
-import { _electron as electron, expect } from "@playwright/test";
+/**
+ * Launch the packaged window (or AM_DESKTOP_SOURCE=1 for the development runtime) with disposable records.
+ *
+ * The packaged program refuses Node's inspector, which is how a test drives the window's own code. There the page is
+ * driven through the browser's debugging port, and the menu is checked in the source run only.
+ */
+import { _electron as electron, chromium, expect } from "@playwright/test";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -15,10 +22,37 @@ const data = mkdtempSync(path.join(os.tmpdir(), "am-window-"));
 const env = { ...process.env, AM_DATA_DIR: data, AM_BACKUPS_DIR: path.join(data,"backups"),
   APPDATA:path.join(data,"roaming"),LOCALAPPDATA:path.join(data,"local") };
 delete env.ELECTRON_RUN_AS_NODE;
+/** The packaged window, with the same three uses as Playwright's Electron handle: its pages, closing it, and its version. */
+async function launchPackaged(args) {
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address();
+  probe.close();
+  const child = spawn(executable, [...args, "--remote-debugging-port=" + port], { env, stdio: "ignore" });
+  const ended = once(child, "exit");
+  let browser;
+  for (let i = 0; i < 120 && !browser && child.exitCode === null; i++) {
+    browser = await chromium.connectOverCDP("http://127.0.0.1:" + port).catch(() => undefined);
+    if (!browser) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  if (!browser) { child.kill(); throw new Error("The packaged window did not start."); }
+  const windows = () => browser.contexts().flatMap((context) => context.pages());
+  return {
+    windows,
+    version: async () => /Electron\/([\d.]+)/.exec(await windows()[0].evaluate(() => navigator.userAgent))?.[1] ?? "unknown",
+    async close() {
+      // Asks the window to close, as its X does. The program must then stop its database and end by itself.
+      spawnSync("taskkill", ["/PID", String(child.pid)], { windowsHide: true, stdio: "ignore" });
+      const done = await Promise.race([ended.then(() => true), new Promise((resolve) => setTimeout(resolve, 30_000, false))]);
+      if (!done) { child.kill(); throw new Error("Closing the window did not end the program."); }
+    },
+  };
+}
 let desktop;
 try {
-  desktop = await electron.launch({ executablePath: executable, args: [...(source ? [path.join(root, "desktop")] : []), "--user-data-dir="+path.join(data,"profile")], env, timeout: 180_000 });
-  const runtimeVersion = await desktop.evaluate(() => process.versions.electron);
+  const profile = "--user-data-dir="+path.join(data,"profile");
+  desktop = !source ? await launchPackaged([profile]) : await electron.launch({ executablePath: executable, args: [path.join(root, "desktop"), profile], env, timeout: 180_000 });
+  const runtimeVersion = source ? await desktop.evaluate(() => process.versions.electron) : await desktop.version();
   if (source) expect(runtimeVersion).toBe(JSON.parse(readFileSync(path.join(root, "desktop", "node_modules", "electron", "package.json"), "utf8")).version);
   console.log(`Testing ${source ? "source" : "packaged"} desktop on Electron ${runtimeVersion}.`);
   const deadline = Date.now() + 180_000;
@@ -34,13 +68,14 @@ try {
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   const url = new URL(page.url()).origin;
   expect(new URL(url).hostname).toBe("127.0.0.1");
+  if (source) {
   const commands=await desktop.evaluate(({Menu})=>Menu.getApplicationMenu()?.items.find(i=>i.label==="File")?.submenu?.items
     .filter(i=>i.enabled).map(i=>i.label));
   expect(commands).toEqual(expect.arrayContaining(["Test or restore a backup…","Unlock a Drive backup…","Backup history and schedule…","Close AssetFlow"]));
   console.log("PASSED File menu recovery and history commands are enabled.");
-  // Hosted sign-in redirects to the local workspace. Removed routes remain missing.
-  await page.goto(url+"/sign-in");
-  await expect(page).toHaveURL(url+"/");
+  }
+  // There is no sign-in here. Community has no such page; the paid editions send it to the local workspace.
+  if ((await page.goto(url+"/sign-in"))?.status() !== 404) await expect(page).toHaveURL(url+"/");
   for (const route of ["/setup", "/change-password", "/users"]) {
     const response = await page.goto(`${url}${route}`);
     if (response?.status() !== 404) throw new Error(`${route} answered ${response?.status()}; it should no longer exist.`);
@@ -64,12 +99,14 @@ try {
   await expect(page.getByTestId("inventory").locator("tbody tr",{hasText:"Test RAM module"})).toContainText("L1-E-001");
   if (process.env.AM_SMOKE_SCREENSHOT) await page.screenshot({ path: process.env.AM_SMOKE_SCREENSHOT, fullPage: true });
   console.log(`PASSED ${source ? "source" : "packaged"} desktop: no-account startup, legacy page redirects, lab/item creation and saved records after reload.`);
+  if (source) {
   await desktop.evaluate(({Menu})=>{
     const item=Menu.getApplicationMenu()?.items.find(i=>i.label==="File")?.submenu?.items.find(i=>i.label==="Backup history and schedule…");
     item.click();
   });
   await expect(page.getByTestId("settings-google")).toBeVisible({timeout:15000});
   console.log("PASSED File menu opens backup settings.");
+  }
   await desktop.close();
   desktop = null;
   const status = spawnSync(pgctl, ["status", "-D", path.join(data, "pgdata")], { windowsHide: true, stdio: "ignore" });

@@ -1,4 +1,4 @@
-import { requireEvidence } from "../repair-state";
+import { requireEvidence } from "../maintenance/repair-state";
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import { isDate, todayIn } from "@/lib/domain/weeks";
@@ -6,7 +6,7 @@ import { COMPLETED, NEEDS_REASON, PENDING, REOPEN_TO, TERMINAL, TRANSITIONS } fr
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
-import { listIssues, listWorkOrders, type Issue, type WorkOrder } from "../issues";
+import { listIssues, listWorkOrders, type Issue, type WorkOrder } from "../maintenance/issues";
 import { isUuid } from "../query-helpers";
 
 const text = (value: unknown, max = 500) => (typeof value === "string" ? tidyName(value).slice(0, max) || null : null);

@@ -199,6 +199,8 @@ function showMain() {
     event.preventDefault();
     void quit();
   });
+  // A window that goes away without being asked to close must not leave the program and its database running unseen.
+  main.on("closed", () => void quit());
   void main.loadURL(origin);
 }
 

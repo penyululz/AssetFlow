@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { listInventory, type ItemRow } from "@/lib/server/inventory";
+import { listInventory, type ItemRow } from "@/lib/server/assets/inventory";
 import { isRetryable } from "@/lib/server/mutations";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 

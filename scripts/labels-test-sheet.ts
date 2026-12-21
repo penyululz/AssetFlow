@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { labelsPdf, type LabelData } from "../lib/server/labels";
+import { labelsPdf, type LabelData } from "../lib/server/assets/labels";
 
 /** Writes a sheet of six test labels to the path given as the first argument, for scanning with a phone. */
 const out = process.argv[2];

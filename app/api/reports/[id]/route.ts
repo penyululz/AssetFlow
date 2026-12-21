@@ -1,6 +1,6 @@
 import { route } from "@/lib/server/http";
-import { getRevision } from "@/lib/server/reports";
-import { inspectionLab, requireWeekReader } from "@/lib/server/inspection-access";
+import { getRevision } from "@/lib/server/reports/reports";
+import { inspectionLab, requireWeekReader } from "@/lib/server/inspections/inspection-access";
 
 /** GET /api/reports/{inspectionId}?revision= : one stored revision, exactly as submitted. Hosted: that site's inspectors and reviewers. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {

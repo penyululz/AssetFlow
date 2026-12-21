@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Actor } from "../auth";
 import type { Tx } from "../db";
 import { AppError, validation, type Issue } from "../errors";
-import type { ItemRow } from "../inventory";
+import type { ItemRow } from "../assets/inventory";
 import { assetNumberHolder, assetNumberTaken, parseItemCreate, runItemCreate, tagOwner, type ItemCreateInput } from "./item-create";
 
 const ROW_FIELDS = ["tag", "serial", "ipAddress", "anydeskId", "location", "notes", "assetNumber"] as const;

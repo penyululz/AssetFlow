@@ -21,9 +21,7 @@ desktop/node_modules/
 .google/
 MOVE-MANIFEST.txt
 
-# Stage 5 local build inputs and console output
-/assetflow-build-vm/
-/console-dist/
+# Local build inputs and console output
 
 /packaging/docker/secrets/
 /packaging/inputs/
@@ -37,5 +35,3 @@ MOVE-MANIFEST.txt
 *.p12
 *.key
 .env.*
-pro/packaging/inputs/
-pro/packaging/docker/secrets/

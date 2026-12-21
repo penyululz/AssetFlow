@@ -13,10 +13,10 @@ import { storeFile } from "@/lib/server/files";
 import { readLimitedMultipart } from "@/lib/server/http";
 import "@/lib/server/job-kinds";
 import { getJob, kick, registerJob, type Job } from "@/lib/server/jobs";
-import { seatsOnItem } from "@/lib/server/licences";
-import { readWorkbook } from "@/lib/server/workbook";
-import type { ImportResult } from "@/lib/server/workbook-import";
-import { inspectArchive, LIMITS, loadGrids } from "@/lib/server/workbook-load";
+import { seatsOnItem } from "@/lib/server/purchasing/licences";
+import { readWorkbook } from "@/lib/server/workbooks/workbook";
+import type { ImportResult } from "@/lib/server/workbooks/workbook-import";
+import { inspectArchive, LIMITS, loadGrids } from "@/lib/server/workbooks/workbook-load";
 import { addLab, failure, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string; quantity: number } };

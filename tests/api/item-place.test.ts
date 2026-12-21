@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { getItemRow } from "@/lib/server/inventory";
-import type { Place } from "@/lib/server/places";
+import { getItemRow } from "@/lib/server/assets/inventory";
+import type { Place } from "@/lib/server/sites/places";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 // Add item, Edit item and Add multiple save the item's place in the same write as the rest of the item.

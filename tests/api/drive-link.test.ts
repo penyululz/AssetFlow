@@ -2,9 +2,9 @@ import {mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {beforeEach,afterEach,expect,test,vi} from "vitest";
-import {manageBackup} from "@/lib/server/backup-management";
-import {writeLink,backupNowAsked,googleDir,readLink,saveClient,useSealer} from "@/lib/server/google-drive";
-import {startAccountChange,confirmAccountChange,createConsent,confirmGoogleLink,cancelGoogleLink,googleStatus,startGoogleLink,useGoogleFetch} from "@/lib/server/google-link";
+import {manageBackup} from "@/lib/server/backup/backup-management";
+import {writeLink,backupNowAsked,googleDir,readLink,saveClient,useSealer} from "@/lib/server/backup/google-drive";
+import {startAccountChange,confirmAccountChange,createConsent,confirmGoogleLink,cancelGoogleLink,googleStatus,startGoogleLink,useGoogleFetch} from "@/lib/server/backup/google-link";
 import {changeJournal,destinationOf,readJournal} from "../../engine/backup-journal";
 import {fakeProvider,backupClock} from "../helpers/backup-doubles";
 

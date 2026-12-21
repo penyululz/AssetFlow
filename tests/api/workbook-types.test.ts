@@ -10,8 +10,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { storeFile } from "@/lib/server/files";
 import "@/lib/server/job-kinds";
 import { getJob, kick, type Job } from "@/lib/server/jobs";
-import type { ImportResult, WorkbookPreview } from "@/lib/server/workbook-import";
-import { loadLists, productTypeOf } from "@/lib/server/workbook-map";
+import type { ImportResult, WorkbookPreview } from "@/lib/server/workbooks/workbook-import";
+import { loadLists, productTypeOf } from "@/lib/server/workbooks/workbook-map";
 import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;

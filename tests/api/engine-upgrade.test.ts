@@ -1,6 +1,6 @@
 import { extensionCount } from "../../lib/db/edition";
 /**
- * Upgrading a workspace (3.4 Stage 2, spec 5.10): a workspace with records is backed up and the backup checked before
+ * Upgrading a workspace: a workspace with records is backed up and the backup checked before
  * any migration runs (M1), and a database made by a newer program is refused (M2). Runs in a throwaway data folder
  * with its own PostgreSQL cluster.
  */

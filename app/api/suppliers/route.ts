@@ -1,5 +1,5 @@
 import {route} from "@/lib/server/http";
-import {listSuppliers} from "@/lib/server/suppliers";
+import {listSuppliers} from "@/lib/server/purchasing/suppliers";
 import {requirePermission} from "@/lib/server/principal";
 import {can} from "@/lib/domain/permissions";
 import {isUuid} from "@/lib/server/query-helpers";

@@ -1,5 +1,5 @@
 /**
- * Who is asking, and what they may do (3.4 Stage 2, spec 5.2 and 5.5). In standalone this is always the local operator,
+ * Who is asking, and what they may do. In standalone this is always the local operator,
  * who holds every permission except running other people's accounts. In a hosted workspace it is the account behind a
  * live session, with the grants it holds right now.
  */

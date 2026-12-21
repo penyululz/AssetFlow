@@ -1,10 +1,10 @@
 import {sql} from "drizzle-orm";
 import {rows,snapshot} from "@/lib/server/db";
 import {can} from "@/lib/domain/permissions";
-import {requireWeekReader} from "@/lib/server/inspection-access";
+import {requireWeekReader} from "@/lib/server/inspections/inspection-access";
 import {forbidden} from "@/lib/server/errors";
 import {isUuid} from "@/lib/server/query-helpers";
-import { listAssessments } from "@/lib/server/assessments";
+import { listAssessments } from "@/lib/server/maintenance/assessments";
 import { route } from "@/lib/server/http";
 
 /** GET /api/items/{id}/assessments?history=1 : the item's assessments, latest first. With history, superseded revisions too. */

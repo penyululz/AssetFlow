@@ -1,4 +1,4 @@
-import { listCheckouts, listRequests } from "@/lib/server/checkouts";
+import { listCheckouts, listRequests } from "@/lib/server/movements/checkouts";
 import { route } from "@/lib/server/http";
 import { requireAnywhere } from "@/lib/server/principal";
 

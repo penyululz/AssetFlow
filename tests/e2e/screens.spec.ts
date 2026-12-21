@@ -8,6 +8,7 @@ const out = path.resolve(import.meta.dirname, "../../test-results/screens");
 test("screens render for review", async ({ page, playwright, baseURL }, info) => {
   const local = await api(playwright.request, baseURL!);
   const lab = await createLab(local, `Electronics ${info.project.name} ${Date.now() % 10000}`);
+  await createLab(local, `Stores ${info.project.name} ${Date.now() % 10000}`); // with one site the form does not ask which
   for (const [kind, name, extra] of [
     ["equipment", "Projector", { tracking: "individual", model: "Epson EB-X51", location: "Ceiling mount" }],
     ["equipment", "Desktop PC", { tracking: "individual", model: "Dell OptiPlex 7010", location: "Row A" }],

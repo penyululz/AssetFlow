@@ -1,8 +1,8 @@
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
-import { reportToExcel, reportToPdf, safeCell } from "@/lib/server/export";
-import { buildWeekReport, getRevision } from "@/lib/server/reports";
+import { reportToExcel, reportToPdf, safeCell } from "@/lib/server/reports/export";
+import { buildWeekReport, getRevision } from "@/lib/server/reports/reports";
 import { addLab, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };
@@ -33,7 +33,7 @@ afterAll(async () => t.close());
 
 describe("scenario Y: exports come from the stored report and agree with it", () => {
   test("the Excel file carries the register and the week in the layout of the import workbook, and reads back as one", async () => {
-    const { readWorkbook } = await import("@/lib/server/workbook");
+    const { readWorkbook } = await import("@/lib/server/workbooks/workbook");
     const { meta, report } = await getRevision(t.db, t.admin, inspectionId);
     const read = await readWorkbook(await reportToExcel(meta, report));
     expect(read.weeks.map((week) => [week.sheet, week.weekEnding, week.preparedBy])).toEqual([[`WEEK ${W}`, W, meta.submittedBy]]);

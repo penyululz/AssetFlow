@@ -1,5 +1,5 @@
 import "@/lib/server/job-kinds";
-import { attention, unreadCount } from "@/lib/server/attention";
+import { attention, unreadCount } from "@/lib/server/reports/attention";
 import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
 import { kick } from "@/lib/server/jobs";

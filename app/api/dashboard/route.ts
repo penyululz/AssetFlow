@@ -1,5 +1,5 @@
 import {route} from "@/lib/server/http";
-import {dashboard} from "@/lib/server/dashboard";
+import {dashboard} from "@/lib/server/reports/dashboard";
 
 export async function GET(request:Request){
   const q=new URL(request.url).searchParams;

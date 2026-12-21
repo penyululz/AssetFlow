@@ -1,5 +1,5 @@
 import { route } from "@/lib/server/http";
-import { lookupCode } from "@/lib/server/scan";
+import { lookupCode } from "@/lib/server/assets/scan";
 
 /** GET /api/scan?code= : the item a scanned or typed code names, or `{ match: null }`. */
 export async function GET(request: Request) {

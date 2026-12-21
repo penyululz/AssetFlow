@@ -14,17 +14,19 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { secretStore } from "./platform";
-import { restrictFolder, verifyRestricted } from "./acl";
+import { restrictFolder, verifyAllRestricted, verifyRestricted } from "./acl";
 import { maintenanceLock } from "./backup";
 import { DEFAULT_PORTS, paths, programs, readSettings, requireRealFolder, writeSettings, type Settings } from "./config";
 import { APP_ROLE, databaseUrl, ensureRoles, initCluster, prepareDatabase, startServer, stopServer } from "./database";
 import { recoverInterruptedRestore } from "./recovery";
-import { createSecrets, loadAdminSecrets, loadAppSecrets } from "./secrets";
+import { createSecrets, loadAppSecrets, loadSecrets } from "./secrets";
 
 export type InitOptions = {
   ports?: Partial<Settings["ports"]>;
   /** A data folder that will receive a backup: everything is made except the database itself, which the restore creates. */
   forRestore?: boolean;
+  /** Leaves the database running for the caller, instead of stopping it only for it to be started again. */
+  keepRunning?: boolean;
 };
 
 /**
@@ -40,12 +42,12 @@ export async function init(options: InitOptions = {}): Promise<{ config: Setting
   mkdirSync(where.secretsDir, { recursive: true }); // where the lock lives
   mkdirSync(where.configDir, { recursive: true });
   // Before anything is written into them: this account, SYSTEM and Administrators only (threat model T-F1).
-  for (const folder of [where.secretsDir, where.configDir]) {
-    if (verifyRestricted(folder).ok) continue;
-    restrictFolder(folder);
-    const check = verifyRestricted(folder);
-    if (!check.ok) throw new Error(`The folder ${folder} could not be limited to this account, SYSTEM and Administrators${check.extra.length ? ` (also open to ${check.extra.join(", ")})` : ""}. Nothing was written into it.`);
-  }
+  const guarded = [where.secretsDir, where.configDir];
+  const before = verifyAllRestricted(guarded);
+  const open = guarded.filter((_, index) => !before[index]!.ok);
+  for (const folder of open) restrictFolder(folder);
+  for (const [index, check] of (open.length ? verifyAllRestricted(open) : []).entries())
+    if (!check.ok) throw new Error(`The folder ${open[index]} could not be limited to this account, SYSTEM and Administrators${check.extra.length ? ` (also open to ${check.extra.join(", ")})` : ""}. Nothing was written into it.`);
   // Never at the same time as a backup, a restore or another start. Taken first, before anything is changed.
   const release = maintenanceLock(undefined, "set-up");
   try {
@@ -56,19 +58,21 @@ export async function init(options: InitOptions = {}): Promise<{ config: Setting
       writeSettings(config);
     }
     createSecrets();
-    const secrets = { ...loadAdminSecrets(), ...loadAppSecrets() };
+    const secrets = loadSecrets();
     let created = false;
     try {
       created = config.server ? false : initCluster(secrets);
       const startedHere = startServer(config);
+      let ready = false;
       try {
         await recoverInterruptedRestore(config, secrets);
         mkdirSync(where.files, { recursive: true });
         // The roles are needed by every data folder, including one that will receive a backup; only the database itself waits for the restore.
         await ensureRoles(config, secrets);
         if (!options.forRestore) await prepareDatabase(config, secrets);
+        ready = true;
       } finally {
-        if (startedHere) stopServer(); // one that was already running is left running
+        if (startedHere && !(ready && options.keepRunning)) stopServer(); // one that was already running is left running
       }
     } finally {
       rmSync(where.bootstrapDir, { recursive: true, force: true }); // held the one-time password file while the cluster was made

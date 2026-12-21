@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { getLicence, listLicences, revealLicenceKey, seatsOnItem, type Licence, type Seat } from "@/lib/server/licences";
+import { getLicence, listLicences, revealLicenceKey, seatsOnItem, type Licence, type Seat } from "@/lib/server/purchasing/licences";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Saved = { licence: Licence; seats: Seat[] };

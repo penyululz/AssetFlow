@@ -11,7 +11,7 @@ const uploads: { file: File; finish: (stored: Stored) => void; fail: (error: unk
 const writes: { action: string; payload: unknown }[] = [];
 const toast = vi.fn();
 
-vi.mock("@/components/AppShell", () => {
+vi.mock("@/components/shell/AppShell", () => {
   const shell = () => ({ user: { id: "user-1" }, toast });
   return { useShell: shell, useManagement: shell, useFormChanges: () => undefined };
 });
@@ -24,7 +24,7 @@ vi.mock("@/lib/client/api", async (original) => ({
   },
 }));
 
-import { AttachForm } from "@/components/AssessmentAttachments";
+import { AttachForm } from "@/components/maintenance/AssessmentAttachments";
 import { clearAllDrafts, getDraft } from "@/lib/client/drafts";
 import type { Assessment } from "@/lib/client/types";
 

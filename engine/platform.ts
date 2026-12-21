@@ -9,6 +9,8 @@ export function programFile(folder: string, name: string, platform: NodeJS.Platf
 export type SecretStore = {
   seal(file: string, value: unknown): void;
   open<T>(file: string, what: string): T;
+  /** Several at once, in the same order. On Windows this starts PowerShell once in place of once for each. */
+  openAll(wanted: { file: string; what: string }[]): unknown[];
 };
 
 export function readPrivateFile(file: string): Buffer {
@@ -34,12 +36,12 @@ const powershell = (script: string, input: string) => {
       input, encoding:"utf8", windowsHide:true, maxBuffer:1024*1024, stdio:["pipe","pipe","pipe"],
     }).trim();
     if (!result) throw new Error();
-    return Buffer.from(result, "base64");
+    return result.split(/\r?\n/).map(line => Buffer.from(line, "base64"));
   } catch { throw new Error("Windows credential protection failed."); }
 };
 
 const PROTECT = `Add-Type -AssemblyName System.Security; $plain=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($plain, [Text.Encoding]::UTF8.GetBytes('AssetManagement.v1'), 'LocalMachine'))`;
-const UNPROTECT = `Add-Type -AssemblyName System.Security; $sealed=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($sealed, [Text.Encoding]::UTF8.GetBytes('AssetManagement.v1'), 'LocalMachine'))`;
+const UNPROTECT = `Add-Type -AssemblyName System.Security; foreach ($line in [Console]::In.ReadToEnd().Trim() -split '\\s+') { $sealed=[Convert]::FromBase64String($line); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($sealed, [Text.Encoding]::UTF8.GetBytes('AssetManagement.v1'), 'LocalMachine')) }`;
 
 export function secretStore(platform: NodeJS.Platform = process.platform): SecretStore {
   if (platform !== "win32" && platform !== "linux") throw new Error("Unsupported credential store.");
@@ -47,16 +49,21 @@ export function secretStore(platform: NodeJS.Platform = process.platform): Secre
     seal(file, value) {
       mkdirSync(path.dirname(file), { recursive:true, mode:0o700 });
       const plain = Buffer.from(JSON.stringify(value), "utf8");
-      const bytes = platform === "win32" ? powershell(PROTECT, plain.toString("base64")) : plain;
+      const bytes = platform === "win32" ? powershell(PROTECT, plain.toString("base64"))[0]! : plain;
       writeFileSync(file, bytes, { flag:"wx", mode:0o600 });
     },
     open<T>(file: string, what: string): T {
-      if (!existsSync(file)) throw new Error(`This host has not been set up: ${what} are missing.`);
-      const bytes = readPrivateFile(file);
+      return this.openAll([{ file, what }])[0] as T;
+    },
+    openAll(wanted) {
+      for (const { file, what } of wanted) if (!existsSync(file)) throw new Error(`This host has not been set up: ${what} are missing.`);
+      const sealed = wanted.map(({ file }) => readPrivateFile(file));
+      const names = wanted.map(({ what }) => what).join(" or ");
       try {
-        const plain = platform === "win32" ? powershell(UNPROTECT, bytes.toString("base64")) : bytes;
-        return JSON.parse(plain.toString("utf8")) as T;
-      } catch { throw new Error(`The ${what} cannot be opened.`); }
+        const plain = platform === "win32" ? powershell(UNPROTECT, sealed.map((bytes) => bytes.toString("base64")).join("\n")) : sealed;
+        if (plain.length !== wanted.length) throw new Error();
+        return plain.map((bytes) => JSON.parse(bytes.toString("utf8")) as unknown);
+      } catch { throw new Error(`The ${names} cannot be opened.`); }
     },
   };
 }

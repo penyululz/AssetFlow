@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
-import { listSuppliers, type Supplier } from "@/lib/server/suppliers";
-import { listPurchases, type Purchase } from "@/lib/server/purchases";
-import { getItemDetail, listInventory } from "@/lib/server/inventory";
+import { listSuppliers, type Supplier } from "@/lib/server/purchasing/suppliers";
+import { listPurchases, type Purchase } from "@/lib/server/purchasing/purchases";
+import { getItemDetail, listInventory } from "@/lib/server/assets/inventory";
 
 let t: TestDb;
 let labId: string;

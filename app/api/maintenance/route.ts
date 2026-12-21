@@ -1,10 +1,10 @@
 import { sql } from "drizzle-orm";
 import { can } from "@/lib/domain/permissions";
 import { rows, snapshot } from "@/lib/server/db";
-import { itemServiceSummary } from "@/lib/server/issues";
+import { itemServiceSummary } from "@/lib/server/maintenance/issues";
 import { route } from "@/lib/server/http";
 import { forbidden, validation } from "@/lib/server/errors";
-import { listSchedules } from "@/lib/server/maintenance";
+import { listSchedules } from "@/lib/server/maintenance/maintenance";
 import { requirePermission } from "@/lib/server/principal";
 import { isUuid } from "@/lib/server/query-helpers";
 

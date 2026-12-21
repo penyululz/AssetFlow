@@ -1,5 +1,5 @@
-﻿import { AppShell } from "@/components/AppShell";
-import { CustomFieldsScreen } from "@/components/CustomFieldsScreen";
+﻿import { AppShell } from "@/components/shell/AppShell";
+import { CustomFieldsScreen } from "@/components/settings/CustomFieldsScreen";
 import { pageSummary } from "@/lib/server/page";
 
 export const dynamic = "force-dynamic";

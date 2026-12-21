@@ -1,5 +1,5 @@
 import { route } from "@/lib/server/http";
-import { listPeople } from "@/lib/server/people";
+import { listPeople } from "@/lib/server/sites/people";
 
 /** GET /api/people?inactive=1&q= : the people in charge, by name; inactive ones only with inactive=1. */
 export async function GET(request: Request) {

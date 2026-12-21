@@ -5,8 +5,8 @@ import { requirePermission } from "@/lib/server/principal";
 import { rows } from "@/lib/server/db";
 import { UUID } from "@/lib/server/query-helpers";
 import { forbidden } from "@/lib/server/errors";
-import { fieldsFor } from "@/lib/server/custom-fields";
-import { listPlaces } from "@/lib/server/places";
+import { fieldsFor } from "@/lib/server/assets/custom-fields";
+import { listPlaces } from "@/lib/server/sites/places";
 
 export async function GET(request:Request){
   return route(request,{permission:"inventory.view"},async ({db,principal,actor})=>{

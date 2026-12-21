@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { getFinance, listReplacements } from "@/lib/server/finance";
-import { getItemDetail } from "@/lib/server/inventory";
+import { getFinance, listReplacements } from "@/lib/server/assets/finance";
+import { getItemDetail } from "@/lib/server/assets/inventory";
 import { addLab, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;

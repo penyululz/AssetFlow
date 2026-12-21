@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { TransfersScreen } from "@/components/TransfersScreen";
+import { AppShell } from "@/components/shell/AppShell";
+import { TransfersScreen } from "@/components/transfers/TransfersScreen";
 import { sharedPage } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 

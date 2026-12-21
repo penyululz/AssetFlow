@@ -10,7 +10,7 @@ import { normalizeName } from "@/lib/domain/names";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { validation } from "../errors";
-import { personForImport } from "../people";
+import { personForImport } from "../sites/people";
 import { parseItemCreate, runItemCreate, type ItemCreateInput } from "./item-create";
 
 /** `tag`: the asset ID to look the record up by when nothing is to be made (`create` carries its own). `personName`: the person in charge a new record is given; found or made only when a record is made. */

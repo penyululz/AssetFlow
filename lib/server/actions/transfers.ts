@@ -1,5 +1,5 @@
 import { partsGuard, requireNoSeats } from "../guards";
-import { copyAttachments } from "../item-attachments";
+import { copyAttachments } from "../assets/item-attachments";
 /**
  * Transfers between labs.
  *
@@ -13,14 +13,14 @@ import { copyAttachments } from "../item-attachments";
  *   returned, never dispatched, received later, or written off as lost.
  */
 import { requireDetached } from "./parts";
-import { reservableUnits, OPEN_END } from "../reservations";
+import { reservableUnits, OPEN_END } from "../movements/reservations";
 import { todayIn } from "@/lib/domain/weeks";
-import { requireNotCheckedOut } from "../checkouts";
+import { requireNotCheckedOut } from "../movements/checkouts";
 import { sql } from "drizzle-orm";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, forbidden, notFound, validation, type Issue } from "../errors";
-import { readTransfer, type TransferOrder } from "../transfers";
+import { readTransfer, type TransferOrder } from "../movements/transfers";
 import { allocateTag } from "./item-create";
 import { inTransit, versionConflict } from "./item-edit";
 import { insufficient } from "./stock";

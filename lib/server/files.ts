@@ -5,7 +5,7 @@
  * served through a route that checks who is asking. What kind of file it is comes from its first bytes,
  * never from what the browser said it was.
  */
-import { inScope, type LabScope } from "./labs";
+import { inScope, type LabScope } from "./sites/labs";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -83,16 +83,6 @@ export const diskStore: FileStore = {
   get: (sha256) => readFile(diskPath(sha256)).catch(() => null),
 };
 
-/** The store in use. Only start-up code and tests change it. */
-let store: FileStore = diskStore;
-export function useFileStore(next: FileStore): () => void {
-  const previous = store;
-  store = next;
-  return () => {
-    store = previous;
-  };
-}
-
 /** Keeps a file. The same bytes are stored once however many times they are sent. */
 export async function storeFile(tx: Tx, actor: Actor, input: { name: string; bytes: Buffer; purpose: Purpose; labId?: string | null }): Promise<StoredFile> {
   const rule = RULES[input.purpose];
@@ -104,7 +94,7 @@ export async function storeFile(tx: Tx, actor: Actor, input: { name: string; byt
   if (input.bytes.length > (rule.maxByType?.[mime] ?? rule.max)) throw validation([{ path: "file", message: rule.say }]);
 
   const sha256 = createHash("sha256").update(input.bytes).digest("hex");
-  if (!(await store.has(sha256, input.bytes.length))) await store.put(sha256, input.bytes);
+  if (!(await diskStore.has(sha256, input.bytes.length))) await diskStore.put(sha256, input.bytes);
   return rows<StoredFile>(
     await tx.execute(sql`
       insert into files (sha256, name, mime, size, purpose, lab_id, created_by)
@@ -122,7 +112,7 @@ export async function fileRow(tx: Tx, id: string): Promise<FileRow> {
 
 /**
  * Finds a stored file by id so it can be opened. Standalone: any stored file, as the app answers on this computer
- * alone. Hosted (3.4 Stage 2): only a file of a site in `allowed`, checked at each download; a file of another site,
+ * alone. Hosted: only a file of a site in `allowed`, checked at each download; a file of another site,
  * or of no site unless every site is allowed, answers as a missing one.
  */
 export async function requireFileRead(tx: Tx, actor: Actor, id: string, allowed: LabScope = "all", hosted = false, finance:LabScope=[]): Promise<FileRow> {
@@ -146,7 +136,7 @@ export async function requireFileRead(tx: Tx, actor: Actor, id: string, allowed:
 
 /** The bytes of a stored file. Checks that what is on disk is still what was stored. */
 export async function fileBytes(file: { sha256: string; size: number }): Promise<Buffer> {
-  const bytes = await store.get(file.sha256);
+  const bytes = await diskStore.get(file.sha256);
   if (!bytes || bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.sha256) {
     throw notFound("That file is missing from this computer's storage or has been damaged. Restore it from a backup.");
   }

@@ -1,4 +1,4 @@
-﻿import { fieldsFor, listCustomFields } from "@/lib/server/custom-fields";
+﻿import { fieldsFor, listCustomFields } from "@/lib/server/assets/custom-fields";
 import { route } from "@/lib/server/http";
 
 /**

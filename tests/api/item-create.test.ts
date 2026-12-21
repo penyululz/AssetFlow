@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { listInventory } from "@/lib/server/inventory";
+import { listInventory } from "@/lib/server/assets/inventory";
 import { lookupMutation } from "@/lib/server/mutations";
 import { addLab, failure, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 

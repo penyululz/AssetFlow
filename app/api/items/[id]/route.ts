@@ -1,6 +1,6 @@
 import { route } from "@/lib/server/http";
-import { profile } from "@/lib/server/asset-evidence";
-import { getItemDetail } from "@/lib/server/inventory";
+import { profile } from "@/lib/server/assets/asset-evidence";
+import { getItemDetail } from "@/lib/server/assets/inventory";
 
 /** Full details and history of one item, for its page and for editing. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { getItemDetail, listInventory } from "@/lib/server/inventory";
+import { getItemDetail, listInventory } from "@/lib/server/assets/inventory";
 import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;

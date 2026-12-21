@@ -5,6 +5,7 @@ import { migrateEdition } from "../lib/db/edition";
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -22,8 +23,19 @@ const bin = (name: string) => programFile(programs().pgBin, name);
 export const databaseUrl = (role: "postgres" | typeof OWNER_ROLE | typeof APP_ROLE, password: string, config: Settings, database = config.database) =>
   `postgres://${role}:${encodeURIComponent(password)}@${serverAddress(config).host}:${serverAddress(config).port}/${database}`;
 
-/** The options the server always runs with: this computer only, on the host's port. */
-export const serverOptions = (config: Settings) => ["-p", String(config.ports.database), "-c", "listen_addresses=127.0.0.1", "-c", "max_connections=60", "-c", "logging_collector=off"];
+/**
+ * The options the server always runs with: this computer only, on the host's port. The rest keeps it light for one
+ * register on an ordinary computer: less memory where there is 8 GB or less, up to 256 MB of change log on disk in
+ * place of 1 GB, and none of the preparation that only pays off for queries lasting seconds.
+ */
+export const serverOptions = (config: Settings, memory = os.totalmem()) => [
+  "-p", String(config.ports.database),
+  ...[
+    "listen_addresses=127.0.0.1", "max_connections=60", "logging_collector=off",
+    `shared_buffers=${memory <= 8.5 * 1024 ** 3 ? "48MB" : "128MB"}`,
+    "min_wal_size=32MB", "max_wal_size=256MB", "jit=off", "autovacuum_max_workers=1",
+  ].flatMap((option) => ["-c", option]),
+];
 
 /** Creates the database cluster if there is none. Returns true if it was created now. */
 export function initCluster(secrets: AdminSecrets, root?: string): boolean {

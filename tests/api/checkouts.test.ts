@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { listCheckouts, listRequests, type Checkout, type CheckoutRequest } from "@/lib/server/checkouts";
+import { listCheckouts, listRequests, type Checkout, type CheckoutRequest } from "@/lib/server/movements/checkouts";
 import { addLab, failure, formerStaff, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number } };

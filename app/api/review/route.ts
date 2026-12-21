@@ -1,7 +1,7 @@
 import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
-import { reportHistoryPage, reviewQueue } from "@/lib/server/reports";
-import { weekSites } from "@/lib/server/inspection-access";
+import { reportHistoryPage, reviewQueue } from "@/lib/server/reports/reports";
+import { weekSites } from "@/lib/server/inspections/inspection-access";
 
 /**
  * GET /api/review?after= : weeks waiting for a decision, and submitted reports the person may see,

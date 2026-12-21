@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { unpackBackup } from "../lib/server/backup-pack";
+import { unpackBackup } from "../lib/server/backup/backup-pack";
 import {randomUUID} from "node:crypto";
 import { changeJournal, readJournal, inspectCopy } from "./backup-journal";
 import { startAutoBackups } from "./auto-backup";
@@ -58,10 +58,6 @@ export const freePort = () =>
     });
   });
 
-/**
- * Makes the data folder ready and the database current, on ports that are free now. Safe on every start: it
- * is also how a newer version brings an older one's records up to date.
- */
 export const isFree = (port: number) =>
   new Promise<boolean>((resolve) => {
     const server = net.createServer();
@@ -95,6 +91,10 @@ export function clearLeftoverLock() {
   rmSync(file, { force: true });
 }
 
+/**
+ * Makes the data folder ready and the database current, on ports that are free now, and leaves the database running.
+ * Safe on every start: it is also how a newer version brings an older one's records up to date.
+ */
 export async function prepare(): Promise<Settings> {
   useStandaloneFolder();
   clearLeftoverLock();
@@ -108,7 +108,7 @@ export async function prepare(): Promise<Settings> {
   const keep = async (port: number | undefined) => (port && (await isFree(port)) ? port : freePort());
   const ports = { database: await keep(existing?.ports.database), app: await keep(existing?.ports.app) };
   if (existing) writeSettings({ ...existing, ports });
-  const { config } = await init({ ports });
+  const { config } = await init({ ports, keepRunning: true });
   return config;
 }
 
@@ -126,7 +126,7 @@ export async function runStandalone() {
   say("STATUS Preparing the records");
   const config = await prepare();
   say("STATUS Starting the database");
-  startServer(config);
+  startServer(config); // usually running already: prepare() leaves it so
   say("STATUS Starting AssetFlow");
   const app = runApp(config);
   let stopping = false;
@@ -163,7 +163,7 @@ export async function runStandalone() {
       say("FAILED AssetFlow did not start within three minutes.");
       return stop(1);
     }
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   say(`READY http://127.0.0.1:${config.ports.app}`);
   const backupsDir = process.env.AM_BACKUPS_DIR ?? path.join(os.homedir(), "Documents", "Asset Management backups");

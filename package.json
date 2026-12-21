@@ -1,5 +1,5 @@
 {
-  "name": "labreport-v3",
+  "name": "assetflow",
   "version": "3.4.0-beta.1",
   "private": true,
   "description": "AssetFlow: assets, stock, weekly inspection and reporting",
@@ -16,7 +16,7 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "build:engine": "esbuild engine/cli.ts --bundle --platform=node --format=esm --packages=external --outfile=engine-dist/cli.mjs --metafile=engine-dist/meta.json --log-level=warning",
     "test": "node scripts/test.mjs all",
-    "test:e2e": "playwright test",
+    "test:e2e": "node scripts/test.mjs browser",
     "check:forms": "tsx scripts/check-forms.ts",
     "security:check": "tsx scripts/security-check.ts",
     "db:start": "tsx scripts/devdb.ts start",

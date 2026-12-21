@@ -1,6 +1,6 @@
 import {route} from "@/lib/server/http";
 import {isUuid} from "@/lib/server/query-helpers";
-import {licenceAccess,licenceSite,safeLicence,getLicence} from "@/lib/server/licences";
+import {licenceAccess,licenceSite,safeLicence,getLicence} from "@/lib/server/purchasing/licences";
 import {can} from "@/lib/domain/permissions";
 export async function GET(request:Request,{params}:{params:Promise<{id:string}>}){
   return route(request,"session",async({db,actor,principal})=>{

@@ -4,9 +4,9 @@ import { tidyName } from "@/lib/domain/names";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, forbidden, notFound, validation, type Issue } from "../errors";
-import { getWeek } from "../inspections";
-import { buildReportDetails } from "../report-details";
-import { activeTemplate, buildWeekReport, type ChecklistItem } from "../reports";
+import { getWeek } from "../inspections/inspections";
+import { buildReportDetails } from "../reports/report-details";
+import { activeTemplate, buildWeekReport, type ChecklistItem } from "../reports/reports";
 import { editable, touchInspection } from "./inspections";
 import { isUuid } from "../query-helpers";
 

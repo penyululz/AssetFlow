@@ -50,7 +50,7 @@ export function weeklyFunctionalKey(presence: Presence, condition: Condition): s
 
 /**
  * The later record decides; on the same moment the assessment decides. Production reads the current condition
- * with the SQL in lib/server/condition.ts (`currentConditionJoin`); this function states the same rule for
+ * with the SQL in lib/server/assets/condition.ts (`currentConditionJoin`); this function states the same rule for
  * tests and the client.
  */
 export function pickCurrent(weekly: CurrentCondition | null, assessment: CurrentCondition | null): CurrentCondition | null {

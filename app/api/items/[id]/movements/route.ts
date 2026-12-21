@@ -1,5 +1,5 @@
 import { route } from "@/lib/server/http";
-import { listMovements } from "@/lib/server/stock";
+import { listMovements } from "@/lib/server/assets/stock";
 
 /** Stock movements of one supply, newest first. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {

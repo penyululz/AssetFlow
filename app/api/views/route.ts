@@ -1,6 +1,6 @@
 import { route } from "@/lib/server/http";
 import { requirePermission } from "@/lib/server/principal";
-import { listViews, viewSite } from "@/lib/server/views";
+import { listViews, viewSite } from "@/lib/server/assets/views";
 
 /** GET /api/views?screen=inventory : the saved views of a screen. */
 export async function GET(request: Request) {

@@ -10,11 +10,11 @@ import ExcelJS from "exceljs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { storeFile } from "@/lib/server/files";
-import { getWeek } from "@/lib/server/inspections";
+import { getWeek } from "@/lib/server/inspections/inspections";
 import "@/lib/server/job-kinds";
 import { getJob, kick, type Job } from "@/lib/server/jobs";
-import { assetIdOf, readWorkbook } from "@/lib/server/workbook";
-import type { ImportResult, WorkbookPreview } from "@/lib/server/workbook-import";
+import { assetIdOf, readWorkbook } from "@/lib/server/workbooks/workbook";
+import type { ImportResult, WorkbookPreview } from "@/lib/server/workbooks/workbook-import";
 import { addLab, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;
@@ -275,7 +275,7 @@ test("an asset ID, given or automatic, can be changed afterwards, and the old on
 });
 
 test("the workbook the system makes for a lab lists what the lab has, and comes back as results on those same records", async () => {
-  const { templateFor } = await import("@/lib/server/workbook-template");
+  const { templateFor } = await import("@/lib/server/workbooks/workbook-template");
   const { bytes, name } = await templateFor(t.db, t.admin, { labId: lab, week: "2026-10-09" });
   expect(name).toBe("C7-3-C-week-2026-10-09.xlsx");
   const blank = await readWorkbook(bytes);
@@ -333,7 +333,7 @@ test("96-B01: any asset ID the application allows survives the workbook, short, 
   const week = await getWeek(t.db, t.admin, here, "2026-09-25");
   expect(week.rows.find((row) => row.item.tag === "Office PC")!.current!.groups[0]!.condition).toBe("not_working");
   // and the workbook the system makes for them comes back as the same four
-  const { templateFor } = await import("@/lib/server/workbook-template");
+  const { templateFor } = await import("@/lib/server/workbooks/workbook-template");
   await t.owner.query("update labs set code = 'C7-3-C-B01' where id = $1", [here]);
   const again = await readWorkbook((await templateFor(t.db, t.admin, { labId: here, week: "2026-10-09" })).bytes);
   expect(again.register.map((row) => [row.assetId, row.explicitId]).sort()).toEqual([["A1", true], ["Büro 7", true], ["Office PC", true], ["SPARE", true]]);

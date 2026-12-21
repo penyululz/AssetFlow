@@ -2,38 +2,38 @@ import { sql } from "drizzle-orm";
 import { edition } from "@/lib/edition/server";
 import { define, type Handler } from "./save-handler";
 import { parseAcquisition, runAcquisition } from "./actions/acquisition";
-import { parseSupplier, runSupplier } from "./suppliers";
+import { parseSupplier, runSupplier } from "./purchasing/suppliers";
 import { parseSchedule, runSchedule, parseOccurrence, runOccurrence } from "./actions/maintenance";
 import { parseService, runService } from "./actions/service";
 import { fingerprint } from "@/lib/domain/fingerprint";
 import { parseFinance, runFinance } from "./actions/finance";
 import { parseId, parseLabCreate, parseLabUpdate, runLabArchive, runLabCreate, runLabRestore, runLabUpdate } from "./actions/admin";
-import {parseFinding,checkFinding,recordFinding} from "./inspection-finding";
+import {parseFinding,checkFinding,recordFinding} from "./inspections/inspection-finding";
 import { parseAssessmentAmend, parseAssessmentAttach, parseAssessmentBulk, parseAssessmentCreate, parseAssessmentDetach, runAssessmentAmend, runAssessmentAttach, runAssessmentBulk, runAssessmentCreate, runAssessmentDetach } from "./actions/assessments";
 import { parseBatchCreate, runBatchCreate } from "./actions/batch";
-import { parseNotificationRead, runNotificationRead } from "./attention";
+import { parseNotificationRead, runNotificationRead } from "./reports/attention";
 import {
   parseAuditCancel, parseAuditCount, parseAuditFinish, parseAuditMove, parseAuditRecord, parseAuditRoom, parseAuditStart,
   runAuditCancel, runAuditCount, runAuditFinish, runAuditMove, runAuditRecord, runAuditRoomDone, runAuditRoomReopen, runAuditStart,
-} from "./asset-audits";
-import { parseCustomFieldCreate, parseCustomFieldRef, parseCustomFieldUpdate, runCustomFieldArchive, runCustomFieldCreate, runCustomFieldUpdate } from "./custom-fields";
+} from "./inspections/asset-audits";
+import { parseCustomFieldCreate, parseCustomFieldRef, parseCustomFieldUpdate, runCustomFieldArchive, runCustomFieldCreate, runCustomFieldUpdate } from "./assets/custom-fields";
 import "./job-kinds";
 import { parseEnsureItem, runEnsureItem } from "./actions/import-item";
 import { parseEnsureWork, runEnsureWork } from "./actions/import-work";
 import { parseJobRef, parseJobStart, runJobCancel, runJobStart } from "./jobs";
-import { parseAttachmentAdd, parseAttachmentMain, parseAttachmentRemove, runAttachmentAdd, runAttachmentMain, runAttachmentRemove } from "./item-attachments";
-import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceRestore, runPlaceCreate, runPlaceUpdate } from "./places";
-import { parsePersonActivate, parsePersonCreate, parsePersonUpdate, runPersonActivate, runPersonCreate, runPersonUpdate, parseItemPerson, parseItemPersonBulk, runItemPerson, runItemPersonBulk } from "./people";
+import { parseAttachmentAdd, parseAttachmentMain, parseAttachmentRemove, runAttachmentAdd, runAttachmentMain, runAttachmentRemove } from "./assets/item-attachments";
+import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceRestore, runPlaceCreate, runPlaceUpdate } from "./sites/places";
+import { parsePersonActivate, parsePersonCreate, parsePersonUpdate, runPersonActivate, runPersonCreate, runPersonUpdate, parseItemPerson, parseItemPersonBulk, runItemPerson, runItemPersonBulk } from "./sites/people";
 import {parseAssetDefaults,saveAssetDefaults} from "./actions/asset-defaults";
 import { parseSettings, runSettingsUpdate } from "./settings";
 import { parseDelete, runDelete } from "./delete";
 import { partsGuard, placesGuard } from "./guards";
-import { auditSite,lockAuditLine,checkAuditMove } from "./audit-access";
-import { inspectionSite, openSite, checkInspector, checkIndependentReview } from "./inspection-access";
-import { checkServiceCost, checkScheduler, scheduleSite } from "./repair-costs";
-import { attachmentSite, checkUpload, checkAttachment, checkDirectory, checkAcquisition } from "./asset-evidence";
-import { parseBulkEdit, bulkEdit, lockArchive, lockBulk, lockDelete, siteForCreate, parseBulkArchive, bulkArchive } from "./asset-access";
-import { viewSite, parseViewDelete, parseViewSave, runViewDelete, runViewSave } from "./views";
+import { auditSite,lockAuditLine,checkAuditMove } from "./inspections/audit-access";
+import { inspectionSite, openSite, checkInspector, checkIndependentReview } from "./inspections/inspection-access";
+import { checkServiceCost, checkScheduler, scheduleSite } from "./maintenance/repair-costs";
+import { attachmentSite, checkUpload, checkAttachment, checkDirectory, checkAcquisition } from "./assets/asset-evidence";
+import { parseBulkEdit, bulkEdit, lockArchive, lockBulk, lockDelete, siteForCreate, parseBulkArchive, bulkArchive } from "./assets/asset-access";
+import { viewSite, parseViewDelete, parseViewSave, runViewDelete, runViewSave } from "./assets/views";
 import {
   parsePurchaseCancel, parsePurchaseDecide, parsePurchaseOrder, parsePurchaseReceive, parsePurchaseRequest,
   runPurchaseCancel, runPurchaseDecide, runPurchaseOrder, runPurchaseReceive, runPurchaseRequest,
@@ -69,7 +69,7 @@ import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-cre
 import { can } from "@/lib/domain/permissions";
 import type { Actor } from "./auth";
 import { rows, type Db, type Tx } from "./db";
-import {licenceAccess,licenceSite,licenceFields} from "./licences";
+import {licenceAccess,licenceSite,licenceFields} from "./purchasing/licences";
 import { AppError, conflict, forbidden, pgCode, validation } from "./errors";
 import { notSelf, requirePermission, type Principal } from "./principal";
 import { UUID } from "./query-helpers";
@@ -264,7 +264,7 @@ const handlers: Record<string, Handler<unknown>> = {
   "workorder.create": define({ parse: parseWorkOrderCreate, run: (tx, actor, input) => runWorkOrderCreate(tx, actor, input), permission: "repairs.work", site: byItem }),
   "workorder.transition": define({ parse: parseTransition, run: runTransition, permission: "repairs.work", site: byWorkOrder }),
   "workorder.reopen": define({ parse: parseReopen, run: runWorkOrderReopen, permission: "repairs.work", site: byWorkOrder }),
-  // Weekly inspections (lib/server/inspection-access.ts): recorded at one site, decided there by someone else.
+  // Weekly inspections (lib/server/inspections/inspection-access.ts): recorded at one site, decided there by someone else.
   "inspection.open": define({ parse: parseOpen, run: runOpen, permission: "inspections.perform", site: openSite, check: checkInspector }),
   "inspection.answer": define({ parse: parseAnswer, run: runAnswer, permission: "inspections.perform", site: inspectionSite, check: checkInspector }),
   "inspection.notes": define({ parse: parseNotes, run: runNotes, permission: "inspections.perform", site: inspectionSite, check: checkInspector }),
@@ -297,7 +297,7 @@ const handlers: Record<string, Handler<unknown>> = {
   "lab.update": define({ parse: parseLabUpdate, run: runLabUpdate, permission: "sites.manage" }),
   "lab.archive": define({ parse: parseId, run: runLabArchive, permission: "sites.manage" }),
   "lab.restore": define({ parse: parseId, run: runLabRestore, permission: "sites.manage" }),
-  // Room-by-room audits (lib/server/asset-audits.ts).
+  // Room-by-room audits (lib/server/inspections/asset-audits.ts).
   "audit.start": define({ parse: parseAuditStart, run: runAuditStart, permission:"audits.perform",site:siteForCreate }),
   "audit.record": define({ parse: parseAuditRecord, run: runAuditRecord, permission:"audits.perform",site:auditSite }),
   "audit.count": define({ parse: parseAuditCount, run: runAuditCount, permission:"audits.perform",site:lockAuditLine }),

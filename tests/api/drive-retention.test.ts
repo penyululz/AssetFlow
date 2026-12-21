@@ -3,8 +3,8 @@ import path from "node:path";
 import {tmpdir} from "node:os";
 import {mkdtempSync,rmSync} from "node:fs";
 import {changeJournal,readJournal,destinationOf,type Copy} from "../../engine/backup-state";
-import {history,manageBackup,retentionCandidates} from "@/lib/server/backup-management";
-import {removeLink,writeLink,saveClient,useSealer} from "@/lib/server/google-drive";
+import {history,manageBackup,retentionCandidates} from "@/lib/server/backup/backup-management";
+import {removeLink,writeLink,saveClient,useSealer} from "@/lib/server/backup/google-drive";
 import {trimRemote} from "../../engine/retention";
 import {fakeProvider} from "../helpers/backup-doubles";
 
@@ -96,7 +96,7 @@ test("preview changes before saving, reject stale policy and hold unresolved cop
 
 
 test("reconnection requires the same provider identity and original folder, offline revocation is reported",async()=>{
-  const {unlinkGoogle,useGoogleFetch}=await import("@/lib/server/google-link");
+  const {unlinkGoogle,useGoogleFetch}=await import("@/lib/server/backup/google-link");
   const service=fakeProvider(new Error("offline"));
   const restore=useGoogleFetch(service.fetcher);
   try{

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { deriveAvailability } from "@/lib/domain/availability";
 import type { Actor } from "@/lib/server/auth";
-import { listInventory } from "@/lib/server/inventory";
-import { listPlaces, type Place } from "@/lib/server/places";
+import { listInventory } from "@/lib/server/assets/inventory";
+import { listPlaces, type Place } from "@/lib/server/sites/places";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;

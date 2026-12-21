@@ -1,7 +1,7 @@
 import { KINDS, type Kind } from "@/lib/domain/tags";
 import {can} from "@/lib/domain/permissions";
 import { route } from "@/lib/server/http";
-import { equipmentGroups, equipmentStatus, hostedItem, listInventory, SORTS, type Sort } from "@/lib/server/inventory";
+import { equipmentGroups, equipmentStatus, hostedItem, listInventory, SORTS, type Sort } from "@/lib/server/assets/inventory";
 
 const UUID = /^[0-9a-f-]{36}$/i;
 /** A comma-separated filter value: any of the listed IDs matches. */

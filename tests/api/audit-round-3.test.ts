@@ -4,11 +4,11 @@
  */
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
-import type { Assessment } from "@/lib/server/assessments";
+import type { Assessment } from "@/lib/server/maintenance/assessments";
 import type { Actor } from "@/lib/server/auth";
-import { reconcile } from "@/lib/server/backlog";
-import { listInventory } from "@/lib/server/inventory";
-import { buildWeekReport } from "@/lib/server/reports";
+import { reconcile } from "@/lib/server/maintenance/backlog";
+import { listInventory } from "@/lib/server/assets/inventory";
+import { buildWeekReport } from "@/lib/server/reports/reports";
 import { addLab, failure, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };

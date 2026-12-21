@@ -1,5 +1,5 @@
 import { route } from "@/lib/server/http";
-import { issueSummary, listIssues, page } from "@/lib/server/issues";
+import { issueSummary, listIssues, page } from "@/lib/server/maintenance/issues";
 
 const PAGE = 100;
 const id = (value: string | null) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);

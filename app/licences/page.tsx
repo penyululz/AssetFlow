@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { LicencesScreen } from "@/components/LicencesScreen";
+import { AppShell } from "@/components/shell/AppShell";
+import { LicencesScreen } from "@/components/purchasing/LicencesScreen";
 import { sharedPage } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 

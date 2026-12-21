@@ -5,7 +5,7 @@ import { forbidden } from "@/lib/server/errors";
 import { requirePermission } from "@/lib/server/principal";
 import type { Actor } from "@/lib/server/auth";
 import type { Db } from "@/lib/server/db";
-import { finishPreview, getAudit, getAuditRoom, getAuditSummary, listAudits } from "@/lib/server/asset-audits";
+import { finishPreview, getAudit, getAuditRoom, getAuditSummary, listAudits } from "@/lib/server/inspections/asset-audits";
 import { validation } from "@/lib/server/errors";
 import { route } from "@/lib/server/http";
 

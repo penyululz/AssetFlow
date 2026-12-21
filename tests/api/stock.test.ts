@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { getItemDetail, listInventory } from "@/lib/server/inventory";
-import { listMovements } from "@/lib/server/stock";
+import { getItemDetail, listInventory } from "@/lib/server/assets/inventory";
+import { listMovements } from "@/lib/server/assets/stock";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Item = { id: string; tag: string; name: string; version: number; quantity: number; labId: string };

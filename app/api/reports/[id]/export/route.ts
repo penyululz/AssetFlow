@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { edition } from "@/lib/edition/server";
 import { validation } from "@/lib/server/errors";
-import { reportToExcel, reportToPdf } from "@/lib/server/export";
+import { reportToExcel, reportToPdf } from "@/lib/server/reports/export";
 import { route } from "@/lib/server/http";
-import { getRevision } from "@/lib/server/reports";
+import { getRevision } from "@/lib/server/reports/reports";
 
 /**
  * GET /api/reports/{inspectionId}/export?format=xlsx|pdf&revision=

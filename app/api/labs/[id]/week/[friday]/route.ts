@@ -1,7 +1,7 @@
 import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
-import { getWeek } from "@/lib/server/inspections";
-import { requireWeekReader } from "@/lib/server/inspection-access";
+import { getWeek } from "@/lib/server/inspections/inspections";
+import { requireWeekReader } from "@/lib/server/inspections/inspection-access";
 
 /** One lab's inspection for the week ending on the given Friday (YYYY-MM-DD). Hosted: the site's inspectors only. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string; friday: string }> }) {

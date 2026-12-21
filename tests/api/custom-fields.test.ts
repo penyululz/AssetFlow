@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { fieldsFor, listCustomFields, type CustomField } from "@/lib/server/custom-fields";
-import { getItemDetail } from "@/lib/server/inventory";
+import { fieldsFor, listCustomFields, type CustomField } from "@/lib/server/assets/custom-fields";
+import { getItemDetail } from "@/lib/server/assets/inventory";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number } };

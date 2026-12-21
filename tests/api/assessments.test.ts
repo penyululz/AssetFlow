@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { latestAssessments, listAssessments, type Assessment } from "@/lib/server/assessments";
+import { latestAssessments, listAssessments, type Assessment } from "@/lib/server/maintenance/assessments";
 import type { Actor } from "@/lib/server/auth";
-import { listInventory } from "@/lib/server/inventory";
+import { listInventory } from "@/lib/server/assets/inventory";
 import { addLab, failure, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string } };

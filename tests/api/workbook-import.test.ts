@@ -6,11 +6,11 @@ import ExcelJS from "exceljs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
 import { storeFile } from "@/lib/server/files";
-import { getWeek } from "@/lib/server/inspections";
+import { getWeek } from "@/lib/server/inspections/inspections";
 import "@/lib/server/job-kinds";
 import { getJob, kick, type Job } from "@/lib/server/jobs";
-import { readWorkbook } from "@/lib/server/workbook";
-import type { ImportResult, WorkbookPreview } from "@/lib/server/workbook-import";
+import { readWorkbook } from "@/lib/server/workbooks/workbook";
+import type { ImportResult, WorkbookPreview } from "@/lib/server/workbooks/workbook-import";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;

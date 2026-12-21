@@ -2,10 +2,10 @@ import ExcelJS from "exceljs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import type { Actor } from "@/lib/server/auth";
-import type { CustomField } from "@/lib/server/custom-fields";
-import { reportToExcel } from "@/lib/server/export";
+import type { CustomField } from "@/lib/server/assets/custom-fields";
+import { reportToExcel } from "@/lib/server/reports/export";
 import { listReference, type RefOption } from "@/lib/server/reference";
-import { buildWeekReport, getRevision } from "@/lib/server/reports";
+import { buildWeekReport, getRevision } from "@/lib/server/reports/reports";
 import { addLab, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string } };
@@ -113,7 +113,7 @@ test("the Excel file shows those details on their own sheets and fills the regis
 });
 
 test("the export still reads back as an import workbook", async () => {
-  const { readWorkbook } = await import("@/lib/server/workbook");
+  const { readWorkbook } = await import("@/lib/server/workbooks/workbook");
   const { meta, report } = await getRevision(t.db, t.admin, inspectionId);
   const read = await readWorkbook(await reportToExcel(meta, report));
   const row = read.register.find((entry) => entry.assetId === pc.item.tag)!;

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { listInventory, type InventoryQuery } from "@/lib/server/inventory";
+import { listInventory, type InventoryQuery } from "@/lib/server/assets/inventory";
 import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 // Paging through the inventory a few rows at a time must give exactly the full list, in the same order, for

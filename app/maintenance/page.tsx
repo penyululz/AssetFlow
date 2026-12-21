@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { MaintenanceScreen } from "@/components/MaintenanceScreen";
+import { AppShell } from "@/components/shell/AppShell";
+import { MaintenanceScreen } from "@/components/maintenance/MaintenanceScreen";
 import { sharedPage } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 

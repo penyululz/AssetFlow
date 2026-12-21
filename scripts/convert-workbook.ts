@@ -12,9 +12,9 @@ import ExcelJS from "exceljs";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import manifest from "../lib/db/seed/reference.json";
-import { readWorkbook } from "../lib/server/workbook";
-import { mapRow, productTypeOf, type Lists } from "../lib/server/workbook-map";
-import { buildWorkbook, REGISTER_COLUMNS, WEEK_COLUMNS } from "../lib/server/workbook-template";
+import { readWorkbook } from "../lib/server/workbooks/workbook";
+import { mapRow, productTypeOf, type Lists } from "../lib/server/workbooks/workbook-map";
+import { buildWorkbook, REGISTER_COLUMNS, WEEK_COLUMNS } from "../lib/server/workbooks/workbook-template";
 
 const [source, output] = process.argv.slice(2);
 if (!source || !output) throw new Error("Usage: convert-workbook <workbook.xlsx> <output.xlsx>");

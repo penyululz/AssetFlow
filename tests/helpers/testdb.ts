@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import pg from "pg";
 import { makeDb, type Db } from "@/lib/server/db";
 import { executeMutation } from "@/lib/server/mutations";
-import { buildWeekReport } from "@/lib/server/reports";
+import { buildWeekReport } from "@/lib/server/reports/reports";
 import type { Actor } from "@/lib/server/auth";
 import { AppError } from "@/lib/server/errors";
 import { localWorkspaceActor } from "@/lib/server/local-workspace";

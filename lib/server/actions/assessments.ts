@@ -1,7 +1,7 @@
 /** Recording and amending dated assessments. */
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
-import { readAssessment } from "../assessments";
+import { readAssessment } from "../maintenance/assessments";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, notFound, validation, type Issue as FieldIssue } from "../errors";

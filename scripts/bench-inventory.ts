@@ -14,10 +14,10 @@
  */
 import { sql } from "drizzle-orm";
 import { performance } from "node:perf_hooks";
-import { attention } from "../lib/server/attention";
-import { currentConditionJoin, currentHasGroup } from "../lib/server/condition";
+import { attention } from "../lib/server/reports/attention";
+import { currentConditionJoin, currentHasGroup } from "../lib/server/assets/condition";
 import { rows } from "../lib/server/db";
-import { listInventory, type InventoryQuery } from "../lib/server/inventory";
+import { listInventory, type InventoryQuery } from "../lib/server/assets/inventory";
 import { addLab, openTestDb } from "../tests/helpers/testdb";
 
 const count = Number(process.argv[2] ?? 20000);

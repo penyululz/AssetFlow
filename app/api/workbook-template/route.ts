@@ -4,7 +4,7 @@ import {forbidden} from "@/lib/server/errors";
 import { NextResponse } from "next/server";
 import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
-import { templateFor } from "@/lib/server/workbook-template";
+import { templateFor } from "@/lib/server/workbooks/workbook-template";
 
 /** GET /api/workbook-template?week=YYYY-MM-DD[&lab=<id>] : the workbook to fill in for that week, blank or with that lab's assets listed. */
 export async function GET(request: Request) {

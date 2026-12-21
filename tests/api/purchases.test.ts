@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Actor } from "@/lib/server/auth";
-import { listPurchases, sharedPurchase, type Purchase } from "@/lib/server/purchases";
+import { listPurchases, sharedPurchase, type Purchase } from "@/lib/server/purchasing/purchases";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Saved = { purchase: Purchase };

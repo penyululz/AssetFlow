@@ -1,15 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { GET } from "@/app/api/audits/route";
-import { activityWhat } from "@/components/HomeScreen";
-import { historyLine } from "@/components/ItemDetailScreen";
+import { activityWhat } from "@/components/home/HomeScreen";
+import { historyLine } from "@/components/assets/ItemDetailScreen";
 import {
   finishPreview, getAudit, getAuditRoom, getAuditSummary, listAudits,
   type AuditDetail, type AuditLine, type AuditRoom, type AuditSummaryView,
-} from "@/lib/server/asset-audits";
+} from "@/lib/server/inspections/asset-audits";
 import { homeSummary } from "@/lib/server/home";
-import { getItemDetail } from "@/lib/server/inventory";
+import { getItemDetail } from "@/lib/server/assets/inventory";
 import { isRetryable } from "@/lib/server/mutations";
-import type { Place } from "@/lib/server/places";
+import type { Place } from "@/lib/server/sites/places";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "localhost:3000" }) }));

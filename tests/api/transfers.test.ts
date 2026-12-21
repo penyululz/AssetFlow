@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { getItemDetail, listInventory } from "@/lib/server/inventory";
-import { getTransfer, listTransfers, type TransferOrder } from "@/lib/server/transfers";
+import { getItemDetail, listInventory } from "@/lib/server/assets/inventory";
+import { getTransfer, listTransfers, type TransferOrder } from "@/lib/server/movements/transfers";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number; labId: string } };

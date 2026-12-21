@@ -4,7 +4,7 @@ import type { Actor } from "@/lib/server/auth";
 import type { Db } from "@/lib/server/db";
 import { validation } from "@/lib/server/errors";
 import { readJson, route } from "@/lib/server/http";
-import { labelData, labelsPdf, parseStart } from "@/lib/server/labels";
+import { labelData, labelsPdf, parseStart } from "@/lib/server/assets/labels";
 
 type Source = Parameters<typeof labelData>[2];
 

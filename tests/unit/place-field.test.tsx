@@ -7,7 +7,7 @@ type P = { id: string; labId: string; path: string; archived: boolean };
 let stored: P[] = [];
 const writes: { action: string; payload: Record<string, unknown> }[] = [];
 
-vi.mock("@/components/AppShell", () => ({ useShell: () => ({ user: { id: "user-1" }, toast: vi.fn() }) }));
+vi.mock("@/components/shell/AppShell", () => ({ useShell: () => ({ user: { id: "user-1" }, toast: vi.fn() }) }));
 vi.mock("@/lib/client/api", async (original) => ({
   ...(await original<typeof import("@/lib/client/api")>()),
   read: async (url: string) => {
@@ -22,7 +22,7 @@ vi.mock("@/lib/client/api", async (original) => ({
   },
 }));
 
-import { PlaceField } from "@/components/PlaceField";
+import { PlaceField } from "@/components/sites/PlaceField";
 
 const fieldId = (path: string) => `f-${path}`;
 

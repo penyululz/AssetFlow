@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { CONDITIONS, PRESENCES, weeklyFunctionalKey } from "@/lib/domain/condition";
-import { attention } from "@/lib/server/attention";
-import { listInventory } from "@/lib/server/inventory";
-import { buildWeekReport } from "@/lib/server/reports";
+import { attention } from "@/lib/server/reports/attention";
+import { listInventory } from "@/lib/server/assets/inventory";
+import { buildWeekReport } from "@/lib/server/reports/reports";
 import { addLab, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 // The current condition of an item is the newer of its latest weekly result and its latest assessment.

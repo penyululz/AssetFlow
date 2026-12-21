@@ -5,9 +5,9 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AUTOMATIC_PREFIX, autoBackupTick } from "@/engine/auto-backup";
 import { sha256 } from "@/engine/backup";
-import { unpackBackup } from "@/lib/server/backup-pack";
-import { askForBackupNow, readLink, readStatus, saveClient, useSealer, writeLink, type Fetch } from "@/lib/server/google-drive";
-import { confirmGoogleLink, googleStatus, startGoogleLink, unlinkGoogle, useGoogleFetch } from "@/lib/server/google-link";
+import { unpackBackup } from "@/lib/server/backup/backup-pack";
+import { askForBackupNow, readLink, readStatus, saveClient, useSealer, writeLink, type Fetch } from "@/lib/server/backup/google-drive";
+import { confirmGoogleLink, googleStatus, startGoogleLink, unlinkGoogle, useGoogleFetch } from "@/lib/server/backup/google-link";
 
 let root: string;
 let restoreSealer: () => void;

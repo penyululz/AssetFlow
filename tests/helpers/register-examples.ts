@@ -1,5 +1,5 @@
 import {mutate,type TestDb} from "./testdb";
-import type {seedSites} from "./stage3";
+import type {seedSites} from "./sample-workspace";
 import {todayIn} from "@/lib/domain/weeks";
 
 // Only for the dedicated layout fixture. Model each state through application writes.

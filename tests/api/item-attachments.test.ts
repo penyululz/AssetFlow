@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { storeFile } from "@/lib/server/files";
-import { getItemDetail } from "@/lib/server/inventory";
-import { listItemAttachments, type ItemAttachment } from "@/lib/server/item-attachments";
-import type { TransferOrder } from "@/lib/server/transfers";
+import { getItemDetail } from "@/lib/server/assets/inventory";
+import { listItemAttachments, type ItemAttachment } from "@/lib/server/assets/item-attachments";
+import type { TransferOrder } from "@/lib/server/movements/transfers";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number } };

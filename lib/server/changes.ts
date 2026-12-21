@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { labIn, type LabScope } from "./labs";
+import { labIn, type LabScope } from "./sites/labs";
 import type { Actor } from "./auth";
 import { rows, type Db } from "./db";
 

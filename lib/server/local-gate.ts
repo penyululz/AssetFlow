@@ -21,10 +21,18 @@ export const isWrite = (request: Request) => request.method !== "GET" && request
 export function checkSameSite(request: Request): void {
   if (request.headers.get("sec-fetch-site") === "cross-site") throw badOrigin();
 }
+/**
+ * A read asked for by another website is refused too. The browser would hide the answer from that site, but the work
+ * would still be done, and how long it took would tell something. Opening an address as a page stays allowed: that is
+ * how Google sends the person back after linking a Drive.
+ */
+export function checkReadSite(request: Request): void {
+  if (request.headers.get("sec-fetch-mode") !== "navigate") checkSameSite(request);
+}
 
 /** A write must come from the AssetFlow page itself. */
 export function checkLocalOrigin(request: Request, head: Headers): void {
-  if (!isWrite(request)) return;
+  if (!isWrite(request)) return checkReadSite(request);
   checkSameSite(request);
   const origin = request.headers.get("origin");
   if (!origin) return; // native clients do not send Origin; browser cross-site requests were checked above

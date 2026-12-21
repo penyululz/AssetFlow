@@ -1,5 +1,5 @@
-﻿import { AppShell } from "@/components/AppShell";
-import { JobsScreen } from "@/components/JobsScreen";
+﻿import { AppShell } from "@/components/shell/AppShell";
+import { JobsScreen } from "@/components/settings/JobsScreen";
 import { sharedPage } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 

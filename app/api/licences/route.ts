@@ -2,7 +2,7 @@ import { route } from "@/lib/server/http";
 import {can} from "@/lib/domain/permissions";
 import {isUuid} from "@/lib/server/query-helpers";
 import {listReference} from "@/lib/server/reference";
-import { licenceAccess,safeLicence,listLicences } from "@/lib/server/licences";
+import { licenceAccess,safeLicence,listLicences } from "@/lib/server/purchasing/licences";
 
 const PAGE = 100;
 const id = (value: string | null) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);

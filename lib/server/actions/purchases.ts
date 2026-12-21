@@ -9,14 +9,14 @@ import { z } from "zod";
 import { parsePrice, warrantyColumns, warrantySchema } from "./acquisition";
 import { fieldIssues, parseItemCreate, runItemCreate } from "./item-create";
 import { parseBatchCreate, runBatchCreate } from "./batch";
-import { supplierName } from "../suppliers";
+import { supplierName } from "../purchasing/suppliers";
 import { tidyName } from "@/lib/domain/names";
 import { isDate, todayIn } from "@/lib/domain/weeks";
 import { timeZone } from "@/lib/domain/zone";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
-import { listPurchases, type Purchase } from "../purchases";
+import { listPurchases, type Purchase } from "../purchasing/purchases";
 import { lockSupply, recordMovement } from "./stock";
 import { isUuid, uuids } from "../query-helpers";
 

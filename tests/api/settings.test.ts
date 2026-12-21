@@ -52,7 +52,7 @@ test("the reporting time zone can be set; an unknown one is refused; the databas
   expect(timeZone()).toBe("Asia/Kuala_Lumpur");
 });
 test("saved views replace by name and can be deleted; views kept from former staff accounts stay theirs", async () => {
-  const { listViews } = await import("@/lib/server/views");
+  const { listViews } = await import("@/lib/server/assets/views");
   const one = t.admin;
   const two = await formerStaff(t, "View Two");
   type Views = { views: { id: string; name: string; query: string; hiddenColumns: string[] }[] };

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter as weekOf_, todayIn } from "@/lib/domain/weeks";
-import { attention, listNotifications } from "@/lib/server/attention";
+import { attention, listNotifications } from "@/lib/server/reports/attention";
 import type { Actor } from "@/lib/server/auth";
 import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 

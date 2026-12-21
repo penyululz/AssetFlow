@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { buildWeekReport } from "@/lib/server/reports";
+import { buildWeekReport } from "@/lib/server/reports/reports";
 import { addLab, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 // The database functions that delete an archived thing for good. Only they may remove history rows:

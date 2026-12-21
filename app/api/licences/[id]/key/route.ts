@@ -1,6 +1,6 @@
 import {route} from "@/lib/server/http";
 import {isUuid} from "@/lib/server/query-helpers";
-import {licenceAccess,licenceSite,revealLicenceKey} from "@/lib/server/licences";
+import {licenceAccess,licenceSite,revealLicenceKey} from "@/lib/server/purchasing/licences";
 
 export async function POST(request:Request,{params}:{params:Promise<{id:string}>}){
   return route(request,"session",async({db,actor,principal})=>{

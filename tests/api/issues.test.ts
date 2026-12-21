@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { getItemDetail } from "@/lib/server/inventory";
-import { issueSummary, listIssues, listWorkOrders, type Issue, type WorkOrder } from "@/lib/server/issues";
+import { getItemDetail } from "@/lib/server/assets/inventory";
+import { issueSummary, listIssues, listWorkOrders, type Issue, type WorkOrder } from "@/lib/server/maintenance/issues";
 import { listReference, type RefOption } from "@/lib/server/reference";
 import { addLab, failure, formerStaff, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 

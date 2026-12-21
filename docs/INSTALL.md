@@ -1,0 +1,106 @@
+# Installing, updating, backing up
+
+AssetFlow is one program on one computer, for one trusted person at a time. It needs no Internet connection, at installation or afterwards. Do not put a reverse proxy, port forward or tunnel in front of it: this edition has no sign-in.
+
+| You have | Use |
+|---|---|
+| Windows 10 or 11, 64-bit | The setup program, below |
+| Ubuntu or Debian, 64-bit Intel or AMD | The [Debian package](#linux) |
+| Docker on a Linux computer | The [local container](#docker-on-linux) |
+
+Windows is where AssetFlow is used most. Linux and Docker are new in 3.4 and still in testing.
+
+## Windows
+
+1. Run `AssetFlow-Community-Setup-<version>.exe` and click through. Windows asks once for an administrator, to put the program in Program Files. If SmartScreen appears (the installer is not code-signed), choose **More info**, then **Run anyway**. It appears only for an installer that was downloaded; one built or copied on the same computer usually opens without it.
+2. Open **AssetFlow** from the Start menu or the desktop. A small "Starting" window shows the first time, usually for well under a minute, while the program makes its database. Later starts take a few seconds.
+3. The program opens directly into **Your workspace**, without creating an account or signing in. Add your sites and begin: see the [user guide](USER-GUIDE.md).
+
+Closing the window stops the program completely. Nothing keeps running.
+
+## Linux
+
+```sh
+sudo apt install ./assetflow-community_*.deb
+assetflow
+```
+
+Run `assetflow` as your ordinary user, not as root. It prints an address on this computer: open it in your browser and leave the terminal open. Type `stop` and press Enter to finish.
+
+## Docker on Linux
+
+Load the image from the release, or [build it](DEVELOPMENT.md#linux-and-docker), then run this as your ordinary user:
+
+```sh
+bash packaging/local/docker-desktop.sh
+```
+
+Open the address it prints. The container opens no port to the network and runs under your own user, with its records in a private folder. Docker Desktop and remote Docker contexts are not supported. Type `stop` and press Enter to finish.
+
+The Debian package and the container are separate installations with separate records.
+
+## What is on the computer
+
+| What | Where |
+|---|---|
+| The program | `C:\Program Files\AssetFlow` |
+| Your records: the database, uploaded files, settings, logs | `%LOCALAPPDATA%\AssetManagement` (paste that into File Explorer's address bar) |
+| Backups | Where you choose; `Documents\Asset Management backups` by default |
+
+On Linux the records are in `$XDG_DATA_HOME/assetflow`, or `~/.local/share/assetflow` (`assetflow-container/assetflow` for the container), with backups inside. Keep a second copy on another device.
+
+The records belong to the Windows account that uses the program. Another Windows account on the same computer has its own, separate records.
+
+Nothing is installed as a Windows service, no firewall rule is made, and the program does not listen on the network.
+
+## Back up
+
+**File > Back up the records…**, choose a folder, and a new folder named `Asset Management backup <date and time>` is made there. It holds everything: the database and every uploaded file, with a list of checksums. Copy the whole folder to a USB drive or another computer.
+
+A backup is never written over; each one is a new folder.
+
+## Put a backup back
+
+**File > Put a backup back…**, choose a backup folder, and confirm. The program closes, replaces the records with the backup, and opens again.
+
+- The backup is checked first. A damaged or incomplete backup is refused and nothing is changed.
+- What was there before is not deleted. It is kept beside the restored records (a database named `asset_management_before_<time>` and a folder `files.before-<time>` in the records folder).
+
+## Move to another computer
+
+1. On the old computer: **File > Back up the records…**, and copy the backup folder across.
+2. On the new computer: install and open the program once.
+3. **File > Put a backup back…** and choose the folder you copied. The restored workspace opens directly.
+
+## Update
+
+Close AssetFlow first, then run the newer installer over the old one. Your records are not in the program's folder and are not touched. The first start after an update brings the database up to date; take a backup first if the records matter to you.
+
+Version 3.4.0 checks the workspace before it changes anything and makes a backup first. Going back to an older version needs that backup.
+
+Version 3.1.1 adds, on the first start after updating:
+- **Tag prefixes.** Each product type gets a starting prefix, such as PC for desktop computers and LP for laptops, for the tags of items added from then on. Tags already on items do not change.
+- **Weekly carry-over.** A week can be submitted with items nobody checked; they keep their last result, marked "carried over, not re-checked".
+- **Work status in the weekly report.** Work orders can be moved on from step 2 of the weekly report.
+
+Version 3.0.2 opens existing records without the old email or password. Existing authors and report history are kept; new changes are recorded as **Local workspace**.
+
+Version 3.3.0 removes accounts and tickets. On the first start after updating:
+- Former staff accounts stay only as names, so records they made still show who made them; their sign-in details are removed.
+- Every ticket, with its comments, history and attachments, is deleted. Issues and work orders that were raised from a ticket stay. Backups made before updating still hold the tickets.
+- Handovers that were waiting for a staff member to confirm them can still be confirmed on the Checkouts page.
+
+## Remove
+
+Uninstall from **Settings > Apps**. Your records in `%LOCALAPPDATA%\AssetManagement` are kept. Delete that folder yourself if you want them gone.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| "AssetFlow could not be started" | The message says why. The full log is `%LOCALAPPDATA%\AssetManagement\logs\standalone.log`. |
+| It was closed by a power cut or from Task Manager | Just open it again. It tidies up after the interrupted run by itself. |
+| The first start seems stuck | Give it up to three minutes; a slow disk or antivirus scanning the new files is the usual cause. After that it says it could not start and why. |
+| You want to see what it stores | **File > Open the records folder**. |
+
+When you report a problem, include the last lines of `standalone.log` after removing anything private.

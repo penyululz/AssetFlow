@@ -1,8 +1,8 @@
-import {manageBackup} from "@/lib/server/backup-management";
+import {manageBackup} from "@/lib/server/backup/backup-management";
 import { readJson, route } from "@/lib/server/http";
 import { validation } from "@/lib/server/errors";
-import { askForBackupNow, forgetClient, readLink, saveClient } from "@/lib/server/google-drive";
-import { startAccountChange,confirmAccountChange,cancelGoogleLink,confirmGoogleLink,googleStatus, startGoogleLink, unlinkGoogle } from "@/lib/server/google-link";
+import { askForBackupNow, forgetClient, readLink, saveClient } from "@/lib/server/backup/google-drive";
+import { startAccountChange,confirmAccountChange,cancelGoogleLink,confirmGoogleLink,googleStatus, startGoogleLink, unlinkGoogle } from "@/lib/server/backup/google-link";
 
 /*
  * GET /api/google: this computer's Google link and its automatic backups.

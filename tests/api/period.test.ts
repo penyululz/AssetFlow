@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppError } from "@/lib/server/errors";
 import ExcelJS from "exceljs";
-import { periodFacts, periodToExcel, periodToPdf } from "@/lib/server/export-period";
-import { buildPeriodReport } from "@/lib/server/period";
-import { buildWeekReport } from "@/lib/server/reports";
+import { periodFacts, periodToExcel, periodToPdf } from "@/lib/server/reports/export-period";
+import { buildPeriodReport } from "@/lib/server/reports/period";
+import { buildWeekReport } from "@/lib/server/reports/reports";
 import type { Actor } from "@/lib/server/auth";
 import { addLab, formerStaff, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 

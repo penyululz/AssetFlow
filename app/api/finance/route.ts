@@ -1,4 +1,4 @@
-import { getFinance, listReplacements } from "@/lib/server/finance";
+import { getFinance, listReplacements } from "@/lib/server/assets/finance";
 import { route } from "@/lib/server/http";
 import {getSettings} from "@/lib/server/settings";
 import {can} from "@/lib/domain/permissions";

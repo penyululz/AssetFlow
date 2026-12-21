@@ -4,8 +4,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/weeks";
 import type { Actor } from "@/lib/server/auth";
-import { issueSummary, listIssues, page } from "@/lib/server/issues";
-import { buildWeekReport } from "@/lib/server/reports";
+import { issueSummary, listIssues, page } from "@/lib/server/maintenance/issues";
+import { buildWeekReport } from "@/lib/server/reports/reports";
 import { randomUUID } from "node:crypto";
 import { addLab, failure, formerStaff, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 

@@ -1,6 +1,6 @@
 import { Suspense } from "react";
-import { AppShell } from "@/components/AppShell";
-import { LocalInventory } from "@/components/LocalFlow";
+import { AppShell } from "@/components/shell/AppShell";
+import { LocalInventory } from "@/components/shell/LocalPages";
 import { sharedPage } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { seedReferenceData } from "@/lib/db/seed/reference";
-import { getItemDetail, listInventory } from "@/lib/server/inventory";
+import { getItemDetail, listInventory } from "@/lib/server/assets/inventory";
 import { listReference, type RefOption } from "@/lib/server/reference";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 

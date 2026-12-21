@@ -4,11 +4,11 @@ import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/week
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { listAssessments, type Assessment } from "@/lib/server/assessments";
+import { listAssessments, type Assessment } from "@/lib/server/maintenance/assessments";
 import type { Actor } from "@/lib/server/auth";
-import { reportToExcel } from "@/lib/server/export";
+import { reportToExcel } from "@/lib/server/reports/export";
 import { requireFileRead, storeFile } from "@/lib/server/files";
-import { buildWeekReport } from "@/lib/server/reports";
+import { buildWeekReport } from "@/lib/server/reports/reports";
 import { addLab, failure, formerStaff, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number } };

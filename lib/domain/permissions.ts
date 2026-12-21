@@ -1,5 +1,5 @@
 /**
- * What a signed-in person may do, decided on the server and nowhere else (3.4 Stage 2, spec 5.5).
+ * What a signed-in person may do, decided on the server and nowhere else.
  *
  * A permission is either per site (granted for one site, or for all sites) or for the whole workspace (granted only
  * by an all-sites grant). A grant for one site never widens another site's. Nothing is allowed unless a grant says so.
@@ -54,7 +54,7 @@ export const ALL_PERMISSIONS = Object.keys(PERMISSION_SCOPE) as Permission[];
 
 export type RoleKey = "administrator" | "technician" | "approver" | "requester";
 
-// Freeze the Stage 3 defaults. Extending the catalogue must never widen existing grants.
+// These defaults are frozen. Extending the catalogue must never widen existing grants.
 const administratorDefaults: Permission[] = [
   "inventory.view", "inventory.create", "inventory.edit", "inventory.archive", "inventory.delete",
   "loans.request", "loans.handout", "repairs.work", "inspections.perform", "inspections.review",

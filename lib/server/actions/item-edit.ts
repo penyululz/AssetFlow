@@ -1,8 +1,8 @@
 import { placeChoice, storedPlace } from "@/lib/domain/whole-site";
 import { requireDetached, requireNoParts } from "./parts";
 import { partsGuard, placesGuard, requireNoSeats } from "../guards";
-import { requireNotCheckedOut } from "../checkouts";
-import { resolveCustom } from "../custom-fields";
+import { requireNotCheckedOut } from "../movements/checkouts";
+import { resolveCustom } from "../assets/custom-fields";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { isIpAddress } from "@/lib/domain/ip";
@@ -10,9 +10,9 @@ import { tidyName } from "@/lib/domain/names";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { AppError, conflict, notFound, validation, type Issue } from "../errors";
-import { getItemRow, type ItemRow } from "../inventory";
-import { auditPlace, checkPlace } from "../places";
-import { auditItemPerson, choosePerson, personName, personRefusal } from "../people";
+import { getItemRow, type ItemRow } from "../assets/inventory";
+import { auditPlace, checkPlace } from "../sites/places";
+import { auditItemPerson, choosePerson, personName, personRefusal } from "../sites/people";
 import { assetNumberHolder, assetNumberTaken, detailFields, duplicateTag, fieldIssues, resolveName, tagOwner } from "./item-create";
 import { resolveProductType } from "./reference";
 

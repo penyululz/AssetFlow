@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { LocalSites } from "@/components/LocalFlow";
+import { AppShell } from "@/components/shell/AppShell";
+import { LocalSites } from "@/components/shell/LocalPages";
 import { pageSummary } from "@/lib/server/page";
 
 export const dynamic = "force-dynamic";

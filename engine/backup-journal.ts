@@ -1,7 +1,7 @@
 import {randomUUID} from "node:crypto";
 import {existsSync,readdirSync} from "node:fs";
 import path from "node:path";
-import {readLink,readStatus,type GoogleLink} from "../lib/server/google-drive";
+import {readLink,readStatus,type GoogleLink} from "../lib/server/backup/google-drive";
 import {verifyBackup,sha256} from "./backup";
 import {changeJournal,readJournal,destinationOf,type Copy,type Journal} from "./backup-state";
 export * from "./backup-state";

@@ -1,5 +1,5 @@
 import { timeZone } from "@/lib/domain/zone";
-import { resolveCustom } from "../custom-fields";
+import { resolveCustom } from "../assets/custom-fields";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { storedPlace, WHOLE_SITE } from "@/lib/domain/whole-site";
@@ -10,9 +10,9 @@ import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, validation, type Issue } from "../errors";
 import { placesGuard } from "../guards";
-import { getItemRow, type ItemRow } from "../inventory";
-import { auditPlace, checkPlace } from "../places";
-import { auditItemPerson, choosePerson } from "../people";
+import { getItemRow, type ItemRow } from "../assets/inventory";
+import { auditPlace, checkPlace } from "../sites/places";
+import { auditItemPerson, choosePerson } from "../sites/people";
 import { resolveProductType } from "./reference";
 
 const text = (max: number) =>

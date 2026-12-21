@@ -9,14 +9,14 @@
 import { sha256 } from "./backup";
 import { statSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { backupProblems } from "../lib/domain/backup-problems";
-import { googleDir,DriveActionNeeded,RetryDrive } from "../lib/server/google-drive";
+import { googleDir,DriveActionNeeded,RetryDrive } from "../lib/server/backup/google-drive";
 import { changeJournal, destinationOf, finishCopy, inspectCopy, openJournal, readJournal, waitingCopy, withWorker } from "./backup-journal";
 import path from "node:path";
-import { BACKUP_FILE_EXTENSION, packBackup } from "../lib/server/backup-pack";
+import { BACKUP_FILE_EXTENSION, packBackup } from "../lib/server/backup/backup-pack";
 import {
   accessToken, backupFolder, backupNowAsked, clearBackupNow, GoogleLinkLost, readClient, readLink, usableLink, readStatus,
   verifyUpload, unseal, uploadFile, writeLink, writeStatus, type Fetch,
-} from "../lib/server/google-drive";
+} from "../lib/server/backup/google-drive";
 
 import {trimLocal,trimRemote,cleanupWarning} from "./retention";
 import { schedule } from "./backup-schedule";

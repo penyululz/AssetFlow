@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { ChecklistsScreen } from "@/components/ChecklistsScreen";
+import { AppShell } from "@/components/shell/AppShell";
+import { ChecklistsScreen } from "@/components/inspections/ChecklistsScreen";
 import { pageSummary } from "@/lib/server/page";
 
 export const dynamic = "force-dynamic";

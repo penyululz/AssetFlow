@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { PeriodScreen } from "@/components/PeriodScreen";
+import { AppShell } from "@/components/shell/AppShell";
+import { PeriodScreen } from "@/components/reports/PeriodScreen";
 import { pageSummary } from "@/lib/server/page";
 
 export const dynamic = "force-dynamic";

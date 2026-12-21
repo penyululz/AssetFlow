@@ -1,9 +1,9 @@
-import { getItemRow } from "@/lib/server/inventory";
-import { inScope } from "@/lib/server/labs";
+import { getItemRow } from "@/lib/server/assets/inventory";
+import { inScope } from "@/lib/server/sites/labs";
 import { notFound } from "@/lib/server/errors";
 import { getParts } from "@/lib/server/actions/parts";
 import { route } from "@/lib/server/http";
-import { seatsOnItem } from "@/lib/server/licences";
+import { seatsOnItem } from "@/lib/server/purchasing/licences";
 
 /** GET /api/items/{id}/parts : what the item is fitted in, what is fitted in it, and the licence seats installed on it. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {

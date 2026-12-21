@@ -1,10 +1,10 @@
 import { sql } from "drizzle-orm";
 import type { Kind } from "@/lib/domain/tags";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
-import { activeLabs, type LabRef, type LabScope } from "./labs";
+import { activeLabs, type LabRef, type LabScope } from "./sites/labs";
 import type { Actor } from "./auth";
 import { rows, type Db } from "./db";
-import { listInventory, type ItemRow } from "./inventory";
+import { listInventory, type ItemRow } from "./assets/inventory";
 import { getSettings, type Settings } from "./settings";
 
 export type HomeSummary = {

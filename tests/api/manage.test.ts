@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { findDuplicates, getItemDetail, listInventory } from "@/lib/server/inventory";
-import { listLabs } from "@/lib/server/labs";
+import { findDuplicates, getItemDetail, listInventory } from "@/lib/server/assets/inventory";
+import { listLabs } from "@/lib/server/sites/labs";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type Item = { id: string; tag: string; name: string; version: number; quantity: number; archived: boolean };

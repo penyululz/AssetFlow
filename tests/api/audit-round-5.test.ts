@@ -4,13 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { fieldsFor } from "@/lib/server/custom-fields";
+import { fieldsFor } from "@/lib/server/assets/custom-fields";
 import { storeFile } from "@/lib/server/files";
 import "@/lib/server/job-kinds";
 import { getJob, kick, type Job } from "@/lib/server/jobs";
-import { readWorkbook } from "@/lib/server/workbook";
-import { stepId, type ImportResult } from "@/lib/server/workbook-import";
-import { inspectArchive, loadGrids } from "@/lib/server/workbook-load";
+import { readWorkbook } from "@/lib/server/workbooks/workbook";
+import { stepId, type ImportResult } from "@/lib/server/workbooks/workbook-import";
+import { inspectArchive, loadGrids } from "@/lib/server/workbooks/workbook-load";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number } };

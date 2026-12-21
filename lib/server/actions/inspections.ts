@@ -1,10 +1,10 @@
 import { sql } from "drizzle-orm";
 import { isDate, isFriday, weekLabel } from "@/lib/domain/weeks";
 import type { Actor } from "../auth";
-import { checkedOutUnits } from "../checkouts";
+import { checkedOutUnits } from "../movements/checkouts";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue } from "../errors";
-import { CONDITIONS, onRoster, PRESENCES, rosterMoment, type Condition, type Presence } from "../inspections";
+import { CONDITIONS, onRoster, PRESENCES, rosterMoment, type Condition, type Presence } from "../inspections/inspections";
 import { isUuid } from "../query-helpers";
 
 // ---- inspection.open --------------------------------------------------------

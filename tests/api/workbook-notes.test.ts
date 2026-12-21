@@ -1,8 +1,8 @@
 /** S05: the limit on a workbook row's note is exact, said when passed, and never costs the row its origin. */
 import ExcelJS from "exceljs";
 import { expect, test } from "vitest";
-import { NOTE_LIMIT, readWorkbook } from "../../lib/server/workbook";
-import { groupOf } from "../../lib/server/workbook-import";
+import { NOTE_LIMIT, readWorkbook } from "../../lib/server/workbooks/workbook";
+import { groupOf } from "../../lib/server/workbooks/workbook-import";
 
 async function weekWith(remarks: string[]) {
   const book = new ExcelJS.Workbook();

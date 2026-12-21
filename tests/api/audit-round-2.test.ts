@@ -7,12 +7,12 @@ import { fridayOnOrAfter as weekOf_, todayIn as today_ } from "@/lib/domain/week
 import type { Actor } from "@/lib/server/auth";
 import { snapshot } from "@/lib/server/db";
 import { AppError } from "@/lib/server/errors";
-import { getWeek } from "@/lib/server/inspections";
-import { listInventory } from "@/lib/server/inventory";
-import { listIssues } from "@/lib/server/issues";
-import { buildPeriodReport } from "@/lib/server/period";
-import { buildWeekReport, reportHistory } from "@/lib/server/reports";
-import { listTransfers } from "@/lib/server/transfers";
+import { getWeek } from "@/lib/server/inspections/inspections";
+import { listInventory } from "@/lib/server/assets/inventory";
+import { listIssues } from "@/lib/server/maintenance/issues";
+import { buildPeriodReport } from "@/lib/server/reports/period";
+import { buildWeekReport, reportHistory } from "@/lib/server/reports/reports";
+import { listTransfers } from "@/lib/server/movements/transfers";
 import { addLab, failure, existedSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; version: number; tag: string } };

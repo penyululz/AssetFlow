@@ -1,6 +1,6 @@
 import { extensionPending } from "../lib/db/compatibility";
 /**
- * Guards a database before its migrations run (3.4 Stage 2, spec 5.10).
+ * Guards a database before its migrations run.
  *
  * M1: when migrations are pending on a workspace that holds records, a backup is made first, in the existing backup
  *     format (manifest version 2), and checked. It is named after the two versions, as "pre-upgrade 3.3.0 to 3.4.0

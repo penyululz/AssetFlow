@@ -5,7 +5,7 @@ import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { publishHealth } from "./edition";
 import { DatabaseSync } from "node:sqlite";
-import { googleDir, type GoogleLink } from "../lib/server/google-drive";
+import { googleDir, type GoogleLink } from "../lib/server/backup/google-drive";
 
 export type Copy = {
   id:string; folder:string; madeAt:string; digest:string; bytes:number;

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test, expect, vi } from "vitest";
 import { autoBackupTick } from "../../engine/auto-backup";
-import { useSealer, saveClient, writeLink, writeStatus } from "@/lib/server/google-drive";
+import { useSealer, saveClient, writeLink, writeStatus } from "@/lib/server/backup/google-drive";
 import { backupClock, fakeProvider, makeBackup } from "../helpers/backup-doubles";
 
 let root:string;

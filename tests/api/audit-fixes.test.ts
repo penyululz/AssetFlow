@@ -1,9 +1,9 @@
 /** Regression tests for defects reported in the code audit of 2026-10-08 (finding numbers in the test names). */
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { isDate } from "@/lib/domain/weeks";
-import { getItemDetail, listInventory } from "@/lib/server/inventory";
+import { getItemDetail, listInventory } from "@/lib/server/assets/inventory";
 import { listReference } from "@/lib/server/reference";
-import type { TransferOrder } from "@/lib/server/transfers";
+import type { TransferOrder } from "@/lib/server/movements/transfers";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number; quantity: number; labId: string } };

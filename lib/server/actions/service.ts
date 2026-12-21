@@ -1,12 +1,12 @@
 import { sql } from "drizzle-orm";
-import { requireEvidence } from "../repair-state";
+import { requireEvidence } from "../maintenance/repair-state";
 import { requiredChecks } from "@/lib/domain/repair";
 import { z } from "zod";
 import { COMPLETED, TERMINAL } from "@/lib/domain/work-status";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, validation } from "../errors";
-import { listWorkOrders } from "../issues";
+import { listWorkOrders } from "../maintenance/issues";
 import { fieldIssues } from "./item-create";
 import { lockOrder, runTransition } from "./issues";
 

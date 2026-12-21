@@ -15,6 +15,7 @@
 .ws-brand,.ws-row,.ws-appearance,.ws .ws-action { display: inline-flex; align-items: center; gap: 8px; }
 .ws-brand { white-space: nowrap; flex-shrink: 0; font-size: 22px; font-weight: 700; letter-spacing: -.04em; }
 .ws-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.ws-row:has(> .ws-field) { align-items: flex-end; }
 .ws-stack,.ws-card,.ws-field { display: grid; gap: 16px; align-content: start; min-width: 0; }
 .ws-card,.ws-dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 24px; color: var(--ink); }
 .ws .ws-action,.ws-tabs button {
@@ -52,94 +53,46 @@
 [data-private=hidden] .ws-private { visibility: hidden; }
 .ws-center { display: grid; place-items: center; padding: 16px; }
 .ws-center .ws-card { width: min(100%,440px); }
-.ws-public { display: flex; align-items: center; justify-content: space-between; min-height: 76px; padding: 12px 48px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.ws-access { display: grid; margin: 0 auto; max-width: 1280px; padding: 60px 32px; gap: 64px; grid-template-columns: 1fr 1fr; align-items: center; }
-.ws-access .ws-card { padding: 28px; gap: 20px; }
-.ws-access aside h2 { font-size: 28px; letter-spacing: -.03em; }
-.ws-kicker { text-transform: uppercase; color: var(--blue); font-size: 12px; font-weight: 700; letter-spacing: .04em; }
-.ws-shared { background: var(--am-info-soft); padding: 16px; border-radius: 8px; }
-.ws-shared label { display: flex; gap: 8px; align-items: center; min-height: 44px; }
-.ws-access summary,.ws-access a { cursor: pointer; color: var(--blue); display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 @media (max-width: 840px) {
-  .ws-public { padding: 8px 16px; min-height: 62px; }
-  .ws-access { display: block; padding: 24px 16px; }
-  .ws-access .ws-card { padding: 16px; }
-  .ws-access aside { display: none; }
-  .ws-access button { width: 100%; }
-  .ws-public .ws-appearance { font-size: 0; }
   .ws-appearance select { font-size: 14px; }
 }
 
 .ws-layout { --rail: 240px; display: grid; grid-template-columns: var(--rail) minmax(0,1fr); }
 .ws-skip { position: fixed; z-index: 10; background: var(--surface); padding: 12px; top: -100px; }
 .ws-skip:focus { top: 0; }
-.ws-rail { background: var(--surface); height: 100dvh; position: sticky; top: 0; display: flex; flex-direction: column; gap: 28px; padding: 20px 16px; border-right: 1px solid var(--line); }
-.ws-rail nav { display: grid; gap: 8px; }
 .ws-rail nav :is(a,button) { display: flex; align-items: center; gap: 12px; text-decoration: none; min-height: 44px; color: var(--ink); font-weight: 600; background: none; border: none; padding: 12px; border-radius: 6px; }
-.ws-rail nav :is(a,button):hover,.ws-rail nav [aria-current=page] { background: var(--blue-soft); color: var(--blue); }
-.ws-person { margin-top: auto; border-top: 1px solid var(--line); padding: 20px 8px; text-transform: capitalize; }
-.ws-bar { display: flex; align-items: center; padding: 12px 32px; gap: 16px; background: var(--surface); border-bottom: 1px solid var(--line); min-height: 76px; }
-.ws-bar select { min-width: 0; max-width: 220px; margin-left: auto; }
-.ws-bar .ws-brand,.ws-mobile-controls { display: none; }
-.ws-controls { display: flex; gap: 8px; margin-left: auto; }
+.ws-rail nav :is(a,button):hover { background: var(--blue-soft); color: var(--blue); }
 .ws-search { flex: 1; position: relative; min-width: 0; max-width: 480px; }
 .ws-search input { width: 100%; background: var(--bench); }
-.ws-results,.ws-menu { position: absolute; background: var(--surface); z-index: 5; box-shadow: var(--am-shadow-pop); }
-.ws-menu { right: 20px; top: 76px; }
+.ws-results { position: absolute; background: var(--surface); z-index: 5; box-shadow: var(--am-shadow-pop); }
 .ws-results { width: max(240px,100%); max-width: 90vw; }
 .ws-results a { display: block; padding: 12px; }
 .ws-main { padding: 32px 40px; max-width: 1440px; margin: auto; gap: 24px; }
-.ws-shortcuts { display: flex; gap: 16px; flex-wrap: wrap; }
-.ws-shortcuts a,.ws-entry { display: flex; align-items: center; gap: 16px; color: var(--ink); text-decoration: none; min-height: 56px; }
+.ws-entry { display: flex; align-items: center; gap: 16px; color: var(--ink); text-decoration: none; min-height: 56px; }
 .ws-entry { border-top: 1px solid var(--line); padding-top: 12px; }
 .ws-entry > span:first-of-type { flex: 1; }
-.ws-shortcuts a { flex: 1; padding: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.ws-shortcuts strong { flex: 1; }
-.ws-shortcuts svg,.ws-entry svg { color: var(--blue); flex-shrink: 0; }
-.ws-columns { display: grid; gap: 24px; grid-template-columns: minmax(0,2fr) minmax(260px,1fr); align-items: start; }
-.ws-total { font-size: 24px; }
+.ws-entry svg { color: var(--blue); flex-shrink: 0; }
 @media (min-width: 761px) {
   .ws-compact { --rail: 80px; }
-  .ws-compact .ws-rail span:not(.ws-brand),.ws-compact .ws-person { display: none; }
   .ws-compact .ws-brand { font-size: 0; }
 }
 @media (min-width: 761px) and (max-width: 1050px) {
   .ws-layout:not(.ws-compact) { --rail: 80px; }
-  .ws-rail span:not(.ws-brand),.ws-person { display: none; }
-  .ws-rail .ws-brand { font-size: 0; }
   .ws-main { padding: 24px; }
-  .ws-bar { padding: 12px; gap: 8px; }
-  .ws-bar select { max-width: 156px; }
 }
 @media (max-width: 760px) {
   .ws-layout { display: block; }
-  .ws-rail { position: fixed; top: auto; bottom: 0; width: 100%; height: auto; border-top: 1px solid var(--line); z-index: 4; padding: 0 4px env(safe-area-inset-bottom); }
-  .ws-rail nav { display: flex; justify-content: space-around; gap: 0; }
   .ws-rail nav :is(a,button) { flex-direction: column; gap: 4px; padding: 8px 4px; font-size: 12px; flex: 1; height: 68px; justify-content: center; }
-  .ws-rail .ws-brand,.ws-person,.ws-controls,.ws .ws-bar > button,.ws-bar .ws-search { display: none; }
-  .ws-mobile-controls { display: flex; gap: 12px; }
-  .ws-bar .ws-brand { display: inline-flex; font-size: 18px; }
-  .ws-bar { padding: 8px 16px; min-height: 62px; }
-  .ws-bar select { max-width: 42vw; }
   .ws-main { padding: 24px 16px calc(100px + env(safe-area-inset-bottom)); gap: 16px; }
-  .ws-columns { grid-template-columns: minmax(0,1fr); gap: 16px; }
-  .ws-shortcuts { display: grid; gap: 8px; }
-  .ws-menu { position: fixed; inset: auto 12px calc(80px + env(safe-area-inset-bottom)); max-height: 75dvh; overflow: auto; }
 }
 
 .ws [hidden] { display: none !important; }
-.ws-identity { flex: 1 1 240px; }
 .ws-filter { display: grid; gap: 16px; grid-template-columns: 2fr 1fr 1fr; }
-.ws-grid { display: grid; gap: 16px; grid-template-columns: 1fr 2fr 1fr 1.4fr; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--ink); }
-.ws-grid:hover,.ws-entry[href]:hover { background: var(--am-surface-hover); }
-.ws-labels { font-weight: 600; color: var(--steel); border: 0; padding: 0; }
+.ws-entry[href]:hover { background: var(--am-surface-hover); }
 .ws-entry time { max-width: 45%; text-align: right; color: var(--steel); }
 @media (max-width: 960px) {
-  .ws-filter,.ws-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
-  .ws-filter > :first-child,.ws-grid strong { grid-column: span 2; }
-  .ws-grid strong { grid-row: 1; }
-  .ws-labels { display: none; }
-  .ws-grid .status-chip { grid-column: span 2; width: fit-content; white-space: normal; }
+  .ws-filter { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ws-filter > :first-child { grid-column: span 2; }
 }
 
 .ws-check { display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
@@ -158,12 +111,6 @@
 @media (max-width: 760px) {
   .ws-steps li { text-align: center; }
   .ws-steps b { display: none; }
-  .ws-main .ws-kicker { font-size: 11px; }
-  .ws-bar { gap: 8px; }
-  .ws-menu .ws-appearance { justify-content: space-between; }
-  .ws-bar select { flex: 1; }
-  .ws-identity { flex-basis: 180px; }
-  .ws-identity + .ws-stack { width: 100%; }
   .ws-entry { gap: 8px; }
 }
 @media (min-width: 761px) {
@@ -173,13 +120,8 @@
   .ws-brand { font-size: 18px; }
   .ws-brand img { width: 26px; height: 26px; }
 }
-
-.ws-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:16px; align-items:start; }
-.ws-settings .ws-stack { gap:4px; }
 .ws-management { min-width:0; overflow-x:auto; }
 .ws-management :is(input,textarea,select) { max-width:100%; min-width:0; }
-.ws-menu { max-height:calc(100dvh - 100px); overflow:auto; }
-
 
 .ws .ws-tabs { flex-wrap: wrap; }
 .ws .ws-tabs button { flex: 1 0 auto; padding-inline: 8px; }

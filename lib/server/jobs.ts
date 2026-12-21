@@ -67,7 +67,7 @@ export type JobKind<P = unknown, S = unknown> = {
   title(payload: P): string;
   /**
    * What the author must hold, at the job's site, to start the job and for each of its steps in a hosted workspace
-   * (3.4 Stage 2). A kind without one cannot be started there.
+   *. A kind without one cannot be started there.
    */
   permission?: Permission;
   /** Checks the request and the person's right to make it, and returns the payload to keep. Runs in the asking transaction. */

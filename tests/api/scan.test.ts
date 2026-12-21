@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { lookupCode, normaliseCode } from "@/lib/server/scan";
+import { lookupCode, normaliseCode } from "@/lib/server/assets/scan";
 import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };

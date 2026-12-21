@@ -1,13 +1,13 @@
 /**
  * The kinds of background work this version can do. Importing this file registers them.
  */
-import "./workbook-import";
+import "./workbooks/workbook-import";
 import { snapshot } from "./db";
 import { validation } from "./errors";
-import { periodName, periodToExcel, periodToPdf } from "./export-period";
+import { periodName, periodToExcel, periodToPdf } from "./reports/export-period";
 import { storeFile } from "./files";
 import { registerJob } from "./jobs";
-import { buildPeriodReport, parsePeriod } from "./period";
+import { buildPeriodReport, parsePeriod } from "./reports/period";
 
 type PeriodExport = { labId: string; from: string; to: string; format: "xlsx" | "pdf" };
 registerJob<PeriodExport, never>("export.period", {
@@ -34,8 +34,8 @@ registerJob<PeriodExport, never>("export.period", {
   },
 });
 
-import {buildPreview,type ReportRange} from "./report-scope";
-import {previewFile} from "./export-period";
+import {buildPreview,type ReportRange} from "./reports/report-scope";
+import {previewFile} from "./reports/export-period";
 
 registerJob<ReportRange & {format:"xlsx"|"pdf"},never>("export.scoped",{
   permission:"reports.export",

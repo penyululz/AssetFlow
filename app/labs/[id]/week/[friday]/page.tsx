@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/AppShell";
-import { WeekScreen } from "@/components/WeekScreen";
+import { AppShell } from "@/components/shell/AppShell";
+import { WeekScreen } from "@/components/inspections/WeekScreen";
 import { sharedAddress } from "@/lib/edition/ui";
 import { pageSummary } from "@/lib/server/page";
 

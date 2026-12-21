@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { labelSlot, labelsPdf, parseStart, type LabelData } from "@/lib/server/labels";
+import { labelSlot, labelsPdf, parseStart, type LabelData } from "@/lib/server/assets/labels";
 
 const MM = 72 / 25.4;
 const label = (n: number): LabelData => ({ tag: `TTC-ICT${String(n).padStart(3, "0")}`, name: "Desktop computer", assetNumber: null, siteCode: "TTC", placePath: "Room 1" });

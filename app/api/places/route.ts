@@ -1,5 +1,5 @@
 import { route } from "@/lib/server/http";
-import { listPlaces } from "@/lib/server/places";
+import { listPlaces } from "@/lib/server/sites/places";
 
 /** GET /api/places?lab=&archived= : the places of the labs the person may see, each with its full path. */
 export async function GET(request: Request) {

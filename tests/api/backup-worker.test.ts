@@ -4,7 +4,7 @@ import path from "node:path";
 import {afterEach,beforeEach,expect,test,vi} from "vitest";
 import {autoBackupTick} from "../../engine/auto-backup";
 import {changeJournal,readJournal,withWorker} from "../../engine/backup-journal";
-import {askForBackupNow} from "@/lib/server/google-drive";
+import {askForBackupNow} from "@/lib/server/backup/google-drive";
 import {backupClock,makeBackup} from "../helpers/backup-doubles";
 
 let root:string;

@@ -5,7 +5,7 @@ import path from "node:path";
 import pg from "pg";
 import { backup,restore,verifyBackup,sha256 } from "./backup";
 import {changeJournal,readJournal} from "./backup-state";
-import {removeLink,clearBackupNow} from "../lib/server/google-drive";
+import {removeLink,clearBackupNow} from "../lib/server/backup/google-drive";
 import { paths, programs, writeJson, type Settings } from "./config";
 import { OWNER_ROLE, APP_ROLE, databaseUrl, ensureRoles, initCluster, prepareDatabase, startServer, stopServer } from "./database";
 import { finishConversion, holdAccess, workspaceMode } from "./edition";

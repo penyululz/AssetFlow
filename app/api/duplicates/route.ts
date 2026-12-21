@@ -1,5 +1,5 @@
 import { route } from "@/lib/server/http";
-import { findDuplicates } from "@/lib/server/inventory";
+import { findDuplicates } from "@/lib/server/assets/inventory";
 
 /** Hints only: which item already uses this serial, IP address or AnyDesk ID. */
 export async function GET(request: Request) {

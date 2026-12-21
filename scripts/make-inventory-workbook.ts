@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import manifest from "../lib/db/seed/reference.json";
-import { buildWorkbook } from "../lib/server/workbook-template";
+import { buildWorkbook } from "../lib/server/workbooks/workbook-template";
 
 const friday = (() => {
   const day = new Date();

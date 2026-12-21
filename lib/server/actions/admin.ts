@@ -1,10 +1,10 @@
 import { sql } from "drizzle-orm";
 import { tidyName } from "@/lib/domain/names";
 import type { Actor } from "../auth";
-import type { LabRef } from "../labs";
+import type { LabRef } from "../sites/labs";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue } from "../errors";
-import { runPlaceCreate } from "../places";
+import { runPlaceCreate } from "../sites/places";
 import { isUuid } from "../query-helpers";
 
 // ---- lab.create -------------------------------------------------------------

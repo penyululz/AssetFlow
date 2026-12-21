@@ -1,5 +1,5 @@
 /**
- * Folder permissions for the credential and settings folders (3.4 Stage 2, threat model T-F1).
+ * Folder permissions for the credential and settings folders.
  *
  * DPAPI's machine scope stops a copied file from being read on another computer, not another account on this one
  * from reading it here. So `secrets` and `config` are cut off from what their parent folder allows: inheritance off,
@@ -40,27 +40,41 @@ export function restrictFolder(folder: string): void {
   execFileSync(system32("icacls"), [folder, "/inheritance:r", "/grant:r", ...grants], { stdio: "ignore", windowsHide: true });
 }
 
+export type Restriction = { ok: boolean; extra: string[]; inherits: boolean };
 /** Whether the folder is restricted as above. `extra` lists any other SIDs that have access. */
-export function verifyRestricted(folder: string): { ok: boolean; extra: string[]; inherits: boolean } {
-  if (process.platform !== "win32") {
+export const verifyRestricted = (folder: string): Restriction => verifyAllRestricted([folder])[0]!;
+
+/** The same for several folders, with PowerShell started once: starting it is most of the time this takes. */
+export function verifyAllRestricted(folders: string[]): Restriction[] {
+  if (process.platform !== "win32") return folders.map((folder) => {
     const open = (statSync(folder).mode & 0o077) !== 0;
     return { ok: !open, extra: open ? ["group or others"] : [], inherits: false };
-  }
+  });
   // Windows PowerShell cannot load PowerShell 7's Security module from an inherited module path.
-  // Use only its own modules in this child process. The folder travels separately as data.
+  // Use only its own modules in this child process. The folders travel separately, as data on its input.
   const script =
     "$ErrorActionPreference = 'Stop'; $env:PSModulePath = $PSHOME + '\\Modules'; " +
-    "$acl = Get-Acl -LiteralPath $env:AM_ACL_FOLDER; " +
+    "$folders = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())) | ConvertFrom-Json; " +
+    "foreach ($folder in $folders) { $acl = Get-Acl -LiteralPath $folder; " +
     "'protected=' + $acl.AreAccessRulesProtected; " +
-    "foreach ($rule in $acl.Access) { $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }";
+    "foreach ($rule in $acl.Access) { $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } }";
   const output = execFileSync(system32(path.join("WindowsPowerShell", "v1.0", "powershell")), ["-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8",
     windowsHide: true,
-    env: { ...process.env, AM_ACL_FOLDER: folder },
+    input: Buffer.from(JSON.stringify(folders), "utf8").toString("base64"),
   });
   const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const inherits = lines[0] !== "protected=True";
   const allowed = new Set([currentUserSid(), SYSTEM, ADMINISTRATORS]);
-  const extra = [...new Set(lines.slice(1).filter((sid) => !allowed.has(sid)))];
-  return { ok: !inherits && extra.length === 0, extra, inherits };
+  const found: Restriction[] = [];
+  for (const line of lines) {
+    if (line.startsWith("protected=")) found.push({ ok: line === "protected=True", extra: [], inherits: line !== "protected=True" });
+    else if (!found.length) throw new Error("The folder permissions could not be read.");
+    else if (!allowed.has(line) && !found.at(-1)!.extra.includes(line)) {
+      found.at(-1)!.extra.push(line);
+      found.at(-1)!.ok = false;
+    }
+  }
+  // One answer for each folder, or none is believed.
+  if (found.length !== folders.length) throw new Error("The folder permissions could not be read.");
+  return found;
 }

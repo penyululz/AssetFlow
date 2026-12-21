@@ -6,7 +6,7 @@ import { isDate, todayIn } from "@/lib/domain/weeks";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation, type Issue as FieldIssue } from "../errors";
-import { ACTIVE_STATUS, facetField, getLicence, LICENCE_FACETS, MULTI_FACETS } from "../licences";
+import { ACTIVE_STATUS, facetField, getLicence, LICENCE_FACETS, MULTI_FACETS } from "../purchasing/licences";
 import { isUuid } from "../query-helpers";
 
 const blank = (value: unknown) => value == null || value === "";

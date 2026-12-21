@@ -5,13 +5,13 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
-import { reportToExcel } from "@/lib/server/export";
+import { reportToExcel } from "@/lib/server/reports/export";
 import { storeFile } from "@/lib/server/files";
 import "@/lib/server/job-kinds";
 import { getJob, kick, type Job } from "@/lib/server/jobs";
-import type { Person } from "@/lib/server/people";
-import { buildWeekReport, getRevision } from "@/lib/server/reports";
-import type { ImportResult, WorkbookPreview } from "@/lib/server/workbook-import";
+import type { Person } from "@/lib/server/sites/people";
+import { buildWeekReport, getRevision } from "@/lib/server/reports/reports";
+import type { ImportResult, WorkbookPreview } from "@/lib/server/workbooks/workbook-import";
 import { addLab, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 let t: TestDb;

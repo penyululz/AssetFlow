@@ -5,7 +5,7 @@ import { todayIn } from "@/lib/domain/weeks";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation } from "../errors";
-import { requireFinanceOperator } from "../finance";
+import { requireFinanceOperator } from "../assets/finance";
 import { fieldIssues } from "./item-create";
 import { inTransit, versionConflict } from "./item-edit";
 

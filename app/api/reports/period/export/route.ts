@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { validation } from "@/lib/server/errors";
-import { periodToExcel, periodToPdf } from "@/lib/server/export-period";
+import { periodToExcel, periodToPdf } from "@/lib/server/reports/export-period";
 import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
-import { buildPeriodReport, parsePeriod } from "@/lib/server/period";
+import { buildPeriodReport, parsePeriod } from "@/lib/server/reports/period";
 
 /** GET /api/reports/period/export?lab=&from=&to=&format=xlsx|pdf : the same report as the screen, after the same permission check. */
 export async function GET(request: Request) {

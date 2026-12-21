@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { deletePlan } from "@/lib/server/delete";
-import { listPeople, type Person } from "@/lib/server/people";
+import { listPeople, type Person } from "@/lib/server/sites/people";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { person: Person; warning?: string };

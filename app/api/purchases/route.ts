@@ -2,7 +2,7 @@ import { route } from "@/lib/server/http";
 import { isUuid } from "@/lib/server/query-helpers";
 import {can} from "@/lib/domain/permissions";
 import {forbidden} from "@/lib/server/errors";
-import { listPurchases,sharedPurchase } from "@/lib/server/purchases";
+import { listPurchases,sharedPurchase } from "@/lib/server/purchasing/purchases";
 
 const PAGE = 100;
 

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { packBackup, unpackBackup } from "@/lib/server/backup-pack";
+import { packBackup, unpackBackup } from "@/lib/server/backup/backup-pack";
 
 let root: string;
 beforeEach(() => {

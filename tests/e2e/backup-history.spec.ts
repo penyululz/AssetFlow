@@ -17,6 +17,6 @@ test("local history, preview and schedule persist after reopening Settings",asyn
   for(const width of [1280,390]){
     await page.setViewportSize({width,height:1300});
     await card.evaluate(node=>node.scrollIntoView({block:"center"}));
-    await card.screenshot({path:path.join(process.env.CHECK_DIR!,"history-"+width+".png")});
+    await card.screenshot({path:path.join(process.env.CHECK_DIR ?? "test-results","history-"+width+".png")});
   }
 });

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter as weekOf_, nextFriday as weekAfter_, todayIn as today_ } from "@/lib/domain/weeks";
-import { buildWeekReport, getRevision, reportHistory, reviewQueue } from "@/lib/server/reports";
+import { buildWeekReport, getRevision, reportHistory, reviewQueue } from "@/lib/server/reports/reports";
 import { listReference } from "@/lib/server/reference";
 import type { Actor } from "@/lib/server/auth";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";

@@ -8,7 +8,7 @@ import { extensionPending } from "../lib/db/compatibility";
  * or reuses any other PostgreSQL installation on the machine.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -20,7 +20,8 @@ import { seedReferenceData } from "../lib/db/seed/reference";
 
 const root = path.resolve(import.meta.dirname, "..");
 // The test runner creates a unique temporary directory, separate from the developer's cluster.
-const devDir = process.env.AF_TEST_CLUSTER === "isolated" ? path.join(os.tmpdir(), ".devdb") : path.join(root, ".devdb");
+const throwaway = process.env.AF_TEST_CLUSTER === "isolated";
+const devDir = throwaway ? path.join(process.env.AF_TEST_DIR ?? os.tmpdir(), ".devdb") : path.join(root, ".devdb");
 const dataDir = path.join(devDir, "data");
 const stateFile = path.join(devDir, "state.json");
 const pgBin = process.env.LR3_PG_BIN ?? path.join(root, ".tools", "pgsql", "bin");
@@ -70,7 +71,7 @@ export async function ensureCluster(): Promise<State> {
   if (!state || !existsSync(dataDir)) {
     mkdirSync(devDir, { recursive: true });
     state = {
-      port: await freePort(5543),
+      port: await freePort(throwaway ? randomInt(20000, 45000) : 5543),
       superPassword: secret(),
       ownerPassword: secret(),
       appPassword: secret(),
@@ -80,7 +81,7 @@ export async function ensureCluster(): Promise<State> {
     try {
       execFileSync(
         bin("initdb"),
-        ["-D", dataDir, "-U", "postgres", "-A", "scram-sha-256", "--pwfile", pwFile, "-E", "UTF8", "--locale=C"],
+        ["-D", dataDir, "-U", "postgres", "-A", "scram-sha-256", "--pwfile", pwFile, "-E", "UTF8", "--locale=C", ...(throwaway ? ["--no-sync"] : [])],
         { stdio: "ignore" },
       );
     } finally {
@@ -100,7 +101,11 @@ export async function ensureCluster(): Promise<State> {
         path.join(devDir, "postgres.log"),
         "-o",
         // Small shared memory: these databases hold test data only, and the computer is shared with a browser and a build.
-        `-p ${state.port} -c listen_addresses=127.0.0.1 -c max_connections=60 -c shared_buffers=32MB`,
+        `-p ${state.port} -c listen_addresses=127.0.0.1 ` +
+          // A test run deletes its whole cluster when it ends, so it need not survive a power cut. This is most of the time saved.
+          (throwaway
+            ? "-c max_connections=200 -c shared_buffers=128MB -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c autovacuum=off"
+            : "-c max_connections=60 -c shared_buffers=32MB"),
       ],
       { stdio: "ignore" },
     );
@@ -214,8 +219,8 @@ async function ensureTemplate(state: State): Promise<string> {
 export async function createDatabase(name: string): Promise<DatabaseUrls> {
   const state = await ensureCluster();
   const urls = await makeDatabase(state, name, await ensureTemplate(state));
-  // Already up to date from the template; this only confirms it and adds any reference data that is new.
-  await runMigrations(urls.ownerUrl);
+  // A throwaway cluster made its template moments ago. A kept one may be older, so confirm it and add new reference data.
+  if (!throwaway) await runMigrations(urls.ownerUrl);
   return urls;
 }
 
@@ -272,6 +277,8 @@ export function databaseUrls(state: State, name: string): DatabaseUrls {
 
 export async function dropDatabase(name: string) {
   if (!/^[a-z][a-z0-9_]{0,50}$/.test(name)) throw new Error(`Unsafe database name: ${name}`);
+  // The whole cluster goes at the end of a test run.
+  if (throwaway) return;
   const state = readState();
   if (!state) return;
   const client = await superClient(state);

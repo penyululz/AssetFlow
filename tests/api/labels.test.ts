@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { GET, POST } from "@/app/api/labels/route";
-import { labelData } from "@/lib/server/labels";
+import { labelData } from "@/lib/server/assets/labels";
 import { addLab, failure, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "localhost:3000" }) }));

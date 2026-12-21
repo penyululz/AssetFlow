@@ -8,7 +8,7 @@ let plan: Plan;
 const writes: { action: string; payload: Record<string, unknown> }[] = [];
 const toast = vi.fn();
 
-vi.mock("@/components/AppShell", () => ({ useShell: () => ({ user: { id: "user-1", role: "administrator" }, toast }) }));
+vi.mock("@/components/shell/AppShell", () => ({ useShell: () => ({ user: { id: "user-1", role: "administrator" }, toast }) }));
 vi.mock("@/lib/client/api", async (original) => ({
   ...(await original<typeof import("@/lib/client/api")>()),
   read: async () => ({ plan }),
@@ -18,7 +18,7 @@ vi.mock("@/lib/client/api", async (original) => ({
   },
 }));
 
-import { DeleteDialog } from "@/components/DeleteDialog";
+import { DeleteDialog } from "@/components/ui/DeleteDialog";
 
 beforeAll(() => {
   // jsdom has no modal dialogs; opening one only has to make it open here.

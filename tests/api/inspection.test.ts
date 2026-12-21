@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fridayOnOrAfter, isFriday, previousFriday, weekLabel } from "@/lib/domain/weeks";
-import { getWeek } from "@/lib/server/inspections";
-import { buildWeekReport } from "@/lib/server/reports";
+import { getWeek } from "@/lib/server/inspections/inspections";
+import { buildWeekReport } from "@/lib/server/reports/reports";
 import { addLab, failure, itemsExistSince, mutate, openTestDb, type TestDb } from "../helpers/testdb";
 
 type One = { item: { id: string; tag: string; version: number } };

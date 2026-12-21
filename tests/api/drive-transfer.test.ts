@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {afterEach,beforeEach,test,expect,vi} from "vitest";
 import {autoBackupTick} from "../../engine/auto-backup";
 import {changeJournal,readJournal} from "../../engine/backup-journal";
-import {saveClient,writeLink,seal,useSealer,googleDir,removeLink} from "@/lib/server/google-drive";
+import {saveClient,writeLink,seal,useSealer,googleDir,removeLink} from "@/lib/server/backup/google-drive";
 import {backupClock,makeBackup} from "../helpers/backup-doubles";
 
 let root:string,reset:()=>void;

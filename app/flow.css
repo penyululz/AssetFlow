@@ -754,7 +754,7 @@
 .af-local-info .af-glyph {color:var(--am-info,var(--blue));}
 @media(max-width:1050px){.af-local-tools .af-panels {grid-template-columns:minmax(0,1fr);}}
 
-/* Standalone backup centre. Stage 4 Drive setup, Figma 36:16752–16758. */
+/* Backup centre and Drive setup. */
 .af-drive {color:var(--ink);font:400 14px/20px var(--am-font);}
 .af-drive>header,.af-drive nav,.af-drive footer,.af-drive h2,.af-drive dl>div,.af-drive li {display:flex;align-items:center;gap:12px;}
 .af-drive>header {min-height:78px;padding:12px 68px;border-bottom:1px solid var(--line);background:var(--surface);justify-content:space-between;}
@@ -1374,7 +1374,7 @@
 .af-purchase-empty {padding:20px 0;color:var(--steel)}
 .af-wizard .af-purchase-links {gap:0;align-content:start}
 
-/* Shared parts used on every Stage 4 screen. */
+/* Shared parts used on every screen. */
 .af-layout .af-heading .af-cap {white-space:pre-wrap}
 .af-layout .af-heading h1:focus {outline:none}
 .af-layout .ws-field input[type=number] {appearance:textfield}

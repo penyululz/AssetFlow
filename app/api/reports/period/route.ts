@@ -1,7 +1,7 @@
 import { edition } from "@/lib/edition/server";
 import { snapshot } from "@/lib/server/db";
 import { route } from "@/lib/server/http";
-import { buildPeriodReport, parsePeriod } from "@/lib/server/period";
+import { buildPeriodReport, parsePeriod } from "@/lib/server/reports/period";
 
 /** GET /api/reports/period?lab=&from=&to= : a lab's report for a month or any period of up to a year. */
 export async function GET(request: Request) {

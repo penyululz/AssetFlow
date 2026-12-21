@@ -75,7 +75,7 @@ export function programs(root = installDir()) {
   return {
     node: programFile(path.join(tools, "node"), "node"),
     pgBin: path.join(tools, "pgsql", "bin"),
-    // Secure sharing (3.4 Stage 6). Included only when the build was given reviewed copies (packaging/gateway-programs.json).
+    // Secure sharing. Included only when the build was given reviewed copies (packaging/gateway-programs.json).
     caddy: programFile(path.join(tools, "caddy"), "caddy"),
     cloudflared: programFile(path.join(tools, "cloudflared"), "cloudflared"),
     next: path.join(root, "node_modules", "next", "dist", "bin", "next"),

@@ -4,7 +4,7 @@ import { nextMaintenanceDate, type RepeatUnit } from "@/lib/domain/maintenance";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { conflict, notFound, validation } from "../errors";
-import { eligible, listSchedules, maintenanceToday } from "../maintenance";
+import { eligible, listSchedules, maintenanceToday } from "../maintenance/maintenance";
 import { fieldIssues } from "./item-create";
 import { runWorkOrderCreate } from "./issues";
 
