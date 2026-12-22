@@ -58,6 +58,7 @@ The project always opens directly into the local workspace; there is no sign-in 
 | `npm run typecheck` | Types |
 | `npm run check:forms` | Every form has a submit button |
 | `npm run test:e2e` | Browser tests, each screen size side by side. Run `npx playwright install chromium` and `npm run build` first |
+| `npm run verify` | Types, forms, every test, a production build and the browser tests, one after another |
 
 The runner starts a private PostgreSQL in the temp folder, tuned for speed because it is thrown away, and removes it afterwards. Set `LR3_PG_BIN` if PostgreSQL 17 is not in `.tools/pgsql/bin`. Every test file gets its own copy of a migrated database, so files run side by side. The number of workers follows the processors and free memory; `AF_TEST_WORKERS=2` lowers it on a small computer.
 
@@ -117,5 +118,5 @@ The Debian package is written to `dist/`.
 
 - Plain words in the interface. Say what happened and what to do.
 - Unknown is never shown as healthy.
-- Nothing is deleted; nothing is overwritten silently.
+- Records are archived first and deleted only on purpose; nothing is overwritten silently.
 - A refusal is tested as carefully as a success.

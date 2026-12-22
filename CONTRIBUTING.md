@@ -4,7 +4,7 @@ Thank you for looking. This project is young and has been built by a very small 
 
 ## Reporting a problem
 
-Open an issue with: what you did, what you expected, what happened, and your system and version. For problems starting the program, attach the last lines of `%LOCALAPPDATA%\AssetManagement\logs\standalone.log` after removing anything private.
+Open an issue with: what you did, what you expected, what happened, and your system and version. For problems starting the program, attach the last lines of `%LOCALAPPDATA%\AssetManagement\logs\standalone.log` (on Linux, what the terminal printed) after removing anything private.
 
 Security problems: see [docs/SECURITY.md](docs/SECURITY.md).
 

@@ -6,7 +6,7 @@ The project started as "LabReport v3", was renamed "Asset Management", and becam
 
 | Version | Date | In one line |
 |---|---|---|
-| [3.4.0-beta.1](#340-beta1--22-december-2026) | 22 Dec 2026 | A test version: Linux and Docker, backup history, reports for any kind of asset, quicker and smaller |
+| [3.4.0-beta.1](#340-beta1--22-december-2026) | 22 Dec 2026 | A test version: Linux and Docker, asset profiles, QR labels and audits, backup history, valuation, reports for any kind of asset, quicker and smaller |
 | [3.3.0](#330--15-december-2026) | 15 Dec 2026 | Accounts and tickets removed: one operator, no sign-in, no "someone else must approve" rules |
 | [3.2.0](#320--14-december-2026) | 14 Dec 2026 | Automatic and Google Drive backups, a settable time zone, delete for archived things, a simpler menu, faster inventory; the team workspace removed |
 | [3.1.1](#311--15-to-23-october-2026) | 15–23 Oct 2026 | Weekly carry-over, tags by product type, work status from the weekly report, a fuller weekly Excel |
@@ -22,8 +22,10 @@ A test version. Use it with made-up records, not your only copy of real ones.
 ### Added
 - **Linux and Docker.** A Debian package and a container run the same single-computer workspace on Linux.
 - **Backup history and schedule.** Choose the time and days, see every copy and whether it was checked, try a failed copy again, and test a backup separately before putting it back.
-- **Reservations, valuation and replacement budgets**, a **supplier list** and **deliveries in parts**.
-- **An asset's full history** in one place, with inspection findings and repair costs.
+- **Valuation and replacement budgets**, **warranties**, a **supplier list** and **deliveries in parts**.
+- **People in charge, photos and documents, QR labels and room-by-room audits.** These and the new current condition are described [in detail](#in-detail-condition-asset-profile-labels-and-audits) below.
+- **An asset's full history** in one place.
+- **A backup before every upgrade.** Before an upgrade changes the database, a workspace with records is backed up first and the backup checked. A database made by a newer AssetFlow is refused, untouched.
 
 ### Changed
 - **For any kind of asset.** "Site" replaces "lab" everywhere, and computer details appear only where computers are recorded. A new workspace is called "My workspace". Existing names stay.
@@ -39,29 +41,15 @@ A test version. Use it with made-up records, not your only copy of real ones.
 - Dates use one style, such as 21 Dec 2026.
 - Requests that another website makes in the background are refused, for reads as well as writes.
 
----
-
-## 3.4.0 (in development)
-
-### Added
-
-- The foundation for a shared workspace that several people use with their own accounts. The desktop is unchanged: still one operator and no sign-in.
-- Host commands for a shared workspace on this computer: `host-init`, `host`, `claim` (a one-time code that makes the first administrator) and `status`.
-- Accounts, roles and site permissions, sign-in with Argon2id passwords, sessions that expire and can be ended, and limits on repeated wrong passwords. Screens for these arrive in later stages.
-- Before an upgrade changes the database, a workspace with records is backed up first and the backup checked. A database made by a newer AssetFlow is refused, untouched.
-
 ### Security
-
 - Updated the app, desktop window, Excel libraries and the Node runtime used for packaging.
 - Limited desktop pages and password replies to the expected windows. Google consent still opens in the system browser.
-- Fixed a restore error on newer Node versions while keeping the check that prevents overwriting existing files.
-- Added package inventories and checks for missing reports. The security check now collects fresh npm audits itself when online; they must be repeated on release day.
-- Patched the archive library used by the desktop packager (tar 8.0.5), which cleared the last high-severity audit finding.
 - The folders holding the database passwords and settings are now limited to this Windows account, SYSTEM and Administrators.
-- Backups leave out sign-in sessions and set-up codes. The database stores hashes of passwords, session tokens and one-time codes. Tests check audit records, saved replies, error messages and console output for these secrets.
-- Packaging now checks Node, npm and the versions of the packages copied into the app.
+- Fixed a restore error on newer Node versions while keeping the check that prevents overwriting existing files.
+- Patched the archive library used by the desktop packager (tar 8.0.5), which cleared the last high-severity audit finding.
+- Packaging now checks Node, npm and the versions of the packages copied into the app. The security check collects fresh npm audits itself when online.
 
-## Unreleased
+### In detail: condition, asset profile, labels and audits
 
 An item's condition is now worked out in one place, and hand-outs and the weekly check follow it.
 
@@ -69,32 +57,31 @@ The item page is now the asset's profile: who is in charge of it, its brand and 
 
 Every item can carry a printed QR label, scanning a label opens the item, and a site can be audited room by room.
 
-### Added
+#### Added
 - **One current condition.** The newer of the item's latest weekly check and its latest assessment is its condition. The item page shows it in a "Current condition" line, with the counts by band and which record it came from and when. A weekly result written for a different number of units is not used for availability or hand-outs (it still lists an item on Maintenance). A week where nothing was touched, and a week that records the item only as On loan and not tested, are not used at all.
 - **Checkout limits.** A hand-out is refused when the units asked for are known not to work, and a unit that works only partly needs a reason, which is kept with the hand-out and shown on it. When the units asked for include ones whose condition nobody established, the form says so.
 - **On loan pre-filled.** In the weekly check, units that are checked out start as an On loan group, also when the check starts from last time's result. A result that disagrees with the checkouts shows a warning; it can still be saved.
 - **Confirm unchanged is refused** for a result that an assessment is newer than, or whose On loan units are no longer the number checked out. The row says why.
-- **People in charge.** A new page, People in charge (in the menu next to Places), lists the people who look after assets, with their position, department, phone, email and a note. Search it, add and edit people, tick "Show inactive people", and make a person inactive or active again. A person who is inactive, in charge of nothing and named in no item's history can be deleted. Adding a name that an active person already has shows a warning; it never stops the save. Each person links to their items in Inventory.
-- **One person in charge per item.** Set from the item page, the Add item, Edit item and Add multiple forms, or for many ticked items at once with **Set person in charge** in Inventory. Supplies, archived items and items in transit are left out of the bulk action; if one item is out of date, nothing is changed. Every change is kept in the item's history ("Person in charge changed from A to B.").
+- **People in charge.** A new page, People in charge (under All tools), lists the people who look after assets, with their position, department, phone, email and a note. Search it, add and edit people, tick "Show inactive people", and make a person inactive or active again. A person who is inactive, in charge of nothing and named in no item's history can be deleted. Adding a name that an active person already has shows a warning; it never stops the save. Each person links to their items in Assets.
+- **One person in charge per item.** Set from the item page, the Add item, Edit item and Add multiple forms, or for many ticked items at once with **Set person in charge** in Assets. Supplies, archived items and items in transit are left out of the bulk action; if one item is out of date, nothing is changed. Every change is kept in the item's history ("Person in charge changed from A to B.").
 - **Brand and asset number.** Brand is a new field beside Model. Asset number is the number your institution gave the asset. It must be different for every item that is not archived, in every site, however it is spaced or capitalised ("TTC-ICT 001" and "ttc-ict001" are the same). Restoring an archived item whose number another item now holds restores it with the number cleared, and says so.
 - **Photos and documents.** A Photos and documents tab on every item, supplies included: a main photo (shown in the item's header), a serial number photo, other identification photos, and documents (invoice, receipt, manual, warranty certificate, service document, other). Photos are JPEG, PNG or WebP up to 10 MB; documents may also be PDF up to 20 MB. A photo can be made the main photo. Removing one needs a reason and only hides it ("Show removed" lists it); the file is kept. Retired and disposed items take documents only, and archived items cannot be changed. A file already attached to an item has to be uploaded again to attach it again.
-- **Inventory.** A Person in charge filter (including "No one in charge"), search over brand, asset number and person, and optional Person in charge, Asset number and Brand columns, hidden until ticked. The item page also shows "In lab since" when it was recorded.
+- **Assets list.** A Person in charge filter (including "No one in charge"), search over brand, asset number and person, and optional Person in charge, Asset number and Brand columns, hidden until ticked. The item page also shows "In service since" when it was recorded.
 - **Import and export.** The workbook gains Asset number and Person in charge columns. A person's name is matched ignoring case and spaces; a name nobody has is added when the import runs, and the preview and the result list the people added. A row is left out, and said, when its number is used by another item or by an earlier row of the workbook, or when its person is inactive. Older workbooks without the columns still import. The report's Asset details sheet gains Brand, Model, Asset number and Person in charge; the Asset_Register tab keeps "Brand / model" so it can be imported again.
-- **QR labels.** Print a label from the item page (**Print label**), for every item in a place (**Print labels for items here** on Places, which includes the items in places inside it), or for the items ticked in Inventory (**Print labels**). Labels are A4 sheets of 24 (3 across, 8 down, 63.5 x 33.9 mm), with the QR code, tag, name, site and place. Choose the start position (1 to 24) to print on a partly used sheet, and up to 500 labels in one run. Archived items are not labelled and are listed as left out. The PDF is made when you press the button and is not stored. The code holds the item's tag exactly as stored (62 bytes at most; a longer tag gets "Text is too long for a QR label (62 bytes at most).").
-- **Scan box.** Inventory has a **Scan or type a tag** box that a handheld scanner can type into. A current tag, a former tag (the item page says "<scanned> is a former tag of <current tag>.") or an asset number opens the item; otherwise it says "No item has the tag or asset number <text>.".
-- **Audits.** A new Audits page (in the menu) checks a site room by room. Each top-level place of the site is a room, and cabinets and shelves inside it count as part of it. Start an audit, open a room, scan or tick what is there, count groups, mark the room done, and finish. One audit can be open per site. Each result is Found, Found (moved), In the wrong place (with **Move it here**), From another site, Unexpected or Already recorded. A finished audit has a dated, printable summary room by room, with a ref like AU-00001; each item in it links to the item's page.
-- **Last verified.** Finishing an audit sets Last verified (a date, in the app's time zone) on the items found, moved or found in the wrong place at the audit's own site, and on parts fitted in them. The item page shows "Last verified: <date> (<ref>)" or "Never verified", and its history says "Verified in audit <ref>." Home shows one "Finished audit AU-nnnnn." line, linked to the audit, not one per item. Inventory has an optional **Last verified** column (hidden until ticked) and a **Not verified since** filter: 3, 6 or 12 months (which includes items never verified) or Never verified.
+- **QR labels.** Print a label from the item page (**Print label**), for every item in a place (**Print labels for items here** on Places, which includes the items in places inside it), or for the items ticked in Assets (**Print labels**). Labels are A4 sheets of 24 (3 across, 8 down, 63.5 x 33.9 mm), with the QR code, tag, name, site and place. Choose the start position (1 to 24) to print on a partly used sheet, and up to 500 labels in one run. Archived items are not labelled and are listed as left out. The PDF is made when you press the button and is not stored. The code holds the item's tag exactly as stored (62 bytes at most; a longer tag gets "Text is too long for a QR label (62 bytes at most).").
+- **Scan box.** Assets has a **Scan or type a tag** box that a handheld scanner can type into. A current tag, a former tag (the item page says "<scanned> is a former tag of <current tag>.") or an asset number opens the item; otherwise it says "No item has the tag or asset number <text>.".
+- **Audits.** A new Asset audits page (under All tools) checks a site room by room. Each top-level place of the site is a room, and cabinets and shelves inside it count as part of it. Start an audit, open a room, scan or tick what is there, count groups, mark the room done, and finish. One audit can be open per site. Each result is Found, Found (moved), In the wrong place (with **Move it here**), From another site, Unexpected or Already recorded. A finished audit has a dated, printable summary room by room, with a ref like AU-00001; each item in it links to the item's page.
+- **Last verified.** Finishing an audit sets Last verified (a date, in the app's time zone) on the items found, moved or found in the wrong place at the audit's own site, and on parts fitted in them. The item page shows "Last verified: <date> (<ref>)" or "Never verified", and its history says "Verified in audit <ref>." Home shows one "Finished audit AU-nnnnn." line, linked to the audit, not one per item. Assets has an optional **Last verified** column (hidden until ticked) and a **Not verified since** filter: 3, 6 or 12 months (which includes items never verified) or Never verified.
 
-### Changed
-- Availability on Inventory and the item page, the Maintenance page and the "not working" line on Home all follow the same current condition. Units that are checked out count as accounted for, so lending part of a working group leaves it Available.
-- The current-condition lookup reads only the one weekly check that decides, and an Inventory page looks it up for its own rows only, so Inventory pages stay quick as weeks of history build up and Maintenance is quicker.
+#### Changed
+- Availability on Assets and the item page, the Maintenance page and the "not working" line on Home all follow the same current condition. Units that are checked out count as accounted for, so lending part of a working group leaves it Available.
+- The current-condition lookup reads only the one weekly check that decides, and each page of Assets looks it up for its own rows only, so the list stays quick as weeks of history build up and Maintenance is quicker.
 - The upgrade (migration `0035`) adds `checkouts.condition_reason` and `observations.pool_revision`.
 - The item page groups its details under Identity, Where and who, Purchase, Specs and custom, and Notes.
 - The field called "Brand / model" in the app is now called **Model**. Existing values are not changed, and the workbook column keeps the name "Brand / model".
 - The upgrade (migration `0036`) adds the `people` and `item_attachments` tables, `items.brand`, `items.asset_number` and `items.person_id`, a unique index on the asset number, a unique index allowing one current main photo and one current serial photo per item, and search indexes for brand and asset number. Deleting an archived item also removes its attachment links, and never the files.
 - **Audits keep the record.** A finished audit's rooms are fixed when it is finished or cancelled. In the results, a group counted short shows "Missing n of q" on its one line, a group counted 0 is Missing, found items that are not active count as "Found but not active", and a cancelled audit shows no Missing. A place named in an audit cannot be deleted; it can stay archived. An audit never changes an item's status.
 - The upgrade (migration `0037`) adds the `audits`, `audit_places` and `audit_lines` tables and `items.last_verified_at` and `items.last_verified_audit_id`, and replaces the delete functions for items, sites and places.
-- Cost, supplier, warranty and lifespan are not in this version.
 
 ---
 

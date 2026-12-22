@@ -23,12 +23,12 @@ AssetFlow Community is a free program for keeping track of equipment, tools and 
 
 - **Assets and stock** for each site: tags that follow the product type, serial numbers, photos and documents, custom fields, QR labels, and parts fitted inside other equipment. Fast even with 100,000 items
 - **Weekly inspections** with a checklist, preview, submission and review, plus room-by-room **audits** with a scanner
-- **Issues, work orders and planned maintenance** with priority, owner, due date and repair cost
-- **Loans, reservations and transfers** between people and sites
-- **Purchases, suppliers, licences**, valuation and replacement budgets
+- **Issues and work orders** with priority, due date and each step from report to repair
+- **Loans, requests and transfers** between people and sites
+- **Purchases, suppliers, warranties and licences**, valuation and replacement budgets
 - **Reports** on screen, in **Excel** and as **PDF**, weekly or for any period
 - **Excel in and out**: fill in a workbook away from the computer, then import it
-- **Automatic backups**, and an optional **password-locked copy in your own Google Drive**
+- **Automatic backups**, and an optional **password-locked copy in your own Google Drive** (Windows)
 - **Light and dark** themes, keyboard search, and layouts for phone-sized windows
 - **Free and open source** (MIT)
 
@@ -39,6 +39,8 @@ AssetFlow Community is a free program for keeping track of equipment, tools and 
 | **Windows 10 or 11**, 64-bit | Run the Community setup program, then open **AssetFlow** from the Start menu |
 | **Ubuntu or Debian**, 64-bit | `sudo apt install ./assetflow-community_*.deb`, then run `assetflow` |
 | **Docker on Linux** | Load the Community image, then run `bash packaging/local/docker-desktop.sh` |
+
+Linux and Docker start with 3.4. If [Releases](https://github.com/penyululz/AssetFlow/releases) has no file for your system yet, [build it from source](docs/DEVELOPMENT.md).
 
 Then add your first site and choose **Add item**. Nothing else to install. See [Install](docs/INSTALL.md) for updating, backing up and moving computers, and [what's new](CHANGELOG.md).
 
@@ -69,7 +71,7 @@ No. Opening AssetFlow starts its own small database and the application on your 
 
 <br>
 
-On Windows they are in your own profile, `%LOCALAPPDATA%\AssetManagement`. Every day, while AssetFlow is open, it makes a backup by itself in `Documents\Asset Management backups\Automatic` and keeps the newest 14. You can also make one any time with **File → Back up the records…** and put one back with **File → Put a backup back…**. [Install](docs/INSTALL.md) lists the Linux and Docker folders.
+On Windows they are in your own profile, `%LOCALAPPDATA%\AssetManagement`. Every day, while AssetFlow is open, it makes a backup by itself in `Documents\Asset Management backups\Automatic` and keeps the newest 14; both can be changed under **Settings → Backups**. You can also make one any time with **File → Back up the records…**, and check one or put it back with **File → Test or restore a backup…**. [Install](docs/INSTALL.md#what-differs-on-linux-and-docker) says what differs on Linux and Docker.
 
 </details>
 
@@ -78,7 +80,7 @@ On Windows they are in your own profile, `%LOCALAPPDATA%\AssetManagement`. Every
 
 <br>
 
-Under **Settings → Google Drive backups**, each computer signs in with its own Google account and chooses a backup password. Each backup is locked with that password before it leaves the computer, so nobody can open the copies without it, Google included. AssetFlow can only see the files it put there. The one-time setup is in [Google Drive](docs/GOOGLE-DRIVE.md).
+On Windows, under **Settings → Backups → Set up Google Drive**, each computer signs in with its own Google account and chooses a backup password. Each backup is locked with that password before it leaves the computer, so nobody can open the copies without it, Google included. AssetFlow can only see the files it put there. The one-time setup is in [Google Drive](docs/GOOGLE-DRIVE.md).
 
 </details>
 

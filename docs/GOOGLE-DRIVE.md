@@ -1,5 +1,7 @@
 # Google Drive backups
 
+> Linking a Google account needs the Windows version. On Linux and Docker, AssetFlow makes its daily backups on the computer only.
+
 By default AssetFlow schedules a local backup each day. The desktop must be running for a scheduled copy. When a computer is linked to a Google account, a locked copy of each day's backup also goes to that account's Google Drive. Each computer links its own account, personal Gmail or work, so each person's backups land in their own Drive.
 
 ## What happens
@@ -17,15 +19,15 @@ The host keeps the encrypted file until verification succeeds. A restart checks 
 
 ## History and missed dates
 
-Open **Settings → Google Drive backups → Schedule and retention**. Choose the days, time and time zone. The initial schedule uses 08:00 in Asia/Kuala_Lumpur. Local and Drive targets each allow 1 to 365 automatic copies. Review the proposed removals before saving. Refresh and review again if the history changed.
+Open **File → Backup history and schedule…**, then **Schedule and retention**. Choose the days, time and time zone. The initial schedule uses 08:00 in Asia/Kuala_Lumpur. Local and Drive targets each allow 1 to 365 automatic copies. Review the proposed removals before saving. Refresh and review again if the history changed.
 
 A missed schedule produces one current copy and a list of gaps. An old date without a copy cannot be restored. Pending copies keep their original account and folder. Changing the link never sends them to the new account. Retention protects the last verified local copy for each destination and leaves manual and unresolved copies alone. Free space can fall below expectations when uploads are held.
 
-**File → Backup history and schedule** opens the same desktop settings. Use **Test or restore a backup** to check a copy separately before considering replacement. Keep the safety copy and original pair until the restored records and files have been checked.
+**Settings → Backups** leads to the same pages. Use **File → Test or restore a backup…** to check a copy separately before considering replacement. Keep the safety copy and original pair until the restored records and files have been checked.
 
 ## Linking a computer
 
-1. Open **Settings**, section **Google Drive backups**. Choose **Set up Google Drive** or stay local.
+1. Open **Settings → Backups**. Choose **Set up Google Drive** or stay local.
 2. If it asks for a **Client ID** and **Client secret**, enter the Google sign-in key (see "One-time setup" below). This is needed once per computer.
 3. Choose a **backup password** (at least 10 characters) and type it twice. **Write it down and keep it somewhere safe.** Without it the copies in Drive cannot be opened, by you or anyone else.
 4. Confirm you saved the password. Review the time, time zone, weekdays and next run. Choose **Sign in with Google**. Your web browser opens at Google's sign-in page. Sign in with the account whose Drive should hold the backups and allow access.
@@ -33,7 +35,7 @@ A missed schedule produces one current copy and a list of gaps. An old date with
 
 Open **Backup history** to see each local copy, upload and retry. A verified upload is separate from a successful test restore. Use **Schedule and retention** to preview a change before saving it. Lower limits only affect eligible automatic copies after successful backups. Keep the old password after a rotation.
 
-**Pause uploads** keeps the local schedule running. Choose one hour, one day or until resumed. **Disconnect or switch account** leaves the remote copies in place and holds the old queue. If offline, remove the app's access in the previous Google account when you reconnect. Review each held copy before retrying against the original destination or keeping it locally.
+**Pause uploads** keeps the local schedule running. Choose one hour, one day or until resumed. **Disconnect Google Drive** and **Change backup account** leave the remote copies in place and hold the old queue. If offline, remove the app's access in the previous Google account when you reconnect. Review each held copy before retrying against the original destination or keeping it locally.
 
 ## Getting a backup back from Drive
 
@@ -58,7 +60,7 @@ Google requires every program that signs people in to have its own key. Use an a
    - Scopes: add `.../auth/drive.file`, `openid` and `email`.
    - Publishing status: choose **Publish app** ("In production"). Left in "Testing", Google cancels the link after 7 days and only listed test users can sign in. `drive.file` does not need Google's review.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**, application type **Desktop app**, name "AssetFlow desktop". Google shows a **Client ID** (ending in `.apps.googleusercontent.com`) and a **Client secret**.
-5. Enter both under Settings → Google Drive backups on each computer.
+5. Enter both under Settings → Backups → Set up Google Drive on each computer.
 
 AssetFlow protects the saved client secret, refresh token and backup password with Windows data protection for the current user. Reconnect if you change user or computer.
 

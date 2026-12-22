@@ -10,13 +10,15 @@ engine/standalone.ts       the engine: prepares the data folder, starts and stop
         └── the application  Next.js (app/, components/, lib/), 127.0.0.1, a free port
 ```
 
+On Linux and Docker there is no window: `packaging/local/assetflow` starts the same engine, and the person opens the address it prints in their own browser.
+
 ## The window (`desktop/`)
 
 - One instance only. Opening the program again brings the existing window forward.
 - Starts the engine as a child process and shows `ui/starting.html` until the engine prints `READY`.
 - The main window loads the engine's address and stays on it. Every request that is not to this computer (`127.0.0.1`) or one of the program's own files is cancelled before it leaves, and the browser engine's own background network features are switched off.
 - Closing the window writes `stop` to the engine and waits for it to finish, so the database is always shut down properly.
-- File menu: back up, put a backup back, open the backups and records folders.
+- File menu: back up, test or restore a backup, unlock a Drive backup, backup history and schedule, open the backups and records folders. Restoring always tests the backup first and asks for the workspace's name (`ui/recovery.html`).
 
 ## The engine (`engine/`)
 
@@ -25,12 +27,15 @@ engine/standalone.ts       the engine: prepares the data folder, starts and stop
 | `cli.ts` | Entry point. `init` makes the data folder ready: folders (with `secrets` and `config` limited to this user, SYSTEM and Administrators), settings, passwords, the database cluster, migrations. `runApp` starts the application. |
 | `upgrade.ts` | Before migrations run: refuses a database made by a newer program, and backs up a workspace with records first ("pre-upgrade 3.3.0 to 3.4.0 …"). |
 | `acl.ts` | Sets and checks the folder permissions on Windows (by SID) and elsewhere (`chmod 700`). |
-| `standalone.ts` | `standalone` (run until told to stop), `standalone-backup`, `standalone-restore`. Clears what an interrupted run left behind. |
+| `standalone.ts` | `standalone` (run until told to stop) and the one-off commands the window uses: `standalone-backup`, `-check-backup`, `-recent`, `-review`, `-restore` and `-unlock`. Clears what an interrupted run left behind. |
 | `config.ts` | Where things are; the settings file and its validation. |
-| `secrets.ts` | The database passwords: generated here, stored encrypted by Windows (DPAPI), never shown. |
+| `secrets.ts`, `platform.ts` | The database passwords: generated here and never shown. Sealed for the computer with DPAPI on Windows; files only the user can read on Linux. |
 | `database.ts` | `initdb`, start and stop through `pg_ctl`, the two database roles, running migrations. |
 | `backup.ts` | Backup into a new folder with a manifest of SHA-256 checksums; verification; restore through a staging database so a failed restore leaves nothing half-done; the maintenance lock. |
+| `recovery.ts` | Opens a backup in a separate, temporary workspace to test it, and replaces the records only with the receipt of a passed test, after a safety copy. |
+| `auto-backup.ts` | The scheduled backups and Drive uploads. `backup-schedule.ts` works out the days, `backup-state.ts` and `backup-journal.ts` record every copy, `retention.ts` removes old ones. |
 | `readiness.ts` | "Started" is not "working": the application must answer a real question before the window opens. |
+| `edition.ts` | What this edition does where another edition would do more. In Community: nothing extra. |
 
 `npm run build:engine` bundles the engine into `engine-dist/cli.mjs`, which is what the installed program runs.
 
@@ -38,7 +43,7 @@ On every start the engine: removes a lock left by a run that was cut short, stop
 
 ## The application (`app/`, `components/`, `lib/`)
 
-AssetFlow Community has no accounts, sign-in, sessions or roles. Every page and request passes the host check in `lib/server/http.ts` first (only `localhost`, `127.0.0.1` and `[::1]` are served; anything else gets 403 `BAD_HOST`, before any database read) and then acts as one built-in identity, the "Local workspace". `lib/server/local-workspace.ts` creates it atomically on the first request, along with a default organisation if none exists, and it supplies the stable author for history and background jobs. Rows for former staff accounts stay in `users`, without any sign-in details, so the records they made still show their names; nothing new is assigned to them. The engine asks `GET /api/ready` whether the application is working. Weeks, purchases and handovers keep their steps (submitted then approved, requested then approved then ordered then received), and the one operator does each step, including approving their own request. Accounts and tickets were removed in 3.3.0 (migration `0034`).
+AssetFlow Community has no accounts, sign-in, sessions or roles. Every page and request passes the host check in `lib/server/local-gate.ts` first (only `localhost`, `127.0.0.1` and `[::1]` are served; anything else gets 403 `BAD_HOST`, before any database read) and then acts as one built-in identity, the "Local workspace". `lib/server/local-workspace.ts` creates it atomically on the first request, along with a default organisation if none exists, and it supplies the stable author for history and background jobs. Rows for former staff accounts stay in `users`, without any sign-in details, so the records they made still show their names; nothing new is assigned to them. The engine asks `GET /api/ready` whether the application is working. Weeks, purchases and handovers keep their steps (submitted then approved, requested then approved then ordered then received), and the one operator does each step, including approving their own request. Accounts and tickets were removed in 3.3.0 (migration `0034`).
 
 - **One way to write.** Every change goes through `POST /api/mutate` with an action name, a request identity and a payload, to `lib/server/mutations.ts`. Each action has a `parse` and a `run` in `lib/server/actions/`. A repeated request identity returns the first result, so a retry never does the work twice.
 - **Scripts.** `proxy.ts` gives each page a fresh script nonce, so only the program's own scripts run.
@@ -56,13 +61,16 @@ AssetFlow Community has no accounts, sign-in, sessions or roles. Every page and 
 | Folder | Holds |
 |---|---|
 | `app/` | Pages and `app/api/` routes. Pages are thin: they load a summary and show one screen |
-| `components/` | The screens, grouped by what they are for: `assets`, `inspections`, `maintenance`, `loans`, `transfers`, `purchasing`, `reports`, `sites`, `settings`, `backup`, plus the shared `ui` and `shell` |
+| `components/` | The screens, grouped by what they are for: `home`, `assets`, `inspections`, `maintenance`, `loans`, `transfers`, `purchasing`, `reports`, `sites`, `settings`, `backup`, plus the shared `ui` and `shell` |
 | `lib/domain/` | Rules with no database: weeks, tags, conditions, parts, reservations |
 | `lib/server/` | Reads and writes, in the same groups as the screens. `actions/` holds every change that can be saved |
 | `lib/client/` | Saving, drafts and formats used in the browser |
+| `lib/edition/` | The few places where editions differ: name, request checks, server and screens |
 | `lib/db/`, `drizzle/` | The schema and its migrations |
 | `engine/`, `desktop/` | The engine and the window |
 | `packaging/`, `scripts/`, `tests/` | Builds, tools and tests |
+
+The server code is shared between editions, so a few saves have no screen in Community: reservations (`request.reserve`), maintenance schedules (`maintenance.save`, `maintenance.generate`) and service costs (`workorder.service`).
 
 ## Data
 

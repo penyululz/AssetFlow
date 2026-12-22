@@ -2,16 +2,16 @@
 
 ## What the program exposes
 
-The local workspace exposes nothing on the network. Unless you explicitly link a Google account under Settings → Google Drive backups, the program sends nothing to, and fetches nothing from, another computer:
+The local workspace exposes nothing on the network. Unless you explicitly link a Google account under Settings → Backups, the program sends nothing to, and fetches nothing from, another computer:
 
 - The application and its database listen on `127.0.0.1` only (the computer talking to itself), on two ports chosen when the program starts.
-- The window cancels every request that is not to `127.0.0.1` or one of the program's own files, and the browser engine's background network features (update checks, reporting, look-ups, spell-check downloads) are switched off.
+- The window cancels every request that is not to `127.0.0.1` or one of the program's own files, and the browser engine's background network features (update checks, reporting, look-ups, spell-check downloads) are switched off. On Linux and Docker you open AssetFlow in your own browser, so this second lock is not there; the application itself still answers only this computer.
 - The screens load no fonts, scripts or images from outside; there is no telemetry and no update check.
 - No Windows service is installed and no firewall rule is made. When the window is closed, nothing is running.
 
 The local workspace works the same with the network cable unplugged.
 
-**Google Drive backups (optional).** Linking a Google account lets the program's own engine and application, never the window, make HTTPS requests to `oauth2.googleapis.com` and `www.googleapis.com`:
+**Google Drive backups (optional, Windows only).** Linking a Google account lets the program's own engine and application, never the window, make HTTPS requests to `oauth2.googleapis.com` and `www.googleapis.com`:
 
 - Signing in happens in the computer's own web browser. The window only hands that one Google sign-in address to the browser; AssetFlow never sees the Google password. The answer comes back to a one-off address on `127.0.0.1` that exists only during sign-in, protected by PKCE and a random state value.
 - AssetFlow asks only for `drive.file`: it can see the files it put in the Drive and nothing else there.
@@ -22,12 +22,15 @@ The local workspace works the same with the network cable unplugged.
 ## Who can get at the records
 
 - **The Windows account that uses the program.** The records are in that account's own profile (`%LOCALAPPDATA%\AssetManagement`), which Windows keeps from other ordinary accounts. Administrators of the computer can read it, as they can read anything on the computer.
-- **Other programs running as the same Windows account** can reach the application's port while it is open. The desktop has no application password or sign-in; the Windows profile is the access boundary. The workspace can read and change all its records.
-- **Disk encryption is not provided by the program.** If the computer could be lost or stolen, turn on BitLocker or device encryption in Windows.
+- **On Linux and Docker**, the records are in your own data folder, which AssetFlow creates so that only your user can open it. The system's administrator (root) can read it.
+- **Other programs on the same computer** can reach the application's port while it is open, including programs run by another account signed in at the same time. AssetFlow has no application password or sign-in, so close it before you leave a computer that others use. The workspace can read and change all its records.
+- **Disk encryption is not provided by the program.** If the computer could be lost or stolen, turn on BitLocker or device encryption in Windows, or full-disk encryption on Linux.
 
 ## Passwords and keys
 
-- The database's passwords are generated on the computer at first start, are never displayed or logged, and are stored encrypted with Windows DPAPI.
+- The database's passwords are generated on the computer at first start and are never displayed or logged.
+  - **On Windows** they are sealed with DPAPI for that computer, so a copied file is useless on another one. Other accounts on the same computer are kept out by folder permissions: only this Windows account, SYSTEM and Administrators can open the `secrets` and `config` folders.
+  - **On Linux** they are not encrypted. They are files that only your own user can read, and AssetFlow refuses to use them if anyone else can.
 - The application connects as a database role that cannot change the schema. Migrations run as a separate owner role.
 - No credentials are requested from the user, and the program stores no application passwords, sessions or sign-in attempts. Migration `0034` (3.3.0) removed the sign-in names, password hashes and roles of former staff accounts; only their names remain, so the records they made still show who made them. Backups made before that upgrade still hold the old hashes.
 
