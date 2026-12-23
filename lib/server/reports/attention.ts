@@ -40,29 +40,33 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
     where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply'`;
 
   const lines: AttentionLine[] = [];
-  const add = (key: string, count: number, label: string, href: string, tone: AttentionLine["tone"]) => count > 0 && lines.push({ key, count, label, href, tone });
+  // Every line has words for exactly one and words for several, because the number is shown before them.
+  const words = (count: number, one: string, several: string) => (count === 1 ? one : several);
+  const add = (key: string, count: number, single: string, several: string, href: string, tone: AttentionLine["tone"]) =>
+    count > 0 && lines.push({ key, count, label: words(count, single, several), href, tone });
 
   add("maintenance_due", await one(sql`select count(*)::int as n from maintenance_schedules s
     join items i on i.id = s.item_id join labs l on l.id = i.lab_id where ${reminder}`),
-    "maintenance schedules due or coming up", "/maintenance", "warn");
+    "maintenance schedule due or coming up", "maintenance schedules due or coming up", "/maintenance", "warn");
   add("service_return", await one(sql`select count(*)::int as n from work_orders where downtime_since is not null`),
-    "items still out of service", "/maintenance", "warn");
-  add("work_overdue", await one(sql`select count(*)::int as n ${openWork} and w.due_date < ${today}::date`), "work orders past their due date", "/actions", "bad");
-  add("work_urgent", await one(sql`select count(*)::int as n ${openWork} and pr.seed_key in ('priority.critical', 'priority.high')`), "urgent repairs still open", "/actions", "warn");
-  const notWorking = await one(sql`
-      select count(*)::int as n from items i ${currentConditionJoin}
-      where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply' and ${currentHasGroup(["functional_condition.not_working"])}`);
+    "item still out of service", "items still out of service", "/maintenance", "warn");
+  add("work_overdue", await one(sql`select count(*)::int as n ${openWork} and w.due_date < ${today}::date`), "work order past its due date", "work orders past their due date", "/actions", "bad");
+  add("work_urgent", await one(sql`select count(*)::int as n ${openWork} and pr.seed_key in ('priority.critical', 'priority.high')`), "urgent repair still open", "urgent repairs still open", "/actions", "warn");
   add(
     "not_working",
-    notWorking,
-    notWorking === 1 ? "item with units not working in its current condition" : "items with units not working in their current condition",
+    await one(sql`
+      select count(*)::int as n from items i ${currentConditionJoin}
+      where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply' and ${currentHasGroup(["functional_condition.not_working"])}`),
+    "item with units not working in its current condition",
+    "items with units not working in their current condition",
     "/inventory",
     "bad",
   );
-  add("not_assessed", await one(sql`select count(*)::int as n from (${latest}) x where x.assessment_id is null`), "assets whose condition was never checked", "/inventory?cond=none", "info");
+  add("not_assessed", await one(sql`select count(*)::int as n from (${latest}) x where x.assessment_id is null`), "asset whose condition was never checked", "assets whose condition was never checked", "/inventory?cond=none", "info");
   add(
     "pool_changed",
     await one(sql`select count(*)::int as n from (${latest}) x where x.assessment_id is not null and x.assessed_revision is distinct from x.pool_revision`),
+    "item whose number of units changed since it was assessed",
     "items whose number of units changed since they were assessed",
     "/inventory",
     "warn",
@@ -70,6 +74,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
   add(
     "checkouts_overdue",
     await one(sql`select count(*)::int as n from checkouts c join items i on i.id = c.item_id where c.status = 'active' and c.due_date < ${today}::date`),
+    "loan past its return date",
     "loans past their return date",
     "/checkouts",
     "bad",
@@ -79,20 +84,24 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
     await one(sql`
       select count(*)::int as n from transfer_orders o
       where o.status in ('in_transit', 'partially_received', 'closed_unresolved')`),
+    "transfer not fully received",
     "transfers not fully received",
     "/transfers",
     "warn",
   );
+  const days = `${licenceWarningDays} ${words(licenceWarningDays, "day", "days")}`;
   add(
     "licences_expiring",
     await one(sql`select count(*)::int as n from licences c where c.archived_at is null and c.expiry_date is not null and c.expiry_date <= ${today}::date + ${licenceWarningDays}::int`),
-    `licences expired or expiring within ${licenceWarningDays} days`,
+    `licence expired or expiring within ${days}`,
+    `licences expired or expiring within ${days}`,
     "/licences",
     "warn",
   );
   add(
     "purchases_late",
     await one(sql`select count(*)::int as n from purchase_requests p where p.status in ('ordered', 'partly_received') and p.expected_date < ${today}::date`),
+    "order past its expected delivery date",
     "orders past their expected delivery date",
     "/purchases",
     "bad",
@@ -100,14 +109,15 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
   add(
     "purchases_to_order",
     await one(sql`select count(*)::int as n from purchase_requests p where p.status = 'approved'`),
+    "approved purchase request not ordered yet",
     "approved purchase requests not ordered yet",
     "/purchases",
     "info",
   );
-  add("reviews", await one(sql`select count(*)::int as n from inspections ins where ins.status = 'submitted'`), "weekly reports waiting for review", "/reports", "info");
-  add("purchases_to_decide", await one(sql`select count(*)::int as n from purchase_requests p where p.status = 'requested'`), "purchase requests waiting for approval", "/purchases", "info");
+  add("reviews", await one(sql`select count(*)::int as n from inspections ins where ins.status = 'submitted'`), "weekly report waiting for review", "weekly reports waiting for review", "/reports", "info");
+  add("purchases_to_decide", await one(sql`select count(*)::int as n from purchase_requests p where p.status = 'requested'`), "purchase request waiting for approval", "purchase requests waiting for approval", "/purchases", "info");
   // Handovers recorded before acceptance was removed, still waiting: the same list as the Checkouts page's "awaiting" view.
-  add("awaiting_me", await one(sql`select count(*)::int as n from checkouts where status = 'active' and acceptance = 'pending'`), "handovers waiting to be confirmed", "/checkouts", "info");
+  add("awaiting_me", await one(sql`select count(*)::int as n from checkouts where status = 'active' and acceptance = 'pending'`), "handover waiting to be confirmed", "handovers waiting to be confirmed", "/checkouts", "info");
   return lines;
 }
 

@@ -321,7 +321,7 @@ function RequestForm({ site, currency, inventory, labs, onCancel, onSaved, onSta
       setIssues([]);
       void form.save<Saved>("purchase.request", { ...value, estimatedCost: cost, currency: code, itemId: value.itemId || null, workOrderId: repair?.id ?? null }, onSaved, onStale, (failure) => { show(false); setIssues(failure.issues); });
     }}>
-      <h2>{preview ? "What the approver sees" : repair ? "Request a replacement part" : "Request an item"}</h2>
+      <h2>{preview ? "Request preview" : repair ? "Request a replacement part" : "Request an item"}</h2>
       {preview ? <dl>
         <div><dt>Request</dt><dd>{value.description || "Not entered"}</dd></div>
         <div><dt>Quantity</dt><dd>{count(Number(value.quantity), value.unit)}</dd></div>
@@ -357,7 +357,7 @@ function RequestForm({ site, currency, inventory, labs, onCancel, onSaved, onSta
             <InputField id="purchase-needed" label="Needed by" type="date" value={value.neededBy} onChange={(event) => set({ neededBy: event.target.value })}/>
           </div>
         </details>
-        <button type="button" className="af-text" onClick={() => show(true)}>See what the approver sees</button>
+        <button type="button" className="af-text" onClick={() => show(true)}>Preview the request</button>
       </>}
       {form.problem}
       <div className="ws-row">
