@@ -49,12 +49,13 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
     "items still out of service", "/maintenance", "warn");
   add("work_overdue", await one(sql`select count(*)::int as n ${openWork} and w.due_date < ${today}::date`), "work orders past their due date", "/actions", "bad");
   add("work_urgent", await one(sql`select count(*)::int as n ${openWork} and pr.seed_key in ('priority.critical', 'priority.high')`), "urgent repairs still open", "/actions", "warn");
+  const notWorking = await one(sql`
+      select count(*)::int as n from items i ${currentConditionJoin}
+      where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply' and ${currentHasGroup(["functional_condition.not_working"])}`);
   add(
     "not_working",
-    await one(sql`
-      select count(*)::int as n from items i ${currentConditionJoin}
-      where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply' and ${currentHasGroup(["functional_condition.not_working"])}`),
-    "items with units not working in their current condition",
+    notWorking,
+    notWorking === 1 ? "item with units not working in its current condition" : "items with units not working in their current condition",
     "/inventory",
     "bad",
   );

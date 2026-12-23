@@ -21,14 +21,14 @@ test("units are handed out in parts, and returns free the units again", async ({
   await expect(form.getByRole("radio", { name: "A person" })).toBeChecked();
   await form.getByRole("button", { name: "Hand out" }).click();
   await expect(form.getByRole("alert")).toContainText("Enter the person's name.");
-  await form.getByLabel("Their name, and class or contact").fill("Class 4B, Mr Lim");
+  await form.getByLabel("Their name, and a way to contact them").fill("Class 4B, Mr Lim");
   await form.getByRole("button", { name: "Hand out" }).click();
   await expect(page.getByTestId("custody-summary")).toContainText("4 of 6 units checked out; 2 free.");
 
   // Two go to a named teacher, with nothing to confirm.
   await page.getByRole("button", { name: "Hand out" }).click();
   await form.getByLabel(/^How many/).fill("2");
-  await form.getByLabel("Their name, and class or contact").fill("Ms Tan, Science");
+  await form.getByLabel("Their name, and a way to contact them").fill("Ms Tan, Science");
   await expect(form.getByLabel("Ask them to confirm they have received it")).toHaveCount(0);
   await form.getByRole("button", { name: "Hand out" }).click();
   await expect(page.getByTestId("custody-summary")).toContainText("6 of 6 units checked out; 0 free.");
@@ -74,7 +74,7 @@ test("a broken item cannot be handed out and a partly working one needs a reason
   await local.dispose();
   await page.goto(`/inventory/${pc.item.id}?tab=custody`);
   await page.getByRole("button", { name: "Hand out" }).click();
-  await form.getByLabel("Their name, and class or contact").fill("Ms Tan, Science");
+  await form.getByLabel("Their name, and a way to contact them").fill("Ms Tan, Science");
   const reason = form.getByLabel("Why is it going out in this condition?");
   await expect(reason).toBeVisible();
   await expect(form.getByRole("button", { name: "Hand out" })).toBeEnabled();

@@ -390,7 +390,7 @@ function HandoutForm({ item, free, capacity, request, onCancel, onSaved, onStale
       </fieldset>
       <div className="field">
         <label className="label" htmlFor="handout-name">
-          {value.recipientKind === "person" ? "Their name, and class or contact" : "The place"}
+          {value.recipientKind === "person" ? "Their name, and a way to contact them" : "The place"}
         </label>
         <input id="handout-name" type="text" value={value.recipientName} onChange={(event) => set({ recipientName: event.target.value })} autoComplete="off" />
       </div>

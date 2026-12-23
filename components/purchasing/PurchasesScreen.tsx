@@ -298,6 +298,7 @@ function linkedOrder() {
 }
 
 function RequestForm({ site, currency, inventory, labs, onCancel, onSaved, onStale }: { site?: string; currency: string; inventory:boolean; labs: { id: string; code: string; name: string }[]; onCancel: () => void; onSaved: (saved: Saved) => void; onStale: () => void }) {
+  const shell = useManagement();
   const form = useForm("purchases:new", { labId: labs[0]?.id ?? "", description: "", quantity: 1 as number | "", unit: "", itemId: "", reason: "", neededBy: "", estimatedCost: "", currency });
   const value = form.value;
   const set = (change: Partial<typeof value>) => form.set({ ...value, ...change });
@@ -314,7 +315,7 @@ function RequestForm({ site, currency, inventory, labs, onCancel, onSaved, onSta
   const errorFor = (path: string) => issues.find((issue) => issue.path === path)?.message;
   // Drafts saved before estimates were added have no cost or currency.
   const cost = value.estimatedCost ?? "", code = value.currency ?? currency;
-  return <Step step={1} title="Request a purchase" site={site ?? labs.find((entry) => entry.id === value.labId)?.name ?? "Site"} tip="A different authorised person must review this request before an order can be placed.">
+  return <Step step={1} title="Request a purchase" site={site ?? labs.find((entry) => entry.id === value.labId)?.name ?? "Site"} tip={shell.hosted ? "A different authorised person must review this request before an order can be placed." : "Approve the request before you place the order."}>
     <form className="af-panel" noValidate data-testid="purchase-form" onSubmit={(event) => {
       event.preventDefault();
       setIssues([]);
