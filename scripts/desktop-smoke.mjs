@@ -86,12 +86,12 @@ try {
   await page.getByLabel("Site name").fill("Desktop Test Lab");
   await page.getByRole("button", { name: "Create site and continue" }).click();
   await page.getByLabel("Item name").fill("Test RAM module");
-  const form=page.getByRole("dialog").filter({has:page.getByRole("button",{name:"Save item",exact:true})});
+  const form=page.getByRole("dialog").filter({has:page.getByRole("button",{name:"Save asset",exact:true})});
   await form.getByLabel("Product group",{exact:true}).selectOption({label:"Parts and supplies"});
   await form.getByLabel("Category",{exact:true}).selectOption({label:"Computer components"});
   await form.getByRole("combobox",{name:"Product type",exact:true}).selectOption({label:"RAM module"});
   await form.getByRole("combobox",{name:"Place",exact:true}).selectOption({index:1});
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText("Saved Test RAM module", { timeout: 30_000 });
   await page.getByTestId("saved-note").getByRole("link",{name:"View in list"}).click();
   await expect(page).toHaveURL(/\/inventory/);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { OPTIONAL_PARTS, type PartKey } from "@/lib/domain/parts";
 import { timeZoneNames } from "@/lib/domain/zone";
 import { useManagement, useShell } from "../shell/AppShell";
@@ -12,14 +12,14 @@ import { useForm } from "../ui/useForm";
 type Settings = { organisationName: string; licenceWarningDays: number; defaultCurrency: string; checkoutDueDays: number | null; timeZone: string; hiddenParts: PartKey[] };
 
 /** Settings. Everything here is recorded in the audit trail when it is saved. */
-export function SettingsScreen() {
+export function SettingsScreen({sharing}:{sharing?:ReactNode}) {
   const shell = useShell();
   const params=useSearchParams();
   const backups=backupPage(params.get("backups"));
   if(params.get("view")==="protection")return <GoogleDriveSection centre="protection"/>;
   if(backups)
     return <GoogleDriveSection key={backups} centre={backups} copyId={params.get("copy")}/>;
-  return <><SettingsFields current={shell.summary.settings}/>{params.get("view")!=="defaults"&&<GoogleDriveSection/>}</>;
+  return <><SettingsFields current={shell.summary.settings}/>{params.get("view")!=="defaults"&&<>{sharing}<GoogleDriveSection/></>}</>;
 }
 
 export function SettingsFields({current,revision,refresh}:{current:Settings;revision?:string;refresh?:()=>void}){

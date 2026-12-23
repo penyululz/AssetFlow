@@ -150,7 +150,7 @@ export function hostedItem(row: ItemRow) {
   const { id, tag, name, labId, labName, kind, brand, model, serial, assetNumber, location, quantity,
     tracking, lifecycle, archived, inTransit, activeWork, condition, checkedOut, version } = row;
   return { id, tag, name, labId, labName, kind, brand, model, serial, assetNumber, location, quantity,
-    stockUnit: row.stockUnit, productTypeId:row.productTypeId, placeId:row.place?.id ?? (row as ItemRow & {placeId?:string}).placeId ?? null, wholeSite:row.wholeSite,
+    stockUnit: row.stockUnit, productTypeId:row.productTypeId, placePath:row.place?.path ?? (row as ItemRow & {placePath?:string|null}).placePath ?? null, placeId:row.place?.id ?? (row as ItemRow & {placeId?:string}).placeId ?? null, wholeSite:row.wholeSite,
     tracking, lifecycle, archived, inTransit, activeWork, condition, checkedOut, version, inStorage: row.place?.storage ?? (row as ItemRow & {inStorage?:boolean}).inStorage ?? false };
 }
 

@@ -14,7 +14,7 @@ Windows is where AssetFlow is used most. Linux and Docker are new in 3.4 and sti
 
 1. Run `AssetFlow-Community-Setup-<version>.exe` and click through. Windows asks once for an administrator, to put the program in Program Files. If SmartScreen appears (the installer is not code-signed), choose **More info**, then **Run anyway**. It appears only for an installer that was downloaded; one built or copied on the same computer usually opens without it.
 2. Open **AssetFlow** from the Start menu or the desktop. A small "Starting" window shows the first time, usually for well under a minute, while the program makes its database. Later starts take a few seconds.
-3. The program opens directly into **Your workspace**, without creating an account or signing in. Add your sites and begin: see the [user guide](USER-GUIDE.md).
+3. The program opens directly into your workspace, without creating an account or signing in. Add your sites and begin: see the [user guide](USER-GUIDE.md).
 
 Closing the window stops the program completely. Nothing keeps running.
 
@@ -111,7 +111,11 @@ Version 3.0.2 opens existing records without the old email or password. Existing
 
 ## Remove
 
-Uninstall from **Settings > Apps**. Your records in `%LOCALAPPDATA%\AssetManagement` are kept. Delete that folder yourself if you want them gone.
+Uninstall from **Settings > Apps**. Your records are not deleted. They are put away in `%LOCALAPPDATA%\AssetManagement-previous`, in a folder named with the date and time.
+
+If you install AssetFlow again, the first start asks **Use your earlier records?** Choose **Use these records** to carry on, or **Start empty** for a new workspace. Starting empty deletes nothing. If there are no earlier records but a backup is in `Documents\Asset Management backups`, it offers the newest one instead. An update never asks and never moves your records.
+
+Delete the `AssetManagement-previous` folder yourself if you want old records gone. Each uninstall adds one copy, and copies are never removed for you.
 
 ## If something goes wrong
 

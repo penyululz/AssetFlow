@@ -273,8 +273,8 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
       {open && (
         <aside ref={panelRef} className="panel" role="dialog" aria-labelledby={fieldId("title")} onKeyDown={onKeyDown}>
           <header className="panel-head">
-            <h2 id={fieldId("title")}>Add item</h2>
-            <button type="button" className="button quiet icon-button" onClick={close} aria-label="Close Add item">
+            <h2 id={fieldId("title")}>Add asset</h2>
+            <button type="button" className="button quiet icon-button" onClick={close} aria-label="Close Add asset">
               <Icon name="close" />
             </button>
           </header>
@@ -492,7 +492,7 @@ export function AddItemPanel({ open, onClose }: { open: boolean; onClose: () => 
                   </span>
                   {/* Save item is first in the form, so Enter in any text field saves. */}
                   <button type="submit" name="intent" value="save" className="button primary" disabled={busy}>
-                    {busy ? "Saving…" : failure?.retry ? "Retry" : "Save item"}
+                    {busy ? "Saving…" : failure?.retry ? "Retry" : "Save asset"}
                   </button>
                   <button ref={anotherRef} type="submit" name="intent" value="another" className="button" disabled={busy}>
                     Save &amp; add another

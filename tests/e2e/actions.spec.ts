@@ -14,7 +14,7 @@ test("an issue is reported, work is ordered, blocked, tested and completed; the 
   await local.dispose();
 
   await page.goto(`/inventory/${pc.item.id}`);
-  await page.getByRole("tab", { name: "Issues and work" }).click();
+  await page.getByRole("tab", { name: "Issues and repairs" }).click();
   await expect(page.getByText("No issues recorded for this item.")).toBeVisible();
 
   // Report the issue: two types can apply at once.

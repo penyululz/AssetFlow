@@ -31,7 +31,7 @@ export function BackupHistory({data,busy,act}:Props){
     <div className="actions">
       <button type="button" className="button" aria-expanded={view==="history"} onClick={()=>change("history")}>Backup history</button>
       <button type="button" className="button" aria-expanded={view==="settings"} onClick={()=>change("settings")}>Schedule and retention</button>
-      {data.automatic && action("Back up now",()=>void act({action:"backupNow"},()=>say("Backup requested. Check history within a minute.")))}
+      {data.automatic && action("Back up now",()=>void act({action:"backupNow"}))}
     </div>
     {data.linked && <div className="actions">
       {paused ? action("Resume uploads",()=>void act({action:"resume"})) : action("Pause uploads",()=>change("pause"))}

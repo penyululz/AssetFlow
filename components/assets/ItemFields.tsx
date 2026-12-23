@@ -243,7 +243,7 @@ export function OptionalFields({
       <TextField id={fieldId("brand")} label="Brand" value={values.brand} onChange={(brand) => onChange({ brand })} error={issueFor("brand")} />
       <TextField id={fieldId("model")} label="Model" value={values.model} onChange={(model) => onChange({ model })} error={issueFor("model")} />
       <TextField id={fieldId("serial")} label="Serial number" value={values.serial} onChange={(next) => onChange({ serial: next })} error={issueFor("serial")} notice={notice("serial")} />
-      <TextField id={fieldId("assetNumber")} label="Asset number (optional)" hint="Your organisation's own number, for example TTC-ICT-001. Capitals and spaces do not matter." mono value={values.assetNumber} onChange={(assetNumber) => onChange({ assetNumber })} error={issueFor("assetNumber")} />
+      <TextField id={fieldId("assetNumber")} label="Asset number (optional)" hint="Your organisation's own number, for example HQ-ICT-001. Capitals and spaces do not matter." mono value={values.assetNumber} onChange={(assetNumber) => onChange({ assetNumber })} error={issueFor("assetNumber")} />
       {/* A supply is counted, not looked after by a person. */}
       {kind !== "supply" && <PersonField value={values.personId} onChange={(personId) => onChange({ personId })} fieldId={fieldId} error={issueFor("personId")} current={currentPerson} />}
       <TextField id={fieldId("purchaseDate")} label="Purchase date" type="date" value={values.purchaseDate} onChange={(purchaseDate) => onChange({ purchaseDate })} error={issueFor("purchaseDate")} />

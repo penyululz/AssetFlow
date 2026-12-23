@@ -362,6 +362,9 @@ main#main { flex: 1; width: 100%; padding: 20px var(--am-pad) 48px; }
 .card .card { border: 0; border-top: 1px solid var(--am-border); border-radius: 0; padding: 12px 0 0; background: transparent; }
 details.card > summary, details.optional > summary { cursor: pointer; font-weight: 600; min-height: var(--am-control); display: flex; align-items: center; gap: 6px; }
 details.card[open] > summary, details.optional[open] > summary { margin-bottom: 8px; }
+/* the arrow that says a folded section opens */
+details.card > summary::before, details.optional > summary::before { content: ""; flex: none; width: 18px; height: 18px; background: currentColor; mask: url(/branding/assetflow-ui/chevron18.svg) center / 18px no-repeat; }
+details.card[open] > summary::before, details.optional[open] > summary::before { transform: rotate(90deg); }
 .optional { border-top: 1px solid var(--am-border); padding-top: 8px; }
 .inset { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--am-border); }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
@@ -681,9 +684,9 @@ main#main .card > p.muted, main#main .notice, main#main > .stack-lg > p { max-wi
   .inventory td:nth-child(3), .inventory tbody th { min-width: 180px; }
   .inventory td[data-col="lab"], .inventory .status-chip { white-space: nowrap; }
   .inventory td[data-col="kind"] { min-width: 160px; }
-  /* row actions are icon buttons with tooltips, in fixed order; the card layout below shows the words */
-  .row-actions .action-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .row-actions .button.small { min-width: 32px; padding: 4px; gap: 0; border-color: transparent; background: transparent; color: var(--am-text-secondary); }
+  /* row actions are words, in fixed order: an icon alone does not say what it does */
+  .row-actions .button.small:has(.action-text) .icon { display: none; }
+  .row-actions .button.small { min-width: 32px; padding: 4px 6px; gap: 0; border-color: transparent; background: transparent; color: var(--am-text-secondary); }
   .row-actions .button.small:hover:not(:disabled) { background: var(--am-surface-subtle); color: var(--am-text); border-color: var(--am-border); }
 }
 

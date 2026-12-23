@@ -12,8 +12,8 @@ export function FlowBrand(){
 }
 /** Wide gaps around each slash. */
 export const gaps=(text:string)=>text.replace(/\s+\/\s+/g,"\u2002 /\u2002 ");
-export function FlowHeading({title,kicker,subtitle,action}:{title:string;kicker:string;subtitle?:string;action?:ReactNode}){
-  return <div className="af-heading"><div><p className="af-cap">{gaps(kicker)}</p><h1 tabIndex={-1}>{title}</h1>{subtitle && <p className="af-sub">{gaps(subtitle)}</p>}</div>{action}</div>;
+export function FlowHeading({title,kicker,subtitle,action}:{title:string;kicker?:string;subtitle?:string;action?:ReactNode}){
+  return <div className="af-heading"><div>{kicker&&<p className="af-cap">{gaps(kicker)}</p>}<h1 tabIndex={-1}>{title}</h1>{subtitle && <p className="af-sub">{gaps(subtitle)}</p>}</div>{action}</div>;
 }
 export function FlowRow({icon,title,detail,href,onClick,end,disabled}:{icon:GlyphName;title:string;detail?:string;href?:string;onClick?:()=>void;end?:ReactNode;disabled?:boolean}){
   const content=<><span className="af-tile"><Glyph name={icon}/></span><span className="af-copy"><strong>{title}</strong>{detail&&<small>{detail}</small>}</span>{end}<Glyph name="chevron18"/></>;

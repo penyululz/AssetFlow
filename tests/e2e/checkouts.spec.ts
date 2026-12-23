@@ -61,7 +61,7 @@ test("a broken item cannot be handed out and a partly working one needs a reason
   await page.goto(`/inventory/${pc.item.id}?tab=custody`);
   await expect(page.getByTestId("item-availability")).toContainText("Not working in the weekly check on");
   await expect(page.getByTestId("item-availability")).not.toContainText("From the weekly check");
-  await expect(page.getByTestId("item-condition")).toContainText(/^Current condition: not working — the weekly check, \d{1,2} [A-Z][a-z]{2} \d{4}\.$/);
+  await expect(page.getByTestId("item-condition")).toContainText(/^Condition: not working \(the weekly check, \d{1,2} [A-Z][a-z]{2} \d{4}\)\.$/);
   await page.getByRole("button", { name: "Hand out" }).click();
   const form = page.getByTestId("handout-form");
   await expect(form.getByRole("alert")).toContainText("found not working in the weekly check");

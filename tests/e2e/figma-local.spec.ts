@@ -10,9 +10,10 @@ test("standalone screen index, stock, inspections and scanner follow the local w
   await page.setViewportSize({width:1440,height:960});
   await page.goto("/");
   const rail=page.getByRole("navigation",{name:"Main",exact:true});
-  await expect(rail.getByText("Resources")).toBeVisible();
-  await expect(page.getByRole("heading",{name:"My workspace"})).toBeVisible();
-  await expect(page.getByRole("progressbar",{name:"Weekly inspection"})).toBeVisible();
+  await expect(rail.getByText("Manage",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Home",level:1})).toBeVisible();
+  // One site has its own card; several are listed together.
+  await expect(page.getByRole("progressbar",{name:"Weekly inspection"}).or(page.getByTestId("week-list"))).toBeVisible();
   await expect(page.locator(".af-counts")).toBeVisible();
   for(const name of ["Home","Assets","Inspections","Maintenance","Loans","Reports","Sites & people","Stock","Transfers","Purchases","Licences","Settings"])
     await expect(rail.getByRole("link",{name,exact:true})).toBeVisible();

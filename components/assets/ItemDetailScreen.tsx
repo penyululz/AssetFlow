@@ -166,6 +166,8 @@ export function ItemDetailScreen({ id }: { id: string }) {
   ];
   const specs = SPEC_FIELDS.filter(([key]) => item.specs?.[key]);
   const canWrite = summary.canAddItems && !item.archived && item.lifecycle === "active";
+  // Only what is known is laid out. What is still empty is named once, at the end.
+  const missing = [...groups.flatMap((group) => group.rows), ...more, ["Notes", item.notes] as [string, string | null]].filter(([, value]) => !value).map(([label]) => label);
   const order: Tab[] = item.tracking === "stock" ? ["details", "files", "stock", "history"] : ["details", "files", "assess", "work", "custody", "finance", "history"];
 
   return (
@@ -259,13 +261,13 @@ export function ItemDetailScreen({ id }: { id: string }) {
             </span>
           </p>
           <p className="muted" data-testid="item-condition">
-            {item.condition ? `Current condition: ${conditionBands(item.condition.groups, item.quantity)} — ${item.condition.label}, ${formatDate(item.condition.at)}.` : "Current condition: not established."}
+            {item.condition ? `Condition: ${conditionBands(item.condition.groups, item.quantity)} (${item.condition.label}, ${formatDate(item.condition.at)}).` : "Nobody has checked its condition yet."}
           </p>
         </>
       )}
 
       <div className="tabs" role="tablist" aria-label="Item sections">
-        {([["details", "Details"], ...(item.tracking === "stock" ? ([["files", "Photos and documents"], ["stock", "Stock movements"]] as const) : ([["files", "Photos and documents"], ["assess", "Assessments"], ["work", "Issues and work"], ["custody", "Custody"],["finance","Finance"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
+        {([["details", "Details"], ...(item.tracking === "stock" ? ([["files", "Photos and documents"], ["stock", "Stock movements"]] as const) : ([["files", "Photos and documents"], ["assess", "Condition"], ["work", "Issues and repairs"], ["custody", "Loans"],["finance","Finance"]] as const)), ["history", `History (${item.history.length})`]] as const).map(([key, label]) => (
           <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; const next = order[(order.indexOf(key) + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]!; setTab(next); document.getElementById(`tab-${next}`)?.focus(); }}>
             {label}
           </button>
@@ -275,11 +277,11 @@ export function ItemDetailScreen({ id }: { id: string }) {
       <div>
         <section className="card" aria-labelledby="facts-title" role="tabpanel" id="panel-details" hidden={tab !== "details"}>
           <h2 id="facts-title">Details</h2>
-          {groups.map((group) => (
+          {groups.filter((group) => group.rows.some(([, value]) => value) || group.key === "purchase" && item.tracking !== "stock").map((group) => (
             <div key={group.key}>
               <h3>{group.title}</h3>
               <dl className="facts" data-testid={`facts-${group.key}`}>
-                {group.rows.map(([label, value]) => (
+                {group.rows.filter(([, value]) => value).map(([label, value]) => (
                   <div key={label}>
                     <dt>{label}</dt>
                     {label === "Last verified" ? (
@@ -287,7 +289,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
                         {item.lastVerifiedAt && item.lastVerifiedAuditId ? <Link href={`/audits/${item.lastVerifiedAuditId}`}>{value}</Link> : value}
                       </dd>
                     ) : (
-                      <dd className={value && !(label === "Person in charge" && !item.person) ? undefined : "muted"}>{value ?? "Not recorded"}</dd>
+                      <dd className={label === "Person in charge" && !item.person ? "muted" : undefined}>{value}</dd>
                     )}
                   </div>
                 ))}
@@ -297,12 +299,12 @@ export function ItemDetailScreen({ id }: { id: string }) {
               )}
             </div>
           ))}
-          <h3>Specs and custom</h3>
+          {(more.some(([, value]) => value) || specs.length > 0 || item.customValues.length > 0) && <h3>More details</h3>}
           <dl className="facts" data-testid="facts-specs">
-            {more.map(([label, value]) => (
+            {more.filter(([, value]) => value).map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
-                <dd className={value ? undefined : "muted"}>{value ?? "Not recorded"}</dd>
+                <dd>{value}</dd>
               </div>
             ))}
             {specs.map(([key, label]) => (
@@ -322,10 +324,17 @@ export function ItemDetailScreen({ id }: { id: string }) {
               ))}
             </dl>
           )}
-          <h3>Notes</h3>
-          <p className={item.notes ? undefined : "muted"} data-testid="facts-notes">
-            {item.notes ?? "Not recorded"}
-          </p>
+          {item.notes && (
+            <>
+              <h3>Notes</h3>
+              <p data-testid="facts-notes">{item.notes}</p>
+            </>
+          )}
+          {missing.length > 0 && (
+            <p className="muted" data-testid="facts-missing">
+              Not filled in yet: {missing.join(", ")}.
+            </p>
+          )}
         </section>
 
         <ItemFilesTab item={{ id: item.id, name: item.name, lifecycle: item.lifecycle }} attachments={item.attachments} canWrite={summary.canAddItems && !item.archived} hidden={tab !== "files"} onChanged={load} />
@@ -416,11 +425,11 @@ export function ItemDetailScreen({ id }: { id: string }) {
         </section>
       </div>
 
-      {tab === "details" && (
-        <PlaceControl key={`${item.id}:${item.version}`} item={{ id: item.id, labId: item.labId, version: item.version, place: item.place, wholeSite: item.wholeSite }} canWrite={canWrite} onChanged={load} />
+      {tab === "details" && canWrite && (
+        <details className="card"><summary>Change where it is kept</summary><PlaceControl key={`${item.id}:${item.version}`} item={{ id: item.id, labId: item.labId, version: item.version, place: item.place, wholeSite: item.wholeSite }} canWrite={canWrite} onChanged={load} /></details>
       )}
-      {tab === "details" && item.tracking !== "stock" && (
-        <ItemPersonPanel key={`${item.id}:${item.version}:person`} item={{ id: item.id, version: item.version, person: item.person }} canWrite={canWrite} onChanged={load} />
+      {tab === "details" && canWrite && item.tracking !== "stock" && (
+        <details className="card"><summary>Change who is in charge</summary><ItemPersonPanel key={`${item.id}:${item.version}:person`} item={{ id: item.id, version: item.version, person: item.person }} canWrite={canWrite} onChanged={load} /></details>
       )}
       {tab === "details" && item.tracking !== "stock" && (
         <PartsPanel item={{ id: item.id, name: item.name, tag: item.tag, labId: item.labId, version: item.version, tracking: item.tracking }} canWrite={summary.canAddItems && !item.archived && item.lifecycle === "active"} onChanged={load} />

@@ -9,8 +9,8 @@
 .af-rail button,.af-bar button,.af-mobile button,button.af-row {background:none;font:inherit;color:inherit;border:0;cursor:pointer;min-height:0;padding:0;text-align:left;}
 .af-product {justify-content:space-between;min-height:46px;}
 .af-product button {color:var(--steel);display:grid;place-items:center;min-width:32px;margin-right:-6px;}
-.af-scroll {display:flex;flex-direction:column;gap:6px;flex:1;overflow:auto;min-height:0;scrollbar-width:thin;}
-.af-scroll>:is(a,button) {gap:12px;border-radius:6px;min-height:42px;padding:0 12px;font:500 14px/20px var(--am-font);}
+.af-scroll {display:flex;flex-direction:column;gap:4px;flex:1;overflow:auto;min-height:0;scrollbar-width:thin;}
+.af-scroll>:is(a,button) {gap:12px;border-radius:6px;min-height:40px;padding:0 12px;font:500 14px/20px var(--am-font);}
 .af-scroll .af-glyph {color:var(--steel);}
 .af-scroll>:is(a,button):hover,.af-row:hover,.af-rail button:hover,.af-index-links a:hover {background:var(--am-surface-hover);}
 .af-scroll [aria-current=page],.af-mobile [aria-current=page] {background:var(--blue-soft);color:var(--blue);font-weight:600;}
@@ -41,6 +41,10 @@
 .af-pop select {min-width:0;width:100%;max-width:100%;}
 .af-index-links {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;}
 .af-index-links a {gap:6px;padding:6px;font-weight:500;min-height:40px;}
+.af-index-links .af-row,.af-index-links .af-row+.af-row {gap:12px;border:0;border-radius:6px;min-height:52px;}
+.af-index-links .af-row>.af-glyph {color:var(--blue);}
+.af-directory h3.af-group {margin:12px 0 0;padding:0 6px;}
+.af-bar .af-site span {max-width:220px;overflow:hidden;text-overflow:ellipsis;}
 .af-layout .ws-main {gap:24px;grid-template-columns:minmax(0,1fr);}
 .af-heading {justify-content:space-between;gap:12px;flex-wrap:wrap;}
 .af-heading>div {display:grid;gap:6px;}
@@ -182,9 +186,11 @@
 .af-local-stock.ws {min-height:0;}
 .af-local-page {display:grid;grid-template-columns:minmax(0,1fr);gap:24px;}
 .af-local .af-heading p {margin:0;}
-.af-directory {width:min(540px,calc(100% - 32px));max-height:85dvh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px;color:var(--ink);}
+.af-directory {width:min(680px,calc(100% - 32px));max-height:85dvh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px;color:var(--ink);}
 .af-directory::backdrop {background:rgb(0 0 0 / .34);}
 .af-local .af-person {font:500 14px/20px var(--am-font);}
+.af-local .af-person small {text-transform:none;}
+.workspace-tools .af-filters {margin-top:12px;}
 @media(max-width:1150px){
   .af-local .af-bar .af-primary span,.af-local-search kbd {display:none;}
   .af-local .af-bar {padding:0 16px;gap:10px;}
@@ -219,8 +225,8 @@
 .af-tool-row .ws-action .af-glyph {color:var(--blue);}
 .af-find {min-width:0;flex:1;max-width:422px;min-height:42px;background:var(--bench);border:1px solid var(--line);padding:0 12px;border-radius:6px;color:var(--steel);margin-right:auto;}
 .af-assets .af-find input {border:0;background:none;font:400 13px/18px var(--am-font);width:100%;min-width:0;padding:0;min-height:38px;}
-.af-asset-tools .af-filters button,.af-asset-tools .af-showing button {background:none;border:0;min-height:38px;cursor:pointer;font:500 14px/20px var(--am-font);padding:0 14px;color:var(--steel);border-radius:6px;}
-.af-asset-tools .af-filters button:is([aria-pressed=true],:hover){background:var(--blue-soft);color:var(--blue);font-weight:600;}
+.workspace-tools .af-filters button,.af-asset-tools .af-filters button,.af-asset-tools .af-showing button {background:none;border:0;min-height:38px;cursor:pointer;font:500 14px/20px var(--am-font);padding:0 14px;color:var(--steel);border-radius:6px;}
+:is(.workspace-tools,.af-asset-tools) .af-filters button:is([aria-pressed=true],:hover){background:var(--blue-soft);color:var(--blue);font-weight:600;}
 .af-showing {font:400 13px/18px var(--am-font);justify-content:space-between;color:var(--steel);}
 .af-asset-tools .af-showing button {padding:0;min-height:26px;color:var(--blue);font-weight:600;}
 .af-asset-body {--loc:1.15fr;--check:.9fr;}
@@ -1508,6 +1514,7 @@ dl.af-facts dd {margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere
 :is(.af-layout,.af-local) .af-row {padding-block:9px}
 .af-layout .page-head .af-cap {margin-bottom:6px}
 .af-layout .chip-line,.af-local .chip-line {display:block;margin-top:4px}
+.af-local .chip-line:first-child {margin-top:0}
 .af-local .facts+.button {margin-bottom:14px}
 /* The shared Finance and stock parts, inside the standalone shell. */
 .af-local .ws-stack {display:grid;gap:16px}

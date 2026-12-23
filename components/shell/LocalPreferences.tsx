@@ -19,12 +19,12 @@ export function LocalPreferences({summary}:{summary:HomeSummary}){
   const {data,fallback}=useWorkspaceData<GoogleStatus>("/api/google");
   const copy=data?.copies[0];
   return <div className="af-tools af-local-tools">
-    <FlowHeading title="Settings" kicker="Settings  /  On this PC" subtitle="These preferences apply to this PC."/>
+    <FlowHeading title="Settings" subtitle="These preferences apply to this PC."/>
     <div className="af-panels">
       <div className="af-stack">
         <FlowPanel title="On this PC">
           <dl>
-            <div><dt>Workspace</dt><dd>Standalone</dd></div>
+            <div><dt>Workspace</dt><dd>On this PC only</dd></div>
             <div><dt>Edition</dt><dd>{productName}{editionNotice && <small> · {editionNotice}</small>}</dd></div>
             <div><dt>Version</dt><dd>{process.env.APP_VERSION}</dd></div>
             <div><dt>Appearance</dt><dd>Follows this PC</dd></div>

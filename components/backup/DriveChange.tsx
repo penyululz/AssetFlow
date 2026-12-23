@@ -45,7 +45,6 @@ export function DriveChange({data,busy,act,refresh,feedback}:Props){
     "The backup password has not changed. Older copies still need the password used to make them.","Account confirmed",<>
       <Facts rows={[["New account",current.email],["Files moved","None"],["Previous pending copies","Held for review"]]}/>
       {result.revoked===false&&<p role="alert">Remove AssetFlow access from the previous Google account when online.</p>}
-      {requested&&<p role="status">Backup requested. Check history within a minute.</p>}
       <div className="actions">
         {data.automatic&&button("Back up now",()=>void act({action:"backupNow"},()=>mark(true)),true,requested)}
         <a className="button" href={settings}>Return to settings</a>

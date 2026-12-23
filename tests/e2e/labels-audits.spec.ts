@@ -14,7 +14,7 @@ test("scan box opens an item", async ({ page, playwright, baseURL }) => {
   const other = await mutate<{ item: { id: string; tag: string } }>(local, "item.create", { labId: lab.id, kind: "equipment", tracking: "individual", name: unique("Scan Other") });
   await local.dispose();
 
-  await page.goto("/inventory");
+  await page.goto("/inventory?scan=1");
   const box = page.getByLabel("Scan or type a tag");
   await expect(box).toBeVisible();
 
@@ -33,7 +33,7 @@ test("scan box opens an item", async ({ page, playwright, baseURL }) => {
   await expect(page).toHaveURL(new RegExp(`/inventory/${other.item.id}$`));
 
   // A former tag opens the current item with the notice.
-  await page.goto("/inventory");
+  await page.goto("/inventory?scan=1");
   await page.getByLabel("Scan or type a tag").fill(oldTag);
   await page.getByLabel("Scan or type a tag").press("Enter");
   await expect(page).toHaveURL(new RegExp(`/inventory/${made.item.id}\\?scanned=`));
@@ -186,6 +186,7 @@ test("audit a room", async ({ page, playwright, baseURL }) => {
   // Inventory: the column is off until chosen, and the filter narrows the list to the items not verified.
   await page.goto(`/inventory?lab=${lab.id}`);
   await expect(page.getByRole("columnheader", { name: "Last verified" })).toBeHidden();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByLabel("Not verified since").selectOption("never");
   await expect(page).toHaveURL(/verified=never/);
   await expect(page.getByRole("link", { name: /Audit Far PC/ })).toBeVisible();

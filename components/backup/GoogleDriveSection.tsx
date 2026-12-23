@@ -1,5 +1,6 @@
 "use client";
 
+import {follow,type BackupMark} from "@/lib/domain/backup-progress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, post, read } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
@@ -15,6 +16,8 @@ import {BackupHistory,type BackupReply} from "./BackupHistory";
 
 type Issue = { path: string; message: string };
 
+const marks=(status:GoogleStatus|null|undefined):BackupMark=>({lastAt:status?.backups.lastLocalAt,failedAt:status?.backups.lastErrorAt});
+
 /**
  * Settings → Google Drive: this computer's link to one Google account, and its automatic backups.
  * Each computer links its own account, so each person's backups go to their own Drive (owner, 14 Dec 2026).
@@ -26,6 +29,8 @@ export function GoogleDriveSection({centre,copyId}:{centre?:BackupPage|"protecti
   const [issues, setIssues] = useState<Issue[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const sequence=useRef(0);
+  // What was known when a backup was asked for, so the page can say when it has ended.
+  const [asked,ask]=useState<{before:BackupMark}>();
   const pending=useRef(false);
 
   const load = useCallback(async () => {
@@ -41,7 +46,8 @@ export function GoogleDriveSection({centre,copyId}:{centre?:BackupPage|"protecti
   useEffect(() => void load(), [load]);
   // While a sign-in is in progress in the browser, look every two seconds for its outcome.
   const waiting = status?.signIn?.outcome === "waiting";
-  const quick=waiting||(centre==="upload"&&status?.copies.some(c=>c.working));
+  const progress=asked&&follow(asked.before,marks(status));
+  const quick=waiting||progress==="running"||(centre==="upload"&&status?.copies.some(c=>c.working));
   useEffect(() => {
     const timer = setInterval(() => {if(!document.hidden) void load();},quick?2000:30000);
     return () => clearInterval(timer);
@@ -58,6 +64,7 @@ export function GoogleDriveSection({centre,copyId}:{centre?:BackupPage|"protecti
       const result = await post<{ status: GoogleStatus; url?: string }>("/api/google", body);
       setStatus(result.status);
       setLoadFailed(false);
+      if(body.action==="backupNow")ask({before:marks(status)});
       done?.(result);
     } catch (failure) {
       if (failure instanceof ApiError && failure.issues.length) setIssues(failure.issues);
@@ -81,6 +88,9 @@ export function GoogleDriveSection({centre,copyId}:{centre?:BackupPage|"protecti
     {loadFailed&&<p role="alert">Could not refresh backup status. Check your connection.</p>}
     {issues.map((issue,i)=><p key={i} role="alert">{issue.message}</p>)}
     {problem&&<p role="alert">{problem}</p>}
+    {progress==="running"&&<p role="status">Backup requested. It starts within a minute, and this page says when it is done.</p>}
+    {progress==="done"&&<p role="status">Backup finished. Saved {formatDateTime(backups.lastLocalAt!)}.</p>}
+    {progress==="failed"&&<p role="alert">The backup did not finish. Check free space and backup storage, then try again.</p>}
   </>;
   if(centre==="protection")return <LocalProtection data={status} busy={busy} act={act} feedback={feedback}/>;
   if(centre==="drive"&&!status.linked&&!status.needsRelink)return <DriveSetup status={status} busy={busy} refresh={load} act={act} feedback={feedback}/>;

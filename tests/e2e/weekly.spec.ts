@@ -18,6 +18,9 @@ test("the weekly report is completed step by step, unsaved answers survive movin
   // Step 1: record the one item.
   const row = page.getByTestId("inspect-list").locator(`> li[data-item="${projector.item.tag}"]`);
   await row.getByRole("button", { name: /^Record/ }).click();
+  await expect(row.getByRole("button", { name: "Save result" })).toBeDisabled();
+  await row.getByRole("radio", { name: "Working", exact: true }).check();
+  await expect(row.getByRole("radio", { name: "Present", exact: true })).toBeChecked();
   await row.getByRole("button", { name: "Save result" }).click();
   await expect(page.getByTestId("progress")).toContainText("1 of 1 items checked");
 
@@ -35,6 +38,8 @@ test("the weekly report is completed step by step, unsaved answers survive movin
   await checks.nth(0).getByRole("button", { name: "Save answer" }).click();
   await expect(checks.nth(0)).toContainText("Saved.");
   await checks.nth(1).getByRole("radio", { name: "Pass" }).check();
+  await expect(checks.nth(1)).toContainText("Not saved yet");
+  await checks.nth(1).getByRole("button", { name: "Save answer" }).click();
   await expect(checks.nth(1)).toContainText("Saved.");
   await expect(page.getByTestId("checklist-progress")).toContainText("2 of 2 answered");
 

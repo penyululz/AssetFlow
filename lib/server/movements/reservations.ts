@@ -1,12 +1,13 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { can } from "@/lib/domain/permissions";
-import { checkoutCapacity } from "@/lib/domain/condition";
+import { checkoutCapacity, type CurrentCondition, type HandoutState } from "@/lib/domain/condition";
 import { reservable, windowProblem, type DateWindow } from "@/lib/domain/reservations";
 import { isDate, todayIn } from "@/lib/domain/weeks";
 import type { Actor } from "../auth";
 import { checkedOutUnits } from "./checkouts";
-import { readCurrentCondition } from "../assets/condition";
+import { currentConditionJoin, readCurrentCondition } from "../assets/condition";
 import { rows, snapshot, type Db, type Tx } from "../db";
+import { iso, uuids } from "../query-helpers";
 import { forbidden, validation } from "../errors";
 import type { Principal } from "../principal";
 
@@ -25,16 +26,37 @@ export async function reservedUnits(tx: Tx, itemId: string, window: DateWindow, 
       ${except ? sql`and id <> ${except}` : sql``}`))[0]!.n;
 }
 
+/** Open work that keeps an item from being lent: it is out of service, or a damaged return is not finished. */
+const loanHold=(itemId:SQL)=>sql`select 1 from work_orders w join ref_options st on st.id=w.status_id
+    where w.item_id=${itemId} and (w.downtime_since is not null or
+      (st.seed_key is distinct from 'work_status.completed' and exists(
+        select 1 from audit_events e where e.action='checkout.return' and e.detail->>'repairId'=w.id::text))) limit 1`;
+
 /**
  * How many units of an item can still be promised for a window. Units in someone's hands count as held until
  * they come back, units found not working are left out, and other reservations on overlapping days are taken away.
  */
 export async function hasLoanHold(tx:Tx,itemId:string){
-  const hold=await tx.execute(sql`select 1 from work_orders w join ref_options st on st.id=w.status_id
-    where w.item_id=${itemId} and (w.downtime_since is not null or
-      (st.seed_key is distinct from 'work_status.completed' and exists(
-        select 1 from audit_events e where e.action='checkout.return' and e.detail->>'repairId'=w.id::text))) limit 1`);
+  const hold=await tx.execute(loanHold(sql`${itemId}`));
   return !!hold.rowCount;
+}
+
+/** What staff need to know before handing out these items. The save applies the same rules again under a lock. */
+export async function handoutStates(db: Db, itemIds: string[]): Promise<Map<string, HandoutState>> {
+  if (!itemIds.length) return new Map();
+  const found = rows<{ id: string; quantity: number; tracking: string; checkedOut: number; activeWork: number; stopped: boolean; source: CurrentCondition["source"] | null; at: string; label: string; matchesPool: boolean | null; groups: CurrentCondition["groups"] | null; onLoan: number | null }>(
+    await db.execute(sql`
+      select i.id, i.quantity, i.tracking,
+        (select coalesce(sum(c.quantity - c.returned_quantity), 0)::int from checkouts c where c.item_id = i.id and c.status = 'active') as "checkedOut",
+        (select count(*)::int from work_orders w join ref_options st on st.id = w.status_id where w.item_id = i.id
+          and (w.downtime_since is not null or st.seed_key in ('work_status.in_progress', 'work_status.under_testing', 'work_status.waiting_for_parts'))) as "activeWork",
+        exists (${loanHold(sql`i.id`)}) as stopped,
+        cc.source, ${iso(sql`cc.at`)} as at, cc.label, cc.matches_pool as "matchesPool", cc.groups, cc.on_loan as "onLoan"
+      from items i ${currentConditionJoin} where i.id in ${uuids([...new Set(itemIds)])}`));
+  return new Map(found.map((item) => [item.id, {
+    quantity: item.quantity, checkedOut: item.checkedOut, individual: item.tracking === "individual", activeWork: item.activeWork, stopped: item.stopped,
+    current: item.source ? { source: item.source, at: item.at, label: item.label, matchesPool: item.matchesPool === true, groups: item.groups ?? [], onLoanUnestablished: item.onLoan ?? 0 } : null,
+  }]));
 }
 
 export async function reservableUnits(tx: Tx, item: { id: string; quantity: number; tracking: string }, window: DateWindow, except: string | null = null) {

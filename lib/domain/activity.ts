@@ -35,6 +35,8 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   "lab.archive": "Site archived",
   "lab.restore": "Site restored",
   "lab.delete": "Site deleted",
+  "checklist.saveTemplate": "Checklist changed",
+  "checklist.retire": "Checklist retired",
   "workorder.create": "Work order created",
   "workorder.reopen": "Work order reopened",
   "workorder.service": "Service recorded",

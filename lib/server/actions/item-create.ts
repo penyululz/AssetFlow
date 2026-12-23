@@ -206,14 +206,34 @@ export async function resolveName(tx: Tx, actor: Actor, name: string): Promise<s
   throw new Error(`Could not resolve item name ${normalized}`);
 }
 
+const typePrefix = async (tx: Tx, productTypeId: string | null) => productTypeId
+  ? (rows<{ prefix: string | null }>(await tx.execute(sql`select tag_prefix as prefix from ref_options where id = ${productTypeId} and field = 'product_type'`))[0]?.prefix ?? null)
+  : null;
+
+/**
+ * The next free tags, to be read and checked before saving. Nothing is reserved: saving names the tags that were shown,
+ * and is refused if one has been taken since.
+ */
+export async function previewTags(tx: Tx, labId: string, kind: Kind, productTypeId: string | null, count: number): Promise<string[]> {
+  const lab = rows<{ code: string }>(await tx.execute(sql`select code from labs where id = ${labId}`))[0];
+  if (!lab) return [];
+  const prefix = await typePrefix(tx, productTypeId);
+  const counter = prefix ? `prefix:${prefix}` : kind;
+  const last = rows<{ n: number }>(await tx.execute(sql`select last_number as n from tag_counters where lab_id = ${labId} and kind = ${counter}`))[0]?.n ?? 0;
+  const tags: string[] = [];
+  for (let next = last + 1; tags.length < count && next <= last + count + 500; next++) {
+    const candidate = formatTag(lab.code, kind, next, prefix);
+    if (!(await tagOwner(tx, candidate))) tags.push(candidate);
+  }
+  return tags;
+}
+
 /**
  * The next free tag in a site. A product type with a tag prefix has its own sequence (L1-PC-001, L1-PC-002),
  * shared by every type with the same prefix; anything else counts on by kind (L1-E-001).
  */
 export async function allocateTag(tx: Tx, labId: string, labCode: string, kind: Kind, productTypeId: string | null = null): Promise<string> {
-  const prefix = productTypeId
-    ? (rows<{ prefix: string | null }>(await tx.execute(sql`select tag_prefix as prefix from ref_options where id = ${productTypeId} and field = 'product_type'`))[0]?.prefix ?? null)
-    : null;
+  const prefix = await typePrefix(tx, productTypeId);
   // The counter for a prefix is kept beside the kind counters under its own key. Prefixes are at least two characters, so "prefix:PC" never meets "equipment".
   const counter = prefix ? `prefix:${prefix}` : kind;
   for (let attempt = 0; attempt < 500; attempt++) {

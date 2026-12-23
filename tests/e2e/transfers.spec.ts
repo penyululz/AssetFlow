@@ -103,6 +103,7 @@ test("an item is retired with a reason and kept on record; expired stock is disp
   await page.goto("/inventory");
   const list = page.getByTestId("inventory");
   await expect(list.locator("tbody tr", { hasText: crt })).toHaveCount(0);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByLabel("Show archived and retired").check();
   await expect(list.locator("tbody tr", { hasText: crt })).toContainText("Disposed of");
 

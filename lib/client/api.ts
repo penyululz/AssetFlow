@@ -17,8 +17,11 @@ export function clearSession() {
 }
 export function beginSession(next: Session) {
   if (!next.csrf || !next.username || !next.expiresAt || (session && identity(session) !== identity(next))) {
+    // The same person was given more access: the page opens again with it. Anything taken away ends the page.
+    const more = Boolean(session && next.csrf && next.expiresAt && session.username === next.username && session.name === next.name &&
+      Object.entries(session.permissions).every(([key, sites]) => sites.every((site) => next.permissions[key]?.includes(site))));
     clearSession();
-    if (typeof window !== "undefined") window.dispatchEvent(new Event("workspace-ended"));
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(more ? "workspace-changed" : "workspace-ended"));
     throw new Error("Access changed");
   }
   session = next;
@@ -76,6 +79,12 @@ export class NetworkError extends Error {
     super("AssetFlow did not answer.");
   }
 }
+
+/**
+ * A refresh the page made by itself went unanswered. What is on screen is still what the host last said, so it stays,
+ * with any open form or confirmation; the next check tries again. A refusal is different: that data must go.
+ */
+export const missedRefresh = (failure: unknown) => !(failure instanceof ApiError) || failure.status >= 500;
 
 // ---- connection state: set only by real request outcomes, never guessed ------
 

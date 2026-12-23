@@ -68,7 +68,9 @@ function Step({ step, title, site, tip, testId, children }: { step?: number; tit
 }
 
 /** Procurement: what has been asked for, what was decided, what is on order and what has arrived. */
-export function PurchasesScreen({Approval,lab,access,approver,inspection}:{Approval?: React.ComponentType<{purchase: Purchase; site: string; lab: string; inspection?: string}>; approver?:boolean;inspection?:string;lab?:string;access?:PurchaseAccess}={}) {
+export function PurchasesScreen({Approval,waiting,lab,access,approver,inspection}:{Approval?: React.ComponentType<{purchase: Purchase; site: string; lab: string; inspection?: string; unordered?: boolean}>; approver?:boolean;inspection?:string;lab?:string;access?:PurchaseAccess;
+  /** Shown on a purchase whose next step belongs to somebody else. */
+  waiting?:(step: "order" | "receive") => ReactNode}={}) {
   const shell = useManagement();
   const canWrite = !access && shell.summary.canAddItems;
   const order=access?.order ?? canWrite,receive=access?.receive ?? canWrite;
@@ -115,6 +117,12 @@ export function PurchasesScreen({Approval,lab,access,approver,inspection}:{Appro
     }
   }, [url]);
   useEffect(() => void load(), [load]);
+  // Somebody else's decision, order or delivery shows up here without reloading the page.
+  useEffect(() => {
+    const changed = () => void load();
+    window.addEventListener("workspace-changes", changed);
+    return () => window.removeEventListener("workspace-changes", changed);
+  }, [load]);
   // A save that finished after its form was closed and opened again still shows up here.
   useSaveSettled(load);
   async function showMore() {
@@ -141,7 +149,7 @@ export function PurchasesScreen({Approval,lab,access,approver,inspection}:{Appro
     }else done(purchase.ref+(purchase.status==="rejected"?" rejected.":" approved."));
   }
   if(Approval&&approval&&lab&&approver&&access?.approve){
-    return <Approval purchase={approval} site={site} lab={lab} inspection={inspection}/>;
+    return <Approval purchase={approval} site={site} lab={lab} inspection={inspection} unordered={access.nobodyOrders}/>;
   }
   const siteOf = (entry: Entry) => lab ? site : entry.lab;
   const own = (entry: Entry) => entry.own ?? entry.requesterId === shell.user.id;
@@ -186,6 +194,8 @@ export function PurchasesScreen({Approval,lab,access,approver,inspection}:{Appro
       {!data ? <div className="skeleton" role="status" aria-busy="true" aria-label="Loading purchase requests"/> :
         !chosen ? !error && <section className="af-panel"><h2>Purchase request not found.</h2><p>It may have been removed, or you may not have access to it.</p></section> :
         <Details entry={chosen}>
+          {chosen.status === "approved" && !order && waiting?.("order")}
+          {["ordered", "partly_received"].includes(chosen.status) && !receive && waiting?.("receive")}
           <div className="ws-row">
             {mayDecide(chosen) && <button type="button" className="ws-action ws-primary" aria-label={`Review purchase ${chosen.ref}`} onClick={() => setOpen({ kind: "decide", id: chosen.id })}>Review purchase</button>}
             {mayOrder(chosen) && <button type="button" className="ws-action ws-primary" aria-label={`Place order for ${chosen.ref}`} onClick={() => setOpen({ kind: "order", id: chosen.id })}>Place order</button>}
@@ -310,7 +320,7 @@ function RequestForm({ site, currency, inventory, labs, onCancel, onSaved, onSta
       setIssues([]);
       void form.save<Saved>("purchase.request", { ...value, estimatedCost: cost, currency: code, itemId: value.itemId || null, workOrderId: repair?.id ?? null }, onSaved, onStale, (failure) => { show(false); setIssues(failure.issues); });
     }}>
-      <h2>{preview ? "What the reviewer sees" : repair ? "Request a replacement part" : "Request an item"}</h2>
+      <h2>{preview ? "What the approver sees" : repair ? "Request a replacement part" : "Request an item"}</h2>
       {preview ? <dl>
         <div><dt>Request</dt><dd>{value.description || "Not entered"}</dd></div>
         <div><dt>Quantity</dt><dd>{count(Number(value.quantity), value.unit)}</dd></div>
@@ -346,7 +356,7 @@ function RequestForm({ site, currency, inventory, labs, onCancel, onSaved, onSta
             <InputField id="purchase-needed" label="Needed by" type="date" value={value.neededBy} onChange={(event) => set({ neededBy: event.target.value })}/>
           </div>
         </details>
-        <button type="button" className="af-text" onClick={() => show(true)}>Preview reviewer step</button>
+        <button type="button" className="af-text" onClick={() => show(true)}>See what the approver sees</button>
       </>}
       {form.problem}
       <div className="ws-row">
@@ -557,4 +567,4 @@ function CancelForm({ entry, site, onCancel, onSaved, onStale }: { entry: Entry;
   </Step>;
 }
 
-type PurchaseAccess = { request: boolean; approve: boolean; inventory: boolean; order: boolean; receive: boolean; register: boolean; suppliers: boolean; price: boolean; currency: string };
+type PurchaseAccess = { nobodyOrders?: boolean; request: boolean; approve: boolean; inventory: boolean; order: boolean; receive: boolean; register: boolean; suppliers: boolean; price: boolean; currency: string };

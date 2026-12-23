@@ -65,7 +65,7 @@ export async function fillRequired(
   labId?: string,
 ) {
   // On a whole page, fill the open form: the Inventory page has filters with the same labels.
-  const scope = "goto" in page ? page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^(Save item|Next)/ }) }) : page;
+  const scope = "goto" in page ? page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^(Save asset|Next)/ }) }) : page;
   // The local workspace sees every site, so with more than one the form asks which. With one site it is shown, not asked.
   if (labId) await scope.getByRole("combobox", { name: "Site", exact: true }).selectOption(labId);
   await scope.getByLabel("Product group", { exact: true }).selectOption({ label: type.group });

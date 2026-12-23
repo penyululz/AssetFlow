@@ -7,9 +7,9 @@ import type { HomeSummary, ItemRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { activityLabel } from "@/lib/domain/activity";
 import { useShell } from "../shell/AppShell";
-import { Icon, type IconName } from "../ui/Icon";
-import {Equipment,InspectionProgress,WorkShortcuts} from "./HomePanels";
-import {FlowHeading,FlowPanel,FlowRow,longDate} from "../ui/FlowUI";
+import { Icon } from "../ui/Icon";
+import {Equipment,InspectionProgress,Shortcuts,type Shortcut} from "./HomePanels";
+import {FlowHeading,longDate} from "../ui/FlowUI";
 import { AttentionList } from "./NotificationsScreen";
 
 /** The words for an activity line: a finished audit names its ref, other actions use activityLabel. */
@@ -20,11 +20,11 @@ export function activityWhat(entry: Pick<HomeSummary["activity"][number], "actio
 
 /** Where this week's inspection of a site stands, in the words and the next step the person needs. */
 const WEEK_STATE = {
-  none: { label: "Not started", tone: "muted", verb: "Start", primary: true },
-  draft: { label: "In progress", tone: "info", verb: "Continue", primary: true },
-  returned: { label: "Returned for changes", tone: "warn", verb: "Continue", primary: true },
-  submitted: { label: "Submitted, waiting for review", tone: "good", verb: "View", primary: false },
-  approved: { label: "Approved", tone: "good", verb: "View", primary: false },
+  none: { label: "Not started", tone: "muted", verb: "Start" },
+  draft: { label: "In progress", tone: "info", verb: "Continue" },
+  returned: { label: "Returned for changes", tone: "warn", verb: "Continue" },
+  submitted: { label: "Submitted, waiting for review", tone: "good", verb: "View" },
+  approved: { label: "Approved", tone: "good", verb: "View" },
 } as const;
 
 export function HomeScreen() {
@@ -38,18 +38,10 @@ export function HomeScreen() {
   const friday = fridayOnOrAfter(todayIn());
   const severalLabs = summary.labs.length > 1;
   const records = summary.stats.equipment + summary.stats.tools + summary.stats.supplies;
-  // Each figure is a count of records, never of units: ten chairs kept as one group are one record.
-  const totals: { label: string; scope: string; value: number; href: string; icon: IconName }[] = [
-    { label: "Equipment", scope: "records", value: summary.stats.equipment, href: "/inventory?kind=equipment", icon: "monitor" },
-    { label: "Tools", scope: "records", value: summary.stats.tools, href: "/inventory?kind=tool", icon: "wrench" },
-    { label: "Supplies", scope: "records", value: summary.stats.supplies, href: "/inventory?kind=supply", icon: "box" },
-    { label: "Sites", scope: "active", value: summary.stats.labs, href: "/labs", icon: "building" },
-  ];
-
   if (!site && records === 0) {
     return <div className="af-local-page">
-      <FlowHeading title="Your first site" kicker="Standalone  /  On this PC"
-        subtitle="Register your first item or bring in an existing workbook."/>
+      <FlowHeading title="Your first site"
+        subtitle="Register your first asset or bring in an existing workbook."/>
       <section className="af-panel af-first-site" aria-labelledby="start-title" data-testid="get-started">
         <img src="/branding/assetflow-v1/empty-inventory-360.png" width="170" height="170" alt=""/>
         <h2 id="start-title">Where do you keep your equipment?</h2>
@@ -63,44 +55,16 @@ export function HomeScreen() {
     </div>;
   }
 
+  // The three things people come here to do. Everything else is in the menu, and is not repeated here.
+  const tasks: Shortcut[] = [
+    { title: "Find an asset", mobile: "Find", detail: "See where it is and who has it", icon: "box26", href: "/inventory" },
+    ...(summary.settings.hiddenParts.includes("checkouts") ? [] : [{ title: "Lend or return", mobile: "Loans", detail: "Record who has borrowed what", icon: "handout26", href: "/checkouts" } as const]),
+    { title: "Problems and repairs", mobile: "Problems", detail: "See what is broken and being fixed", icon: "warning26", href: "/actions" },
+  ];
+
   return (
     <div className="af-local-page">
-      <FlowHeading title={site?"My workspace":"Your workspace"} kicker="Standalone  /  On this PC"
-        subtitle={longDate(todayIn())+(site?" · "+site.name:"")}/>
-      {site&&<>
-        <WorkShortcuts assets="/inventory" inspect="/labs?view=inspections" loans={summary.settings.hiddenParts.includes("checkouts")?undefined:"/checkouts"}/>
-        <div className="af-home">
-          <div className="af-stack">
-            <InspectionProgress site={site} day={todayIn()} local/>
-            <AttentionList/>
-          </div>
-          <div className="af-stack">
-            <Equipment/>
-            <FlowPanel title="Quick links">
-              <FlowRow title="Report an issue" detail="Record a fault" icon="warning" href="/actions"/>
-              <FlowRow title="Weekly reports" detail="Check earlier submissions" icon="file" href="/reports"/>
-              <FlowRow title="Import workbook" detail="Bring in Excel records" icon="upload" href="/import"/>
-            </FlowPanel>
-          </div>
-        </div>
-      </>}
-
-      {/* The counts lead: each one opens the list it counts. Zero is a real answer on a new installation. */}
-      <ul className="metrics" aria-label="Totals">
-        {totals.map((total) => (
-          <li key={total.label}>
-            <Link href={total.href}>
-              <span className="total-label">
-                <Icon name={total.icon} size={16} /> {total.label}
-              </span>
-              <span className="total-value">{total.value}</span>
-              <span className="total-scope">{total.scope}</span>
-              <span className="visually-hidden">View all</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-
+      <FlowHeading title="Home" subtitle={longDate(todayIn())+(site&&!severalLabs?" · "+site.name:"")}/>
       {/* Nothing recorded yet: how to begin, with the same entry points and the same conditions as everywhere else. */}
       {records === 0 && (
         <section className="card" aria-labelledby="start-title" data-testid="get-started">
@@ -123,7 +87,7 @@ export function HomeScreen() {
               <h3>Add an asset</h3>
               <p className="muted">Register equipment, a tool or a supply with its site, classification and quantity. {summary.labs.length === 0 ? "Adding the first item also creates the first site." : ""}</p>
               <button type="button" className="button primary" onClick={shell.openAddItem} data-open-add-item="">
-                <Icon name="plus" size={16} /> Add your first item
+                <Icon name="plus" size={16} /> Add your first asset
               </button>
             </li>
             <li>
@@ -137,21 +101,11 @@ export function HomeScreen() {
         </section>
       )}
 
-      {summary.labs.length === 0 && (
-        <section className="card" aria-labelledby="setup-title">
-          <h2 id="setup-title">Setup checklist</h2>
-          <ul className="checklist">
-            <li data-done={false}>
-              <Icon name="info" />
-              Create your first site. Add item does this for you.
-            </li>
-          </ul>
-        </section>
-      )}
-
-      <div className="dash-grid">
-        <div className="dash-col">
-          {summary.labs.length > 0 && (
+      {records > 0 && <Shortcuts items={tasks}/>}
+      <div className="af-home">
+        <div className="af-stack">
+          {site && !severalLabs && <InspectionProgress site={site} day={todayIn()} local/>}
+          {severalLabs && (
             <section className="card flush" aria-labelledby="weeks-title">
               <h2 id="weeks-title">Weekly inspections</h2>
               <ul className="week-list" data-testid="week-list">
@@ -164,15 +118,15 @@ export function HomeScreen() {
                       <span className="week-lab">
                         <span className="lab-name">{lab.name}</span>
                         <span className="muted">
-                          {started ? `${started.checked} ${started.checked === 1 ? "item" : "items"} checked so far` : "Nothing checked yet this week"}
+                          {started ? `${started.checked} checked so far` : "Nothing checked yet this week"}
                         </span>
                       </span>
                       <span className="status-chip" data-tone={state.tone}>
                         {state.label}
                       </span>
-                      <Link className={state.primary ? "button primary" : "button"} href={`/labs/${lab.id}/week/${friday}`}>
-                        {state.verb} weekly report
-                        {severalLabs && <span className="visually-hidden"> for {lab.code}</span>}
+                      <Link className="button" href={`/labs/${lab.id}/week/${friday}`}>
+                        {state.verb} inspection
+                        <span className="visually-hidden"> for {lab.code}</span>
                       </Link>
                     </li>
                   );
@@ -180,67 +134,14 @@ export function HomeScreen() {
               </ul>
             </section>
           )}
-
-          <section className="card" aria-labelledby="activity-title">
-            <h2 id="activity-title">Recent activity</h2>
-            {summary.activity.length === 0 ? (
-              <p className="muted">Nothing recorded yet. Changes to items and sites appear here.</p>
-            ) : (
-              <table className="plain-table" data-testid="activity">
-                <thead>
-                  <tr>
-                    <th scope="col">When</th>
-                    <th scope="col">Who</th>
-                    <th scope="col">What</th>
-                    <th scope="col">Item or site</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {summary.activity.map((entry, index) => (
-                    <tr key={index}>
-                      <td data-label="When">{formatDateTime(entry.at)}</td>
-                      <td data-label="Who">{entry.actor}</td>
-                      <td data-label="What">{entry.auditId ? <Link href={`/audits/${entry.auditId}`}>{activityWhat(entry)}</Link> : activityWhat(entry)}</td>
-                      <td data-label="Item or site">
-                        {entry.tag && <span className="tag small">{entry.tag}</span>}{" "}
-                        {entry.itemId ? <Link href={`/inventory/${entry.itemId}`}>{entry.name}</Link> : (entry.name ?? entry.lab)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
+          <AttentionList/>
         </div>
-
-        <div className="dash-col">
-          {!site&&<AttentionList />}
-
-          <section className="card" aria-labelledby="labs-title">
-            <h2 id="labs-title">Sites</h2>
-            {summary.labs.length === 0 ? (
-              <p className="muted">No sites yet. Add item creates the first one.</p>
-            ) : (
-              <ul className="lab-list">
-                {summary.labs.map((lab) => (
-                  <li key={lab.id}>
-                    <span className="tag plain">{lab.code}</span>
-                    <Link href={`/inventory?lab=${lab.id}`} className="lab-name">
-                      {lab.name}
-                    </Link>
-                    <span className="muted">
-                      {summary.labItemCounts[lab.id] ?? 0} {(summary.labItemCounts[lab.id] ?? 0) === 1 ? "item" : "items"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
+        <div className="af-stack">
+          <Equipment/>
           <section className="card" aria-labelledby="recent-title">
             <h2 id="recent-title">Recently added</h2>
             {recent.length === 0 ? (
-              <p className="muted">Nothing yet. The items you add appear here.</p>
+              <p className="muted">Nothing yet. The assets you add appear here.</p>
             ) : (
               <ul className="recent-list" data-testid="recent-list">
                 {recent.map((item) => (
@@ -255,6 +156,34 @@ export function HomeScreen() {
           </section>
         </div>
       </div>
+      {summary.activity.length > 0 && (
+        <details className="card">
+          <summary>Recent activity</summary>
+          <table className="plain-table" data-testid="activity">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Who</th>
+                <th scope="col">What</th>
+                <th scope="col">Item or site</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.activity.map((entry, index) => (
+                <tr key={index}>
+                  <td data-label="When">{formatDateTime(entry.at)}</td>
+                  <td data-label="Who">{entry.actor}</td>
+                  <td data-label="What">{entry.auditId ? <Link href={`/audits/${entry.auditId}`}>{activityWhat(entry)}</Link> : activityWhat(entry)}</td>
+                  <td data-label="Item or site">
+                    {entry.tag && <span className="tag small">{entry.tag}</span>}{" "}
+                    {entry.itemId ? <Link href={`/inventory/${entry.itemId}`}>{entry.name}</Link> : (entry.name ?? entry.lab)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      )}
     </div>
   );
 }

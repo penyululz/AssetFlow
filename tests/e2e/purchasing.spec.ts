@@ -58,6 +58,7 @@ test("supplier, order, tagged delivery and warranty links with accessibility", a
   await page.getByRole("link", { name: purchase.ref }).click();
   await expect(page.getByRole("link", { name: tag, exact: true })).toBeVisible();
   await page.goto(`/inventory?lab=${lab.id}`);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByLabel("Warranty", { exact: true }).selectOption("expired");
   await expect(page).toHaveURL(/warranty=expired/);
   await expect(page.getByText(tag, { exact: true })).toBeVisible();

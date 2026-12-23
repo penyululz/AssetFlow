@@ -46,7 +46,7 @@ export function InspectionProgress({site,day,local=false}:{site:{id:string;name:
   </section>;
 }
 
-const labels={available:"Available",loan:"On loan",repair:"Needs repair",other:"Other or unknown"};
+const labels={available:"Available",loan:"On loan",repair:"Needs repair",other:"Not checked or other"};
 export function Equipment({lab=""}:{lab?:string}){
   const {data,fallback,refresh}=useWorkspaceData<{counts:Record<keyof typeof labels,number>}>("/api/inventory?summary=equipment&lab="+lab);
   useEffect(()=>{

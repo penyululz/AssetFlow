@@ -2,6 +2,7 @@
 import {useState} from "react";
 
 import { FlowHeading, FlowPanel, FlowRow } from "../ui/FlowUI";
+import {locationLabel} from "@/lib/domain/whole-site";
 import {useWorkspaceData} from "../shell/WorkspaceData";
 import type {Asset} from "./InventoryScreen";
 import {StockMovement,type StockMode} from "./StockMovement";
@@ -31,7 +32,7 @@ export function StockHome({lab,write,create,addLocalSupply}:{lab:string;write:bo
       <FlowPanel title={mode?"Choose a supply":"Stock and supplies"} aside={<small>{data?.total}</small>}>
         {mode&&<div className="ws-row"><strong>{{use:"Record usage",adjust:"Adjust balance",dispose:"Dispose of stock",receive:"Receive stock"}[mode]}</strong><Button onClick={()=>choose(undefined)}>Cancel</Button></div>}
         {!data&&fallback}
-        {rows?.map(i=><FlowRow key={i.id} title={i.name} icon="stack" detail={[i.location||i.labName,i.quantity+" "+(i.stockUnit||"units")].join(" · ")}
+        {rows?.map(i=><FlowRow key={i.id} title={i.name} icon="stack" detail={[locationLabel(i),i.quantity+" "+(i.stockUnit||"units")].join(" · ")}
           href={mode&&!i.archived&&i.lifecycle==="active"&&!i.inTransit?undefined:"/inventory/"+i.id+(local?"":"?lab="+lab+"&ledger=1")}
           onClick={()=>select(i)}/>)}
         {data&&!rows?.length&&<p>No supplies here yet.</p>}
@@ -45,7 +46,7 @@ export function StockHome({lab,write,create,addLocalSupply}:{lab:string;write:bo
             <FlowRow icon="pencil" title="Adjust balance" detail="Correct a stock count" onClick={()=>choose("adjust")}/>
             <FlowRow icon="trash" title="Dispose of stock" detail="Record damaged units" onClick={()=>choose("dispose")}/>
           </>}
-          {!rows?.length&&create&&!local&&<FlowRow icon="box" title="Add supply" href={"/inventory?lab="+lab+"&add=1"}/>}
+          {create&&!local&&<FlowRow icon="box" title="Add supply" detail="Start a new stock record" href={"/inventory?lab="+lab+"&add=1&kind=supply"}/>}
           {(!write||!rows?.length)&&<FlowRow icon="box" title="View assets" href={"/inventory?lab="+lab}/>}
         </FlowPanel>
       </div>

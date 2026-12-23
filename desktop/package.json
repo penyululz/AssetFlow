@@ -1,7 +1,7 @@
 {
   "name": "asset-management-desktop",
   "productName": "AssetFlow",
-  "version": "3.4.0-beta.1",
+  "version": "3.4.0",
   "description": "AssetFlow: assets, weekly checks and reports, on one computer",
   "author": "AssetFlow contributors",
   "license": "MIT",
@@ -27,7 +27,7 @@
     "npmRebuild": false,
     "electronFuses": { "runAsNode": false, "enableNodeOptionsEnvironmentVariable": false, "enableNodeCliInspectArguments": false, "grantFileProtocolExtraPrivileges": false, "enableEmbeddedAsarIntegrityValidation": true, "onlyLoadAppFromAsar": true },
     "electronLanguages": ["en-US", "en-GB"],
-    "files": ["standalone.mjs", "edition.mjs", "ui/starting.html", "ui/password.html", "ui/password.js", "ui/password-preload.cjs", "ui/recovery.html", "ui/recovery.css", "ui/recovery.js", "ui/recovery-preload.cjs", "package.json"],
+    "files": ["standalone.mjs", "edition.mjs", "previous.mjs", "ui/starting.html", "ui/password.html", "ui/password.js", "ui/password-preload.cjs", "ui/recovery.html", "ui/recovery.css", "ui/recovery.js", "ui/recovery-preload.cjs", "package.json"],
     "extraResources": [{ "from": "../dist/stage", "to": ".", "filter": ["app/**/*"] }],
     "win": { "icon": "build/icon.ico", "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {

@@ -3,6 +3,7 @@
 import {useContext,type ReactNode} from "react";
 import type {WeekRow,WeekView} from "@/lib/client/types";
 import {formatDate} from "@/lib/client/format";
+import {locationLabel} from "@/lib/domain/whole-site";
 import {FlowHeading,FlowPanel,FlowRow,Glyph} from "../ui/FlowUI";
 import {WorkspaceHelp,WorkspaceScanner} from "../shell/WorkspaceNav";
 
@@ -40,7 +41,7 @@ export function EquipmentEntry({row,focus,children}:{row:WeekRow;focus:Inspectio
           <div className="af-equipment-tag"><code>{row.item.tag}</code>
             <button type="button" className="af-text" onClick={scan}>Scan label</button></div>
           <h2>{row.item.name}</h2>
-          <p className="af-sub">{[row.item.location,row.previous?"Last checked "+formatDate(row.previous.checkedAt):"No previous check"].filter(Boolean).join("  ·  ")}</p>
+          <p className="af-sub">{[locationLabel(row.item),row.previous?"Last checked "+formatDate(row.previous.checkedAt):"No previous check"].filter(Boolean).join("  ·  ")}</p>
         </>}
         {children}
       </section>

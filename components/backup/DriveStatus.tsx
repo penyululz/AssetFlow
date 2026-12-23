@@ -174,7 +174,7 @@ export function DriveStatus({data,page,copyId,busy,feedback,act}:Props){
         {warnings}{result}
         <div className="actions">
           {data.automatic&&<button type="button" className="button primary" disabled={busy}
-            onClick={()=>void act({action:"backupNow"},()=>say("Backup requested. Check history within a minute."))}>Back up now</button>}
+            onClick={()=>void act({action:"backupNow"})}>Back up now</button>}
           {link("Backup history",historyURL)}<RestoreHelp/>
         </div>
       </FlowPanel>

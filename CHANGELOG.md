@@ -6,7 +6,7 @@ The project started as "LabReport v3", was renamed "Asset Management", and becam
 
 | Version | Date | In one line |
 |---|---|---|
-| [3.4.0-beta.1](#340-beta1--22-december-2026) | 22 Dec 2026 | A test version: Linux and Docker, asset profiles, QR labels and audits, backup history, valuation, reports for any kind of asset, quicker and smaller |
+| [3.4.0](#340--23-december-2026) | 23 Dec 2026 | Linux and Docker, asset profiles, QR labels and audits, backup history, valuation, reports for any kind of asset, quicker and smaller |
 | [3.3.0](#330--15-december-2026) | 15 Dec 2026 | Accounts and tickets removed: one operator, no sign-in, no "someone else must approve" rules |
 | [3.2.0](#320--14-december-2026) | 14 Dec 2026 | Automatic and Google Drive backups, a settable time zone, delete for archived things, a simpler menu, faster inventory; the team workspace removed |
 | [3.1.1](#311--15-to-23-october-2026) | 15–23 Oct 2026 | Weekly carry-over, tags by product type, work status from the weekly report, a fuller weekly Excel |
@@ -15,9 +15,7 @@ The project started as "LabReport v3", was renamed "Asset Management", and becam
 
 ---
 
-## 3.4.0-beta.1 — 22 December 2026
-
-A test version. Use it with made-up records, not your only copy of real ones.
+## 3.4.0 — 23 December 2026
 
 ### Added
 - **Linux and Docker.** A Debian package and a container run the same single-computer workspace on Linux.
@@ -26,6 +24,7 @@ A test version. Use it with made-up records, not your only copy of real ones.
 - **People in charge, photos and documents, QR labels and room-by-room audits.** These and the new current condition are described [in detail](#in-detail-condition-asset-profile-labels-and-audits) below.
 - **An asset's full history** in one place.
 - **A backup before every upgrade.** Before an upgrade changes the database, a workspace with records is backed up first and the backup checked. A database made by a newer AssetFlow is refused, untouched.
+- **A clean start after reinstalling.** Uninstalling puts your records away instead of leaving them in place. A new installation finds them, or a backup in Documents, and asks whether to use them or start empty.
 
 ### Changed
 - **For any kind of asset.** "Site" replaces "lab" everywhere, and computer details appear only where computers are recorded. A new workspace is called "My workspace". Existing names stay.
@@ -33,10 +32,23 @@ A test version. Use it with made-up records, not your only copy of real ones.
 - **Quicker and smaller.** The program takes less room on disk, uses less memory on computers with 8 GB or less, and starts sooner.
 - **Smoother.** Panels, dialogs, messages and page changes move gently, and stay still if your system asks for reduced motion.
 - **Clearer icons.** Each icon now matches what its button does.
+- **Simpler screens.** Home shows each subject once. Assets starts with a search box and a few choices; the other filters are behind **Filters**. An asset's page lists what is known and names what is still missing in one line. Buttons in the list are words instead of small icons.
+- **All tools** moved to the menu and says in a line what each screen is for.
+- **Plainer words.** "Add asset" instead of "Add item"; an asset's tabs are now Condition, Issues and repairs, and Loans; "Lost or damaged" instead of "It cannot be returned normally".
 - Menus and headings use the same words: Assets, Loans, Purchases, Maintenance. Search still finds the old names.
 - PostgreSQL 17.12 and Electron 45.8.2, with their latest security fixes.
+- **Inspections wait for you.** Nothing is chosen in advance, **Same as last time** fills in the last result when you ask, and checklist answers are kept only when you press **Save answers**.
+- **A checklist can be retired**, also when it is the only one. Past inspections keep it.
+- **Handing out equipment that was never checked** says so on every path, and a finished handout says what to do next.
+- **Add supply** starts on a supply, and adding several assets shows the tags they will get before you save.
+- **Installer stages.** The installer names each stage and says when the bar may pause.
 
 ### Fixed
+- **Back up now** follows the backup to its end and says if it failed. It used to say "requested" and stop there.
+- An asset kept in a room no longer says "No location" in the list.
+- The purchase list shows a decision, order or delivery without reloading.
+- A short network gap no longer closes an open confirmation or clears a form.
+- Buttons stay busy after a save until the page shows the new state.
 - A list that cannot be loaded says so and offers another try. It no longer looks empty.
 - Dates use one style, such as 21 Dec 2026.
 - Requests that another website makes in the background are refused, for reads as well as writes.
@@ -64,7 +76,7 @@ Every item can carry a printed QR label, scanning a label opens the item, and a 
 - **Confirm unchanged is refused** for a result that an assessment is newer than, or whose On loan units are no longer the number checked out. The row says why.
 - **People in charge.** A new page, People in charge (under All tools), lists the people who look after assets, with their position, department, phone, email and a note. Search it, add and edit people, tick "Show inactive people", and make a person inactive or active again. A person who is inactive, in charge of nothing and named in no item's history can be deleted. Adding a name that an active person already has shows a warning; it never stops the save. Each person links to their items in Assets.
 - **One person in charge per item.** Set from the item page, the Add item, Edit item and Add multiple forms, or for many ticked items at once with **Set person in charge** in Assets. Supplies, archived items and items in transit are left out of the bulk action; if one item is out of date, nothing is changed. Every change is kept in the item's history ("Person in charge changed from A to B.").
-- **Brand and asset number.** Brand is a new field beside Model. Asset number is the number your institution gave the asset. It must be different for every item that is not archived, in every site, however it is spaced or capitalised ("TTC-ICT 001" and "ttc-ict001" are the same). Restoring an archived item whose number another item now holds restores it with the number cleared, and says so.
+- **Brand and asset number.** Brand is a new field beside Model. Asset number is the number your institution gave the asset. It must be different for every item that is not archived, in every site, however it is spaced or capitalised ("HQ-ICT 001" and "hq-ict001" are the same). Restoring an archived item whose number another item now holds restores it with the number cleared, and says so.
 - **Photos and documents.** A Photos and documents tab on every item, supplies included: a main photo (shown in the item's header), a serial number photo, other identification photos, and documents (invoice, receipt, manual, warranty certificate, service document, other). Photos are JPEG, PNG or WebP up to 10 MB; documents may also be PDF up to 20 MB. A photo can be made the main photo. Removing one needs a reason and only hides it ("Show removed" lists it); the file is kept. Retired and disposed items take documents only, and archived items cannot be changed. A file already attached to an item has to be uploaded again to attach it again.
 - **Assets list.** A Person in charge filter (including "No one in charge"), search over brand, asset number and person, and optional Person in charge, Asset number and Brand columns, hidden until ticked. The item page also shows "In service since" when it was recorded.
 - **Import and export.** The workbook gains Asset number and Person in charge columns. A person's name is matched ignoring case and spaces; a name nobody has is added when the import runs, and the preview and the result list the people added. A row is left out, and said, when its number is used by another item or by an earlier row of the workbook, or when its person is inactive. Older workbooks without the columns still import. The report's Asset details sheet gains Brand, Model, Asset number and Person in charge; the Asset_Register tab keeps "Brand / model" so it can be imported again.

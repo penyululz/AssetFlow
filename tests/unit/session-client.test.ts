@@ -25,3 +25,16 @@ test("replacement headers on refusal and identical retry after a lost answer", a
   expect(new Headers(send.mock.calls[1]![1].headers).get("x-csrf-token")).toBe("second");
   expect(send.mock.calls[1]![1].body).toBe(send.mock.calls[3]![1].body);
 });
+const person = { username:"worker", csrf:"first", permissions:{}, name:"Test", expiresAt: Date.now()+3600000 };
+test("added access opens the page again; access taken away, or another person, ends it", () => {
+  const heard = vi.fn();
+  vi.stubGlobal("window", { dispatchEvent: heard });
+  beginSession(person);
+  expect(() => beginSession({ ...person, permissions:{ "items.edit":["a"] } })).toThrow();
+  const more = { ...person, permissions:{ "items.edit":["a","b"] } };
+  beginSession(more);
+  expect(() => beginSession({ ...person, permissions:{ "items.edit":["a"], "issues.manage":["a"] } })).toThrow();
+  beginSession(person);
+  expect(() => beginSession({ ...more, username:"other" })).toThrow();
+  expect(heard.mock.calls.map(c => c[0].type)).toEqual(["workspace-changed","workspace-ended","workspace-ended"]);
+});

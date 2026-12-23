@@ -16,7 +16,7 @@ export function InspectionDecision({meta,report,waiting,busy,comment,change,prob
   const root=useRef<HTMLDivElement>(null);
   const body=useRef<HTMLDivElement>(null);
   const returning=waiting&&correction;
-  const title=returning?"Return for correction":waiting?"Review submission":"Report approved";
+  const title=returning?"Return for correction":waiting?"Review submission":meta.decision==="returned"?"Report returned":"Report approved";
   useEffect(()=>{
     window.scrollTo(0,0);
     root.current?.querySelector("h1")?.focus({preventScroll:true});
@@ -29,25 +29,27 @@ export function InspectionDecision({meta,report,waiting,busy,comment,change,prob
   const a=report.availability;
   const message=returning?"The technician receives the comment and can submit a corrected revision. The first report remains available.":
     waiting?"The submitter cannot approve their own work on the shared workspace. Review the evidence before confirming.":
+    meta.decision==="returned"?meta.submittedBy+" sees your comment in the weekly inspection, corrects the results and submits again. The new revision then appears in Reviews.":
     "The approved revision stays unchanged when equipment details are edited later.";
   return <div className="af-inspection-decision" ref={root}>
     <div className="af-wizard af-week af-review-state">
     <FlowHeading kicker={"Inspections  /  "+meta.lab} title={title}
-      subtitle={returning?"Review report":waiting?undefined:"2/2  Review complete"}/>
+      subtitle={returning?"Review report":waiting?undefined:"2/2  Review complete"}
+      action={waiting&&!returning&&<a className="ws-action" href={"/reports?lab="+meta.labId+"&review=1"}>Back to reviews</a>}/>
     {waiting&&!returning&&<div className="af-meter">
       <strong>Inspection review</strong><span>Step 1 of 2</span><div><i data-done="true"/><i/></div>
     </div>}
     <div className="af-panels">
       {!waiting?<section className="af-panel af-receipt" data-testid="decision" role="status">
         <span className="af-tile"><Glyph name="check26"/></span>
-        <h2>Weekly report approved</h2>
+        <h2>{meta.decision==="returned"?"Sent back for correction":"Weekly report approved"}</h2>
         <dl><div><dt>Reference</dt><dd>{meta.ref}</dd></div>
           <div><dt>Reviewer</dt><dd>{meta.reviewer}</dd></div>
           <div><dt>Revision</dt><dd>{meta.revision}</dd></div></dl>
 
         <div className="actions">
           <button type="button" className="af-primary" onClick={readReport}>View report</button>
-          <a className="button" href={"/reports?lab="+meta.labId+"&review=1"}>Other reviews</a>
+          <a className="button" href={"/reports?lab="+meta.labId+"&review=1"}>Back to reviews</a>
         </div>
       </section>:<section className="af-panel">
         <h2>{returning?"What needs correcting?":"Check the submitted results"}</h2>
@@ -83,7 +85,7 @@ export function InspectionDecision({meta,report,waiting,busy,comment,change,prob
       </section>}
       <aside className="af-panel"><Glyph name={waiting?"info24":"clipboard24"}/><h2>{waiting?"Good to know":"What happens next"}</h2>
         <p>{message}</p>
-        {!waiting&&<p>Approved {meta.reviewedAt&&formatDateTime(meta.reviewedAt)}{meta.comment&&" · "+meta.comment}</p>}
+        {!waiting&&<p>{meta.decision==="returned"?"Returned":"Approved"} {meta.reviewedAt&&formatDateTime(meta.reviewedAt)}{meta.comment&&" · "+meta.comment}</p>}
         <button type="button" className="af-text af-wide" onClick={help}>Help centre</button>
       </aside>
     </div>

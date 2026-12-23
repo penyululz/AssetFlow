@@ -59,6 +59,7 @@ test("change person in charge records it in history", async ({ page, playwright,
   await mutate(local, "person.create", { name });
   await local.dispose();
   await page.goto(`/inventory/${item.id}`);
+  await page.getByText("Change who is in charge").click();
   const panel = page.getByTestId("person-control");
   await panel.getByLabel("Person in charge", { exact: true }).selectOption({ label: name });
   await panel.getByRole("button", { name: "Save person in charge" }).click();
@@ -160,7 +161,7 @@ test("add item with brand, asset number and person in charge", async ({ page, pl
   await mutate(local, "person.activate", { id: gone.person.id, expectedVersion: gone.person.version, active: false });
   await local.dispose();
   await page.goto("/inventory");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   const name = unique("Branded PC");
   const number = unique("TTC-ICT");
   await page.getByRole("radio", { name: /Equipment/ }).check();
@@ -173,7 +174,7 @@ test("add item with brand, asset number and person in charge", async ({ page, pl
   await expect(picker.locator("option").first()).toHaveText("No one in charge");
   await expect(picker.locator("option", { hasText: inactive })).toHaveCount(0);
   await picker.selectOption({ label: person });
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
   await page.getByTestId("saved-note").getByRole("link", { name: "View in list" }).click();
   await page.getByTestId("inventory").locator("tbody tr", { hasText: name }).getByRole("link", { name }).click();
@@ -189,14 +190,14 @@ test("a duplicate asset number shows the message under the field", async ({ page
   const holder = await (await makeItem({ labId: lab.id, assetNumber: `${stem} 001` }))(local);
   await local.dispose();
   await page.goto("/inventory");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   await page.getByLabel("Item name").fill(unique("Second PC"));
   await fillRequired(page, "Room 1", undefined, lab.id);
   await page.getByText("Optional details").click();
   const typed = `${stem.toLowerCase()}001`;
   const field = page.getByLabel("Asset number (optional)");
   await field.fill(typed);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   const message = `Asset number ${typed} is already used by ${holder.tag} ${holder.name}.`;
   await expect(field).toHaveAttribute("aria-invalid", "true");
   await expect(page.locator("span.field-error", { hasText: message })).toBeVisible();
@@ -266,7 +267,7 @@ test("the model field is labelled Model", async ({ page, playwright, baseURL }) 
   const item = await (await makeItem({ model: "OptiPlex" }))(local);
   await local.dispose();
   await page.goto("/inventory");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   await page.getByText("Optional details").click();
   await expect(page.getByLabel("Model", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Brand", exact: true })).toBeVisible();
@@ -365,6 +366,8 @@ test("the new item surfaces have no accessibility violations", async ({ page, pl
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
   };
   await page.goto(`/inventory?lab=${lab.id}`);
+  await expect(page.locator("#inventory-person")).toBeHidden();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.locator("#inventory-person")).toBeVisible();
   await scan("inventory filter row");
   for (const item of items) await page.getByRole("checkbox", { name: `Select ${item.name} ${item.tag}` }).check();
@@ -374,7 +377,7 @@ test("the new item surfaces have no accessibility violations", async ({ page, pl
   await expect(form).toContainText("left out");
   await scan("bulk person panel");
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   await page.getByRole("radio", { name: /Equipment/ }).check();
   await page.getByText("Optional details").click();
   await expect(page.getByRole("textbox", { name: "Brand", exact: true })).toBeVisible();
@@ -396,6 +399,7 @@ test("a view saved before the new columns existed does not turn them on", async 
   await page.reload();
   // A malformed record of what was seen does not throw away the saved choice.
   await expect(table.locator("th[data-col=lab]")).toBeHidden();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByLabel("Saved view").selectOption({ label: name });
   await expect(table.locator("th[data-col=condition]")).toBeHidden();
   await expect(table.locator("th[data-col=person]")).toBeHidden();

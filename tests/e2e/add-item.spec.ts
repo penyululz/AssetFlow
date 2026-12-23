@@ -13,11 +13,11 @@ test("§0 success test: an item is added from Home and then found in Inventory w
   const lab = await createLab(local);
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   const name = unique("Projector");
   await page.getByLabel("Item name").fill(name);
   await fillRequired(page, "Room 1", undefined, lab.id);
-  const save = page.getByRole("button", { name: "Save item", exact: true });
+  const save = page.getByRole("button", { name: "Save asset", exact: true });
   await expect(save).toBeInViewport({ ratio: 1 });
   await save.click();
 
@@ -42,7 +42,7 @@ test("a supply is saved with an opening quantity and unit, and a group with its 
   const lab = await createLab(local);
 
   await page.goto("/inventory");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   await page.getByRole("radio", { name: /Supply/ }).check();
   const supply = unique("Gloves");
   await page.getByLabel("Item name").fill(supply);
@@ -57,7 +57,7 @@ test("a supply is saved with an opening quantity and unit, and a group with its 
   await page.getByLabel("Item name").fill(tool);
   await page.getByRole("radio", { name: "Grouped quantity" }).check();
   await page.getByLabel("How many").fill("10");
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-T-001`);
 
   const list = page.getByTestId("inventory");
@@ -70,14 +70,14 @@ test("a wrong IP address is explained beside the field and nothing typed is lost
   const lab = await createLab(local);
   await page.goto("/");
 
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   const name = unique("Desktop PC");
   await page.getByLabel("Item name").fill(name);
   await fillRequired(page, "Room 1", DESKTOP, lab.id);
   await page.getByText("Optional details").click();
   await page.getByLabel("IP address").fill("10.0.0.999");
   await page.getByLabel("AnyDesk ID").fill("123 456 789");
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
 
   const ip = page.getByLabel("IP address");
   await expect(ip).toHaveAttribute("aria-invalid", "true");
@@ -89,7 +89,7 @@ test("a wrong IP address is explained beside the field and nothing typed is lost
   await page.getByTestId("error-summary").getByRole("link", { name: "IP address must be IPv4 or IPv6." }).click();
   await expect(ip).toBeFocused();
   await ip.fill("10.0.0.99");
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
   expect(await itemCount(name)).toBe(1);
 });
@@ -99,7 +99,7 @@ test("closing the panel keeps the draft, and reopening restores it", async ({ pa
   const lab = await createLab(local);
   await page.goto("/");
 
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   await page.getByLabel("Item name").fill("Half typed");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("status").filter({ hasText: "Draft kept" })).toBeVisible();
@@ -116,7 +116,7 @@ test("accessibility: Home, Inventory and the Add item panel have no WCAG 2.2 AA 
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
   };
   await scan("home");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   await page.getByText("Optional details").click();
   await scan("add item panel");
   await page.keyboard.press("Escape");
@@ -132,10 +132,10 @@ test("Save item with nothing filled saves nothing and lists what is missing", as
   await page.goto("/");
   const before = Number((await owner.query("select count(*) n from items where lab_id = $1", [lab.id])).rows[0].n);
 
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   // The workspace has several sites, so the site is chosen first: this test is about the other required fields.
-  await page.getByRole("dialog", { name: "Add item" }).getByRole("combobox", { name: "Site", exact: true }).selectOption(lab.id);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("dialog", { name: "Add asset" }).getByRole("combobox", { name: "Site", exact: true }).selectOption(lab.id);
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   const summary = page.getByTestId("error-summary");
   await expect(summary).toContainText("Fill in Item name, Product type and Place to save this item.");
   await expect(summary.getByRole("link", { name: "Choose a place." })).toBeVisible();
@@ -151,7 +151,7 @@ test("a site with no places: Add a place inside the form, then save; Save & add 
   const lab = await createLab(local);
   await page.goto("/");
 
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   const first = unique("Projector");
   await page.getByLabel("Item name").fill(first);
   await fillRequired(page, "Bench room", undefined, lab.id);
@@ -175,14 +175,14 @@ test("an item with no fixed place: Anywhere in the site saves, and Inventory and
   await local.dispose();
   await page.goto("/");
 
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   const name = unique("Extension Reel");
   await page.getByLabel("Item name").fill(name);
   await fillRequired(page, "Room 1", undefined, lab.id);
   // fillRequired added a place; this item instead has none fixed.
   await page.getByRole("combobox", { name: "Place", exact: true }).selectOption({ label: "Anywhere in the site (no fixed place)" });
   await expect(page.getByText("It has no fixed place; it is somewhere in the site.")).toBeVisible();
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
 
   const row = (await owner.query("select i.id, i.place_id, i.whole_site from items i join item_names n on n.id = i.name_id where n.name = $1", [name])).rows[0];

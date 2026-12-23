@@ -7,6 +7,7 @@ import type {Kind} from "@/lib/domain/tags";
 import type {CustomField} from "@/lib/server/assets/custom-fields";
 import {FlowHeading,Glyph} from "../ui/FlowUI";
 import {Field,Button} from "../ui/WorkspaceUI";
+import {locationLabel} from "@/lib/domain/whole-site";
 import {useWorkspaceData,useWorkspaceWrite} from "../shell/WorkspaceData";
 
 const steps=[
@@ -15,43 +16,44 @@ const steps=[
   ["Assign a location","Where is it kept?","Review asset","The person responsible for an asset can be different from the person borrowing it."],
   ["Review new asset","Check the new record","Save asset","Check the tag before saving. A new item needs a condition assessment before it can be shown as working."]
 ] as const;
-type Options={types:{id:string;label:string}[];places:{id:string;path:string}[];fields:CustomField[];people:{id:string;name:string}[]|null};
+type Options={types:{id:string;label:string}[];places:{id:string;path:string}[];fields:CustomField[];people:{id:string;name:string}[]|null;tags?:string[]};
 const options=[["equipment","Equipment","Computer, projector or printer"],["tool","Tool","Hand tools and test devices"],["supply","Supply","Items counted as stock"]] as const;
 
-export function AssetWizard({lab,site,close,batch,saved}:{lab:string;site:string;close:()=>void;batch:()=>void;saved:()=>void}){
-  const [step,go]=useState(0);
+export function AssetWizard({lab,site,close,batch,saved,start}:{start?:Kind;lab:string;site:string;close:()=>void;batch:()=>void;saved:()=>void}){
+  // Opened for one kind, such as from Stock, the first question is already answered.
+  const [step,go]=useState(start?1:0);
   const [title,question,next,help]=steps[step]!;
-  const [kind,pick]=useState<Kind>("equipment");
+  const [kind,pick]=useState<Kind>(start??"equipment");
   const [type,classify]=useState("");
   const [group,track]=useState(false);
   const [place,locate]=useState("");
   const [person,assign]=useState("");
   const [review,show]=useState<Record<string,string>>({});
   const heading=useRef<HTMLHeadingElement>(null);
-  const {data,fallback}=useWorkspaceData<Options>("/api/asset-options?lab="+lab+"&type="+type);
+  const {data,fallback}=useWorkspaceData<Options>("/api/asset-options?lab="+lab+"&type="+type+"&kind="+kind+"&tags=1");
   const [registered,finish]=useState<Asset>();
   const {busy,save,feedback}=useWorkspaceWrite<{item:Asset}>();
   const supply=kind==="supply";
   useEffect(()=>{heading.current?.focus({preventScroll:true});window.scrollTo(0,0);},[step]);
   const info=Object.entries({
-    Name:review.name,"Asset tag":review.tag||"Automatic",Site:site,
+    Name:review.name,"Asset tag":review.tag||(data?.tags?.[0]?data.tags[0]+" (next free tag)":"Automatic"),Site:site,
     Place:[place==="site"?"Anywhere in the site":data?.places.find(p=>p.id===place)?.path,review.location].filter(Boolean).join(" · ")||"Unknown",
     ...(data?.people?{"In charge":data.people.find(p=>p.id===person)?.name??"Unassigned"}:{}),
-    ...((group||supply)?{Quantity:[review.quantity,review.unit].filter(Boolean).join(" ")}:{Condition:"Not assessed"})
+    ...((group||supply)?{Quantity:[review.quantity,review.unit].filter(Boolean).join(" ")}:{Condition:"Not checked yet"})
   });
   if(registered)return <div className="af-wizard">
-    <FlowHeading title="Asset registered" kicker={"Assets  /  "+site} subtitle="Asset saved"/>
+    <FlowHeading title={supply?"Supply registered":"Asset registered"} kicker={"Assets  /  "+site} subtitle="Saved"/>
     <div className="af-panels">
       <section className="af-panel">
         <span className="af-tile"><Glyph name="check"/></span>
         <h2 role="status">{registered.tag} registered</h2>
         <dl><div><dt>Asset</dt><dd>{registered.name}</dd></div>
           <div><dt>Site</dt><dd>{site}</dd></div>
-          <div><dt>Location</dt><dd>{registered.location||data?.places.find(p=>p.id===registered.placeId)?.path||(registered.wholeSite?"Anywhere in the site":"Unknown")}</dd></div>
+          <div><dt>Location</dt><dd>{locationLabel(registered)}</dd></div>
         </dl>
         <div className="ws-row">
-          <a className="ws-action ws-primary" href={"/inventory?lab="+lab+"&add=1"}>Add another</a>
-          <Button onClick={saved}>View assets</Button>
+          <a className="ws-action ws-primary" href={"/inventory?lab="+lab+"&add=1"+(supply?"&kind=supply":"")}>Add another</a>
+          {supply?<a className="ws-action" href={"/inventory?lab="+lab+"&view=stock"}>View stock</a>:<Button onClick={saved}>View assets</Button>}
         </div>
       </section>
       <aside className="af-panel"><Glyph name="clipboard"/><h2>What happens next</h2>
@@ -62,9 +64,9 @@ export function AssetWizard({lab,site,close,batch,saved}:{lab:string;site:string
     </div>
   </div>;
   return <div className="af-wizard">
-    <FlowHeading title={title} kicker={"Assets  /  "+site} subtitle="Add an asset"/>
+    <FlowHeading title={title} kicker={"Assets  /  "+site} subtitle={supply?"Add a supply":"Add an asset"}/>
     <div className="af-meter">
-      <strong>Add an asset</strong><span>Step {step+1} of 4</span>
+      <strong>{supply?"Add a supply":"Add an asset"}</strong><span>Step {step+1} of 4</span>
       <div>{steps.map(([label],i)=><i data-done={i<=step} key={label}/>)}</div>
     </div>
     <div className="af-panels">
@@ -91,14 +93,14 @@ export function AssetWizard({lab,site,close,batch,saved}:{lab:string;site:string
         </>}
         {/* Keep inputs mounted between steps for Back and for the final review. */}
         <div className="ws-stack" hidden={step!==1}>
-          <Field name="name" label="Asset name" maxLength={120} required pattern=".*\S.*"/>
+          <Field name="name" label={supply?"Supply name":"Asset name"} maxLength={120} required pattern=".*\S.*"/>
           <label className="ws-field">Product type<select value={type} onChange={e=>classify(e.target.value)}>
             <option value="">Unclassified</option>{data?.types.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
           </select></label>
           <Field name="brand" label="Brand"/>
           <Field name="serial" label="Serial number"/>
-          {supply?<Field label="Stock unit" name="unit" required/>:<label><input type="checkbox" checked={group} onChange={e=>track(e.target.checked)}/> Track identical units together</label>}
-          {(group||supply)&&<Field type="number" min={supply?0:1} name="quantity" label="Quantity" required defaultValue={1}/>}
+          {supply?<Field label="Stock unit" name="unit" required placeholder="For example box, metre or piece"/>:<label><input type="checkbox" checked={group} onChange={e=>track(e.target.checked)}/> Track identical units together</label>}
+          {(group||supply)&&<Field type="number" min={supply?0:1} name="quantity" label={supply?"How many you have now":"Quantity"} required defaultValue={1}/>}
           {data?.fields.map(f=>["yes_no","choice"].includes(f.kind)?<label className="ws-field" key={f.id}>{f.label}
             <select name={f.id} required={f.required}><option value="">Choose</option>
               {(f.kind==="yes_no"?["yes","no"]:f.choices).map(c=><option key={c}>{c}</option>)}</select></label>:
@@ -111,7 +113,7 @@ export function AssetWizard({lab,site,close,batch,saved}:{lab:string;site:string
             <option value="">Unknown</option><option value="site">Anywhere in the site</option>
             {data?.places.map(p=><option key={p.id} value={p.id}>{p.path}</option>)}
           </select></label>
-          <Field name="location" label="Location"/>
+          <Field name="location" label="Spot in the room" placeholder="Optional, for example shelf 2"/>
           <Field name="tag" label="Asset tag" placeholder="Automatic"/>
           {data?.people&&<label className="ws-field">Person in charge<select value={person} onChange={e=>assign(e.target.value)}>
             <option value="">Unassigned</option>{data.people.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}

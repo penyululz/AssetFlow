@@ -8,6 +8,11 @@ export async function sharedPage(_page: string, _id?: string): Promise<ReactNode
   return null;
 }
 
+/** A card on the local Settings page, if the edition can share a workspace. */
+export function hostSetup(): ReactNode {
+  return null;
+}
+
 /** What to show in place of "Page unavailable", if anything. */
 export async function sharedNotFound(): Promise<ReactNode> {
   return null;

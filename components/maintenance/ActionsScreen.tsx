@@ -111,6 +111,9 @@ export function ActionsScreen({ item, onChanged }: { item?: Target; onChanged?: 
             <h1>Issues and work orders</h1>
             <p className="muted">Problems found, and the work to fix them. Finishing a job does not change an item&apos;s condition; record that in an inspection.</p>
           </div>
+          <div className="actions">
+            <Link className="button" href="/inventory">Choose an asset to report</Link>
+          </div>
         </header>
       )}
 

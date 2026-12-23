@@ -1,6 +1,6 @@
 {
   "name": "assetflow",
-  "version": "3.4.0-beta.1",
+  "version": "3.4.0",
   "private": true,
   "description": "AssetFlow: assets, stock, weekly inspection and reporting",
   "packageManager": "npm@12.2.3",

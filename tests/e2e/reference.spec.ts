@@ -16,17 +16,17 @@ test("an item is classified by group, category and type; changing a parent clear
   await page.goto("/inventory");
 
   const add = async (name: string, classify: () => Promise<void>) => {
-    await page.getByRole("button", { name: "Add item", exact: true }).click();
+    await page.getByRole("button", { name: "Add asset", exact: true }).click();
     // The workspace has several sites, so the site is chosen before the place can be.
-    await page.getByRole("dialog", { name: "Add item" }).getByRole("combobox", { name: "Site", exact: true }).selectOption(lab.id);
+    await page.getByRole("dialog", { name: "Add asset" }).getByRole("combobox", { name: "Site", exact: true }).selectOption(lab.id);
     await page.getByLabel("Item name").fill(name);
     await classify();
     await choosePlace(page);
-    await page.getByRole("button", { name: "Save item", exact: true }).click();
+    await page.getByRole("button", { name: "Save asset", exact: true }).click();
     await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
     await page.keyboard.press("Escape");
   };
-  const panel = page.getByRole("dialog", { name: "Add item" });
+  const panel = page.getByRole("dialog", { name: "Add asset" });
   const laptop = unique("Student Laptop");
   const phone = unique("Desk Phone");
 
@@ -59,6 +59,7 @@ test("an item is classified by group, category and type; changing a parent clear
   await expect(row(page, phone)).toContainText(`${lab.code}-TEL-001`);
   await expect(row(page, plain)).toContainText(`${lab.code}-E-001`);
 
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByLabel("Product group").selectOption({ label: "IT assets" });
   await expect(page).toHaveURL(/pgroup=/);
   await expect(row(page, laptop)).toHaveCount(1);
@@ -145,7 +146,7 @@ test("accessibility: Reference data and the classification fields have no WCAG 2
   await page.getByTestId("ref-table").locator("tbody tr").first().getByRole("button", { name: /^Edit/ }).click();
   await scan("reference edit form");
   await page.goto("/inventory");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
-  await page.getByRole("dialog", { name: "Add item" }).getByLabel("Product group").selectOption({ label: "IT assets" });
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
+  await page.getByRole("dialog", { name: "Add asset" }).getByLabel("Product group").selectOption({ label: "IT assets" });
   await scan("classification fields");
 });

@@ -48,7 +48,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
   add("service_return", await one(sql`select count(*)::int as n from work_orders where downtime_since is not null`),
     "items still out of service", "/maintenance", "warn");
   add("work_overdue", await one(sql`select count(*)::int as n ${openWork} and w.due_date < ${today}::date`), "work orders past their due date", "/actions", "bad");
-  add("work_urgent", await one(sql`select count(*)::int as n ${openWork} and pr.seed_key in ('priority.critical', 'priority.high')`), "open work orders of high or critical priority", "/actions", "warn");
+  add("work_urgent", await one(sql`select count(*)::int as n ${openWork} and pr.seed_key in ('priority.critical', 'priority.high')`), "urgent repairs still open", "/actions", "warn");
   add(
     "not_working",
     await one(sql`
@@ -58,7 +58,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
     "/inventory",
     "bad",
   );
-  add("not_assessed", await one(sql`select count(*)::int as n from (${latest}) x where x.assessment_id is null`), "equipment and tool records never assessed", "/inventory?cond=none", "info");
+  add("not_assessed", await one(sql`select count(*)::int as n from (${latest}) x where x.assessment_id is null`), "assets whose condition was never checked", "/inventory?cond=none", "info");
   add(
     "pool_changed",
     await one(sql`select count(*)::int as n from (${latest}) x where x.assessment_id is not null and x.assessed_revision is distinct from x.pool_revision`),
@@ -69,7 +69,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
   add(
     "checkouts_overdue",
     await one(sql`select count(*)::int as n from checkouts c join items i on i.id = c.item_id where c.status = 'active' and c.due_date < ${today}::date`),
-    "checkouts past their due date",
+    "loans past their return date",
     "/checkouts",
     "bad",
   );
@@ -78,7 +78,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
     await one(sql`
       select count(*)::int as n from transfer_orders o
       where o.status in ('in_transit', 'partially_received', 'closed_unresolved')`),
-    "transfers with something not yet received or accounted for",
+    "transfers not fully received",
     "/transfers",
     "warn",
   );
@@ -104,7 +104,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
     "info",
   );
   add("reviews", await one(sql`select count(*)::int as n from inspections ins where ins.status = 'submitted'`), "weekly reports waiting for review", "/reports", "info");
-  add("purchases_to_decide", await one(sql`select count(*)::int as n from purchase_requests p where p.status = 'requested'`), "purchase requests waiting for a decision", "/purchases", "info");
+  add("purchases_to_decide", await one(sql`select count(*)::int as n from purchase_requests p where p.status = 'requested'`), "purchase requests waiting for approval", "/purchases", "info");
   // Handovers recorded before acceptance was removed, still waiting: the same list as the Checkouts page's "awaiting" view.
   add("awaiting_me", await one(sql`select count(*)::int as n from checkouts where status = 'active' and acceptance = 'pending'`), "handovers waiting to be confirmed", "/checkouts", "info");
   return lines;

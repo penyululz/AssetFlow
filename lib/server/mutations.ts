@@ -61,8 +61,8 @@ import {
 import { parseRefCreate, parseRefId, parseRefUpdate, runRefArchive, runRefCreate, runRefRestore, runRefUpdate } from "./actions/reference";
 import { parseAdjust, parseMove, runAdjust, runDispose, runReceive, runUse } from "./actions/stock";
 import {
-  parseAnswer, parseDeclare, parseNotes, parseReview, parseSubmit, parseTemplate,
-  runAnswer, runDeclare, runNotes, runReview, runSaveTemplate, runSubmit,
+  parseAnswer, parseDeclare, parseNotes, parseRetire, parseReview, parseSubmit, parseTemplate,
+  runAnswer, runDeclare, runNotes, runRetireTemplate, runReview, runSaveTemplate, runSubmit,
 } from "./actions/workflow";
 import { parseDispatch, parseFinish, parseReceive, parseResolve, runCancel, runClose, runDispatch, runReceive as runTransferReceive, runResolve } from "./actions/transfers";
 import { duplicateTag, parseItemCreate, runItemCreate } from "./actions/item-create";
@@ -110,6 +110,14 @@ async function purchaseOwner(tx:Tx,{id}:{id:string}){
 const byPurchase=async(tx:Tx,input:{id:string})=>(await purchaseOwner(tx,input))?.lab ?? null;
 const byLicence=(tx:Tx,input:{id:string})=>licenceSite(tx,input.id,true);
 const byCheckout = (tx: Tx, input: unknown) => siteVia(tx, "checkouts", (input as { id: string }).id);
+/** Lock the asset, then the issue, and only then trust the site it belongs to. */
+const byIssue = async (tx: Tx, input: { id: string }) => {
+  const item = rows<{ id: string; lab: string }>(await tx.execute(sql`
+    select i.id,i.lab_id as lab from items i join issues s on s.item_id=i.id where s.id=${input.id} for update of i`))[0];
+  if (!item) return null;
+  const locked = await tx.execute(sql`select id from issues where id=${input.id} and item_id=${item.id} for update`);
+  return locked.rowCount ? item.lab : null;
+};
 const byWorkOrder = async (tx: Tx, input: unknown) => {
   const id = (input as { id:string }).id;
   // Lock the asset first, as for creation and transfers, then verify its order still belongs to it.
@@ -250,9 +258,9 @@ const handlers: Record<string, Handler<unknown>> = {
   "customField.archive": define({ parse: parseCustomFieldRef, run: runCustomFieldArchive, permission: "reference.manage" }),
   "view.save": define({ parse: parseViewSave, run: runViewSave, permission:"inventory.view",site:async (_tx,input)=>new URLSearchParams(input.query).has("lab") ? viewSite(input.query) : null }),
   "view.delete": define({ parse: parseViewDelete, run: runViewDelete, permission:"inventory.view",site:async (_tx,input)=>input.lab ?? null }),
-  "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate }),
-  "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve }),
-  "issue.reopen": define({ parse: parseReopen, run: runIssueReopen }),
+  "issue.create": define({ parse: parseIssueCreate, run: runIssueCreate, permission: "repairs.work", site: byItem }),
+  "issue.resolve": define({ parse: parseIssueResolve, run: runIssueResolve, permission: "repairs.work", site: byIssue }),
+  "issue.reopen": define({ parse: parseReopen, run: runIssueReopen, permission: "repairs.work", site: byIssue }),
   // Hosted schedules need their own grant at the asset's site. Occurrences are raised only by the scheduler identity.
   "maintenance.save": define({ parse: parseSchedule, run: runSchedule, permission: "maintenance.schedule", site: scheduleSite, check: checkScheduler }),
   "maintenance.generate": define({ parse: parseOccurrence, run: runOccurrence }),
@@ -272,6 +280,7 @@ const handlers: Record<string, Handler<unknown>> = {
   "inspection.submit": define({ parse: parseSubmit, run: runSubmit, isolation: "repeatable read", permission: "inspections.perform", site: inspectionSite, check: checkInspector }),
   "inspection.review": define({ parse: parseReview, run: runReview, permission: "inspections.review", site: inspectionSite, check: checkIndependentReview }),
   "checklist.saveTemplate": define({ parse: parseTemplate, run: runSaveTemplate, permission: "reference.manage" }),
+  "checklist.retire": define({ parse: parseRetire, run: runRetireTemplate, permission: "reference.manage" }),
   "inspection.finding": define({parse:parseFinding,run:recordFinding,permission:"inspections.perform",site:inspectionSite,check:checkFinding}),
   "inspection.observe": define({ parse: parseObserve, run: runObserve, permission: "inspections.perform", site: inspectionSite, check: checkInspector }),
   "inspection.confirmUnchanged": define({ parse: parseConfirm, run: runConfirm, permission: "inspections.perform", site: inspectionSite, check: checkInspector }),

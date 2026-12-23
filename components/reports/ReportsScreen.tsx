@@ -475,7 +475,7 @@ export function ReportScreen({ inspectionId, revision, canDecide = true, exportW
   const [error, setError] = useState<string | null>(null);
   // A comment being written, and a decision whose outcome is not known yet, are kept if the reviewer leaves this page.
   const reviewKey = `review:${inspectionId}`;
-  const [approvedHere,markApproved]=useState<number>();
+  const [decidedHere,markDecided]=useState<number>();
   const commentKept = useKept(shell.user.id, reviewKey, "");
   const saver = useSaver(shell.user.id, reviewKey);
   const comment = commentKept.value;
@@ -496,7 +496,7 @@ export function ReportScreen({ inspectionId, revision, canDecide = true, exportW
     if (!data || busy) return;
     const outcome = await saver.save("inspection.review", { inspectionId, expectedVersion: data.meta.inspectionVersion, decision, comment }, commentKept);
     if (outcome.ok) {
-      if(shell.hosted&&decision==="approved")markApproved(data.meta.revision);
+      if(shell.hosted)markDecided(data.meta.revision);
       if(!shell.hosted)shell.toast({ message: decision === "approved" ? `Approved ${data.meta.ref}.` : `Returned ${data.meta.ref} for changes.` });
       await load();
       return;
@@ -506,12 +506,14 @@ export function ReportScreen({ inspectionId, revision, canDecide = true, exportW
   }
 
   if (error && !data) {
+    // The address still names the site and says whether this was opened from the reviews.
+    const query = shell.hosted ? new URLSearchParams(location.search) : null;
     return (
       <div className="stack-lg">
         <p className="notice">
           <Icon name="info" /> {error}
         </p>
-        <Link href="/reports">Back to Reports</Link>
+        <Link href={query?.get("lab") ? `/reports?lab=${query.get("lab")}${query.has("review") ? "&review=1" : ""}` : "/reports"}>{query?.has("review") ? "Back to reviews" : "Back to Reports"}</Link>
       </div>
     );
   }
@@ -519,16 +521,16 @@ export function ReportScreen({ inspectionId, revision, canDecide = true, exportW
   const { meta, report } = data;
   const waiting = canDecide && meta.decision === null && meta.inspectionStatus === "submitted";
 
-  // Only a successful decision in this view should produce the approval receipt.
-  const guided=!!shell.hosted&&(waiting||(meta.decision==="approved"&&approvedHere===meta.revision));
+  // Only a successful decision in this view should produce the receipt.
+  const guided=!!shell.hosted&&(waiting||(meta.decision!==null&&decidedHere===meta.revision));
   const content=(
     <div className="stack-lg">
       {shell.hosted&&<WeeklySummary key={meta.revision} meta={meta} report={report} canExport={exportWeek} canReport={canReport} secondary={guided}/>}
-      <nav aria-label="Breadcrumb">
+      {!guided&&<nav aria-label="Breadcrumb">
         <Link href={shell.hosted?"/reports?lab="+meta.labId:"/reports"} className="back-link">
           <Icon name="back" size={16} /> Reports
         </Link>
-      </nav>
+      </nav>}
       <header className="page-head">
         <div>
           {shell.hosted?<h2>Submitted report</h2>:<h1>Weekly report</h1>}

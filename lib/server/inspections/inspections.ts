@@ -6,6 +6,7 @@ import type { LabRef } from "../sites/labs";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
 import { notFound, validation } from "../errors";
+import { placePath } from "../query-helpers";
 
 import { CONDITIONS, PRESENCES, type Condition, type Presence } from "@/lib/domain/condition";
 
@@ -17,7 +18,9 @@ export type ObservedGroup = { id: string; quantity: number; presence: Presence; 
 
 export type WeekRow = {
   /** The item as it stood on the report date: `quantity`, `kind` and `tracking` are the values it had then. */
-  item: { id: string; tag: string; name: string; kind: Kind; tracking: "individual" | "group"; quantity: number; model: string | null; location: string | null };
+  item: { id: string; tag: string; name: string; kind: Kind; tracking: "individual" | "group"; quantity: number; model: string | null; location: string | null;
+    /** Where it is kept now. Absent in reports stored earlier. */
+    placePath?: string | null; wholeSite?: boolean };
   /**
    * What was actually checked this week. Null until someone checks or confirms it. `carried` is set when the result
    * was copied from an earlier week; `autoCarried` when that happened without anyone looking, because the week
@@ -113,7 +116,7 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
   )[0] ?? null;
   const items = rows<WeekRow["item"] & { since: string | null; assumed: boolean }>(
     await db.execute(sql`
-      select i.id, i.tag, n.name, h.kind, h.tracking, h.quantity, i.model, i.location,
+      select i.id, i.tag, n.name, h.kind, h.tracking, h.quantity, i.model, i.location, i.whole_site as "wholeSite", ${placePath(sql`i.place_id`)} as "placePath",
         (h.assumed and ${moment} < h.recorded_at) as assumed,
         case when i.lab_id <> h.lab_id then 'has since moved to another site' when i.archived_at is not null then 'has since been archived'
              when i.lifecycle <> 'active' then 'has since been marked ' || i.lifecycle
@@ -140,7 +143,7 @@ export async function getWeek(db: Tx, actor: Actor, labId: string, weekEnding: s
   const departed = departedIds.length
     ? rows<WeekRow["item"] & { reason: string }>(
         await db.execute(sql`
-          select i.id, i.tag, n.name, i.kind, i.tracking, i.quantity, i.model, i.location,
+          select i.id, i.tag, n.name, i.kind, i.tracking, i.quantity, i.model, i.location, i.whole_site as "wholeSite", ${placePath(sql`i.place_id`)} as "placePath",
             case when i.lab_id <> ${labId} then 'has moved to another site' when i.archived_at is not null then 'has been archived'
                  when i.lifecycle <> 'active' then 'has been marked ' || i.lifecycle else 'was not on this site''s list on the report date' end as reason
           from items i join item_names n on n.id = i.name_id where i.id in ${uuidList(departedIds)} order by i.tag`),

@@ -16,7 +16,7 @@ const columns:[Column,string,string][]=[
   ["tag","Asset tag","Unique identifier"],["location","Location","Site and room"],["condition","Condition","Last recorded result"],
   ["person","Person in charge","Assigned staff member"],["check","Last check","Most recent check date"]
 ];
-const status:Record<string,string>={"":"All",available:"Available",repair:"Needs repair",loan:"On loan",other:"Other or unknown",archived:"Archived only",equipment:"All equipment"};
+const status:Record<string,string>={"":"All",available:"Available",repair:"Needs repair",loan:"On loan",other:"Not checked or other",archived:"Archived only",equipment:"All equipment"};
 const defaults:ViewOptions={q:"",kind:"",sort:"tag",bucket:"",warranty:"",archived:false,group:"",tag:true,location:true,check:true,person:false,condition:false};
 
 export function AssetViewOptions({panel,initial,lab,site,warranty,people,close,apply}:{
@@ -56,7 +56,7 @@ export function AssetViewOptions({panel,initial,lab,site,warranty,people,close,a
         const p=new URLSearchParams(view.query),bucket=p.get("bucket")??"";
         return <div className="af-view-row" key={view.id}>
           <FlowRow title={view.name} detail={site+" · "+(status[bucket]??"Assets")} icon="bookmark18" onClick={()=>load(view)}/>
-          <Confirm disabled={busy} title="Delete view" accept={()=>save("view.delete",{id:view.id,lab},()=>void refresh())}>
+          <Confirm disabled={busy} title="Delete view" accept={()=>save("view.delete",{id:view.id,lab},()=>refresh())}>
             <p>Remove {view.name} from your list? Assets will stay unchanged.</p>
           </Confirm>
         </div>;

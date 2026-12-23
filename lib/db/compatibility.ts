@@ -6,7 +6,7 @@ export async function extensionPending(owner: pg.Client | pg.Pool) {
   const { rows: [state] } = await owner.query(
     "select to_regclass('drizzle.__edition_migrations') as journal, to_regclass('public.workspace_mode') as legacy"
   );
-  if (!state.journal && state.legacy) throw Error("This combined test workspace needs the original beta. No changes were made.");
+  if (!state.journal && state.legacy) throw Error("This combined test workspace needs the version that made it. No changes were made.");
   if (!state.journal) return extensionCount;
   if (!extensionCount) throw Error("Open this workspace in AssetFlow Professional. No changes were made.");
   const result = await owner.query("select count(*)::int as total from drizzle.__edition_migrations");

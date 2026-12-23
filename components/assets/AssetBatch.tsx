@@ -4,7 +4,8 @@ import type {CustomField} from "@/lib/server/assets/custom-fields";
 import type {Asset} from "./InventoryScreen";
 import {FlowHeading,Glyph} from "../ui/FlowUI";
 import {HelpLink} from "../shell/WorkspaceNav";
-import {Button,Field} from "../ui/WorkspaceUI";
+import {Button,Field,Problem} from "../ui/WorkspaceUI";
+import {read} from "@/lib/client/api";
 import {useWorkspaceData,useWorkspaceWrite} from "../shell/WorkspaceData";
 
 type Options={types:{id:string;label:string}[];places:{id:string;path:string}[];fields:CustomField[]};
@@ -38,12 +39,23 @@ export function AssetBatch({lab,site,close,saved}:{lab:string;site:string;close:
     window.scrollTo(0,0);
     root.current?.querySelector("h1")?.focus({preventScroll:true});
   },[checking]);
+  const [finding,find]=useState(false);
+  const [error,fail]=useState("");
   const total=Number(count);
   const enough=Number.isInteger(total)&&total>=2&&total<=100;
   const tags=tagRun(first,enough?total:2);
-  function review(){
-    if(!data||!enough||!tags)return;
-    edit(tags.map((tag,i)=>({tag,assetNumber:rows[i]?.assetNumber??"",serial:rows[i]?.serial??""})));
+  async function review(){
+    if(!data||!enough||!tags||finding)return;
+    // Left blank, the next free tags are read now, so what is checked here is what is saved.
+    let shown=tags;
+    if(!first.trim()){
+      find(true);fail("");
+      try{shown=(await read<{tags?:string[]}>("/api/asset-options?"+new URLSearchParams({lab,type,kind,tags:String(total)}))).tags??[];}
+      catch{fail("Could not get the next free tags. Check your connection and try again.");return;}
+      finally{find(false);}
+      if(shown.length!==total){fail("Not enough free tags were found. Enter the first tag yourself.");return;}
+    }
+    edit(shown.map((tag,i)=>({tag,assetNumber:rows[i]?.assetNumber??"",serial:rows[i]?.serial??""})));
     check(true);
   }
   function change(index:number,key:keyof Row,value:string){
@@ -60,16 +72,16 @@ export function AssetBatch({lab,site,close,saved}:{lab:string;site:string;close:
         <h2>Check {rows.length} {name}</h2>
         {feedback}
         {rows.map((row,i)=><fieldset key={i} disabled={busy}><legend>Asset {i+1}</legend>
-          <Field label="Asset tag" placeholder="Automatic" maxLength={40} value={row.tag} onChange={e=>change(i,"tag",e.target.value)}/>
+          <Field label="Asset tag" required maxLength={40} value={row.tag} onChange={e=>change(i,"tag",e.target.value)}/>
           <Field label="Serial number" value={row.serial} onChange={e=>change(i,"serial",e.target.value)}/>
           <Field label="Asset number" value={row.assetNumber} onChange={e=>change(i,"assetNumber",e.target.value)}/>
         </fieldset>)}
-        <p>A problem in any row stops the whole save.</p>
+        <p>A problem in any row stops the whole save. If a tag is taken before you save, choose Back and review the list again.</p>
         <div className="ws-row">
           <button type="submit" className="af-primary" disabled={busy}>{busy?"Saving…":"Save "+rows.length+" assets"}</button>
           <Button disabled={busy} onClick={()=>check(false)}>Back</Button>
         </div>
-      </form>:<form className="af-panel" onSubmit={e=>{e.preventDefault();review();}}
+      </form>:<form className="af-panel" onSubmit={e=>{e.preventDefault();void review();}}
         onInvalid={e=>{if(extra.current?.contains(e.target as Node))extra.current.open=true;}}>
         <h2>Add identical equipment</h2>
         <Field label="Item name" required maxLength={120} value={name} onChange={e=>setName(e.target.value)}/>
@@ -78,8 +90,9 @@ export function AssetBatch({lab,site,close,saved}:{lab:string;site:string;close:
         <Field label="First tag" placeholder="Automatic" maxLength={40} value={first} onChange={e=>start(e.target.value)} aria-invalid={!tags}/>
         {!tags&&<p role="alert">End the first tag with a number, for example L1-KB-001. Leave it blank for automatic tags.</p>}
         {!data&&fallback}
+        <Problem message={error}/>
         <div className="ws-row">
-          <button type="submit" className="af-primary" disabled={!data||!tags}>Review list</button>
+          <button type="submit" className="af-primary" disabled={!data||!tags||finding}>Review list</button>
           <Button onClick={close}>Cancel</Button>
         </div>
         <details ref={extra} open={data?.fields.some(f=>f.required)?true:undefined}><summary>More details</summary><div className="ws-stack">
@@ -100,7 +113,7 @@ export function AssetBatch({lab,site,close,saved}:{lab:string;site:string;close:
         </div></details>
       </form>}
       <aside className="af-panel"><Glyph name="info"/><h2>Good to know</h2>
-        <p>Check each generated tag and serial number before saving the batch.</p>
+        <p>{checking?"These are the tags the assets will get. Check them, and add serial numbers, before saving.":"Leave First tag blank to use the next free tags. You see and check them before anything is saved."}</p>
         <HelpLink/>
       </aside>
     </div>

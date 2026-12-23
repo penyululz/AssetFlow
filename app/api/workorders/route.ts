@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { rows } from "@/lib/server/db";
 import { repairState } from "@/lib/server/maintenance/repair-state";
 import { route } from "@/lib/server/http";
-import { hostedOrder, listWorkOrders, page } from "@/lib/server/maintenance/issues";
+import { hostedIssue, hostedOrder, listIssues, listWorkOrders, page } from "@/lib/server/maintenance/issues";
 import { edition } from "@/lib/edition/server";
 import { repairCosts } from "@/lib/server/maintenance/repair-costs";
 import { getSettings } from "@/lib/server/settings";
@@ -37,6 +37,8 @@ export async function GET(request: Request) {
     const order = query.has("id") ? found.rows[0] : undefined;
     const linkedRequests=order?await edition.linkedRequests(db,principal,order.labId,order.id):undefined;
     const state = order ? await repairState(db,order.id,order.labId,actor.id) : null;
+    // The problem behind this repair is closed separately, so the order says whether it still is open.
+    const issue = order?.issueId ? (await listIssues(db, actor, { ids: [order.issueId] })).map(hostedIssue)[0] : undefined;
     // Labour and parts are shown and recorded only with finance access at the order's site.
     const costs = order ? repairCosts(principal, order) : null;
     const currency = costs?.canEdit ? (await getSettings(db)).defaultCurrency : null;
@@ -46,7 +48,7 @@ export async function GET(request: Request) {
       select id,label from ref_options where field='issue_types' and seed_key is distinct from 'issue_types.no_issue'
         and archived_at is null order by sort_order,label`)):undefined;
     return {
-      state, linkedRequests, priorities, issueTypes, costs, currency, workOrders: found.rows.map(hostedOrder),
+      state, issue, linkedRequests, priorities, issueTypes, costs, currency, workOrders: found.rows.map(hostedOrder),
       nextCursor: found.nextCursor,
     };
   });

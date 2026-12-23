@@ -327,7 +327,7 @@ export async function runTransition(tx: Tx, actor: Actor, input: TransitionInput
 
   const done = input.to === COMPLETED;
   if (hosted && done) {
-    if (!order.down || order.status_key !== "work_status.under_testing") throw conflict("TEST_REQUIRED","Enter testing before completing a repair.");
+    if (!order.down || order.status_key !== "work_status.under_testing") throw conflict("TEST_REQUIRED","Start testing before completing a repair.");
     await requireEvidence(tx,order.id,order.lab_id,actor.id,false);
   }
   await tx.execute(sql`

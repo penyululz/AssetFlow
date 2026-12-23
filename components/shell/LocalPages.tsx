@@ -29,8 +29,7 @@ export function LocalSites(){
   if(site&&view==="checklist")return <WeekScreen labId={site.id} friday={week} initialStep={3}/>;
   const checks=view==="inspections";
   return <div className="af-local-page">
-    <FlowHeading title={checks?"Weekly inspections":"Sites"} kicker={(checks?"Inspections":"Assets")+" / On this PC"}
-      subtitle={checks?"Week ending "+longDate(week)+".":"Manage where equipment is kept and who is responsible."}
+    <FlowHeading title={checks?"Weekly inspections":"Sites"} subtitle={checks?"Week ending "+longDate(week)+".":"Manage where equipment is kept and who is responsible."}
       action={<a className="af-primary" href={checks?target:"/labs?new=1"}>{checks&&site?(summary.weeks[site.id]?.checked?"Continue inspection":"Start inspection"):"Create site"}</a>}/>
     <div className="af-panels">
       <FlowPanel title={checks?"Choose a site":"All sites"} aside={<small>{summary.labs.length}</small>}>

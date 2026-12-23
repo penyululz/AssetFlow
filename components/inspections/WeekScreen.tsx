@@ -11,6 +11,8 @@ import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import type { Condition, ObservedGroup, Presence, WeekRow, WeekView } from "@/lib/client/types";
 import { rebalanceLoans } from "@/lib/domain/condition";
+import { answered, blankGroup, choose, firstGroups, type ObservedDraft } from "@/lib/domain/observe";
+import { locationLabel } from "@/lib/domain/whole-site";
 import { nextFriday, previousFriday } from "@/lib/domain/weeks";
 import { useManagement } from "../shell/AppShell";
 import { Icon, type IconName } from "../ui/Icon";
@@ -42,8 +44,8 @@ const conditionOf = (value: Condition) => CONDITION.find((entry) => entry.value 
 
 const inspectionConditions = (["not_working","needs_repair","working","not_tested","incomplete"] as const).map(conditionOf);
 
-type Draft = { quantity: number; presence: Presence; condition: Condition; note: string };
-const toDraft = (group: ObservedGroup): Draft => ({ quantity: group.quantity, presence: group.presence, condition: group.condition, note: group.note ?? "" });
+type Draft = ObservedDraft;
+const toDraft = (group: ObservedGroup) => ({ quantity: group.quantity, presence: group.presence, condition: group.condition, note: group.note ?? "" });
 
 export function GroupSummary({ groups, total }: { groups: ObservedGroup[]; total: number }) {
   return (
@@ -328,7 +330,7 @@ export function WeekScreen({ labId, friday, initialStep=1, repairs=false, intake
           {shown.map((row) => (
             <InspectRow
               key={row.item.id}
-              labId={labId} assess={shell.hosted?()=>assess(row.item.id):undefined}
+              labId={labId} intake={intake} assess={shell.hosted?()=>assess(row.item.id):undefined}
               startEntry={shell.hosted?()=>selectItem(row.item.id):undefined}
               row={row}
               weekKey={`${labId}:${friday}`} inspection={week.inspection}
@@ -358,22 +360,16 @@ export function WeekScreen({ labId, friday, initialStep=1, repairs=false, intake
 }
 
 type Split={working:string;repair:string;fault:string};
-function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSelect, ensureInspection, onSaved,focus,startEntry,assess }: { labId:string;assess?:()=>void;focus?:InspectionFocus;startEntry?:()=>void;row: WeekRow; inspection:{id:string;version:number}|null; weekKey: string; editable: boolean; selected: boolean; onSelect: (on: boolean) => void; ensureInspection: () => Promise<string>; onSaved: () => Promise<void> }) {
+function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSelect, ensureInspection, onSaved,focus,startEntry,assess,intake }: { intake?:boolean;labId:string;assess?:()=>void;focus?:InspectionFocus;startEntry?:()=>void;row: WeekRow; inspection:{id:string;version:number}|null; weekKey: string; editable: boolean; selected: boolean; onSelect: (on: boolean) => void; ensureInspection: () => Promise<string>; onSaved: () => Promise<void> }) {
   const shell = useManagement();
   const { item } = row;
   const isGroup = item.tracking === "group";
   const [moreConditions,showMore]=useState(false);
   const out = row.checkedOut;
-  // With nothing recorded yet, units that are checked out start as On loan; the rest start as present and working.
-  const fresh = (): Draft[] =>
-    out > 0
-      ? [
-          ...(item.quantity - out > 0 ? [{ quantity: item.quantity - out, presence: "present" as const, condition: "working" as const, note: "" }] : []),
-          { quantity: Math.min(out, item.quantity), presence: "loaned" as const, condition: "not_tested" as const, note: "" },
-        ]
-      : [{ quantity: item.quantity, presence: "present", condition: "working", note: "" }];
-  // Started from an earlier result, the On loan units are brought in line with what is checked out now.
-  const start = (): Draft[] => (row.current ? row.current.groups.map(toDraft) : row.previous ? rebalanceLoans(row.previous.groups.map(toDraft), Math.min(out, item.quantity)) : fresh());
+  // Not checked this week: nothing is chosen for the person. Only what the loan records already say is filled in.
+  const start = (): Draft[] => (row.current ? row.current.groups.map(toDraft) : firstGroups(item.quantity, out));
+  // Copied in only when asked for, with the On loan units brought in line with what is checked out now.
+  const last = (): Draft[] => rebalanceLoans((row.previous?.groups ?? []).map(toDraft), Math.min(out, item.quantity));
   // An open, unsaved result is kept under the week and the item, so it is still there after visiting another step or page.
   const draftKey = `observe:${weekKey}:${item.id}`;
   const form = useKept<{ groups: Draft[]; base: number; split?:Split; detailed?:boolean } | null>(shell.user.id, draftKey, null);
@@ -382,10 +378,10 @@ function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSel
   const original=form.value?.groups??(focus?start():[]);
   // Only present, uncomplicated groups can use the two-count editor without losing information.
   const simple=!!focus&&isGroup&&(!out||!!form.value?.split)&&!form.value?.detailed&&
-    original.every(g=>g.presence==="present"&&(g.condition==="needs_repair"||g.condition==="working"&&!g.note))&&
+    original.every(g=>!g.presence&&!g.condition||g.presence==="present"&&(g.condition==="needs_repair"||g.condition==="working"&&!g.note))&&
     new Set(original.map(g=>g.condition)).size===original.length;
   const working=original.find(g=>g.condition==="working"),repair=original.find(g=>g.condition==="needs_repair");
-  const split=form.value?.split??{working:String(working?.quantity??0),repair:String(repair?.quantity??0),fault:repair?.note??""};
+  const split=form.value?.split??{working:String(working?.quantity??(repair?0:"")),repair:String(repair?.quantity??(working?0:"")),fault:repair?.note??""};
   const setSplit=(change:Partial<Split>)=>form.set({groups:original,base:form.value?.base??row.revision,split:{...split,...change}});
   const splitGroups:Draft[]=[
     {quantity:Number(split.working),condition:"working",presence:"present",note:""},
@@ -400,9 +396,10 @@ function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSel
   const state = saver.busy ? "saving" : "idle";
   const total = groups.reduce((sum, group) => sum + group.quantity, 0);
   const over = total > item.quantity;
-  const invalidSplit=simple&&(!/^\d+$/.test(split.working)||!/^\d+$/.test(split.repair)||
+  const invalidSplit=simple&&(!/^\d*$/.test(split.working)||!/^\d*$/.test(split.repair)||
     (Number(split.repair)===0&&!!split.fault.trim()));
-  const incomplete=simple&&(invalidSplit||total!==item.quantity);
+  const unanswered=!simple&&!answered(groups);
+  const incomplete=simple?invalidSplit||total!==item.quantity:unanswered;
   const advance=!!focus?.next&&!isGroup&&!overtaken&&!row.current;
   // Warnings only: a result that disagrees with the checkouts can still be saved.
   const presentTotal = groups.filter((group) => group.presence === "present").reduce((sum, group) => sum + group.quantity, 0);
@@ -415,10 +412,7 @@ function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSel
     setGroups(
       groups.map((group, i) => {
         if (i !== index) return group;
-        const next = { ...group, ...change };
-        // A missing unit cannot have been tested: keep the two facts consistent as the choice is made.
-        if (next.presence === "missing") next.condition = "not_tested";
-        return next;
+        return choose(group, change);
       }),
     );
 
@@ -459,7 +453,7 @@ function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSel
         <span className="tag">{item.tag}</span>
         <div className="inspect-name">
           <strong>{item.name}</strong>
-          <span className="muted">{[isGroup ? `${item.quantity} units` : null, item.model, item.location].filter(Boolean).join(", ")}</span>
+          <span className="muted">{[isGroup ? `${item.quantity} units` : null, item.model, locationLabel(item)].filter(Boolean).join(", ")}</span>
         </div>
         {editable && (
           <button type="button" className={row.current ? "button small" : "button primary small"} onClick={()=>{
@@ -516,11 +510,13 @@ function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSel
       {assess&&row.current&&!row.departed&&inspection&&!open&&<button type="button" className="af-text" id={"assessment-"+item.id} onClick={assess}>Assessment and evidence</button>}
       {editable && row.current && row.current.groups.some((entry) => entry.condition !== "working" || entry.presence !== "present") && !open && (
         <p>
-          <Link href={shell.hosted ? `/inventory/${item.id}?lab=${labId}` : `/inventory/${item.id}?tab=work`}>Report an issue or create work for {item.tag}</Link>
+          <Link href={shell.hosted && intake ? `/maintenance?lab=${labId}&item=${item.id}&issue=1` : shell.hosted ? `/inventory/${item.id}?lab=${labId}` : `/inventory/${item.id}?tab=work`}>Report an issue or create work for {item.tag}</Link>
         </p>
       )}
       {open && (
         <form onSubmit={save} onReset={event=>{event.preventDefault();if(saver.canDiscard)close();}} className={focus?"af-observations":"stack inset"} id={`${id}-form`} noValidate>
+          {!row.current&&row.previous&&<div><button type="button" className={focus?"af-text":"button small"}
+            onClick={()=>form.set({groups:last(),base:form.value?.base??row.revision})}>Same as last time</button></div>}
           {simple?<div className="af-stack">
             <label className="ws-field">Working<input type="number" min={0} max={item.quantity} value={split.working} onChange={e=>setSplit({working:e.target.value})}/></label>
             <label className="ws-field">Needs repair<input type="number" min={0} max={item.quantity} value={split.repair} onChange={e=>setSplit({repair:e.target.value})}/></label>
@@ -585,7 +581,7 @@ function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSel
               <button
                 type="button"
                 className="button small start"
-                onClick={() => setGroups([...groups, { quantity: Math.max(1, item.quantity - total), presence: "present", condition: "not_working", note: "" }])}
+                onClick={() => setGroups([...groups, blankGroup(Math.max(1, item.quantity - total))])}
                 disabled={total >= item.quantity || groups.length >= 20}
               >
                 <Icon name="plus" size={16} /> Add a group in a different condition
@@ -611,6 +607,7 @@ function InspectRow({ labId, row, inspection, weekKey, editable, selected, onSel
             </p>
           )}
           {saver.problem}
+          {unanswered&&<p className="hint" role="status">Choose where it is and how it is working, then save.</p>}
           <div className="actions">
             <button type="submit" className="button primary" disabled={state === "saving" || over || incomplete}>
               {state === "saving" ? "Saving…" : overtaken ? "Replace with my result" : simple?"Save "+item.quantity+(item.quantity===1?" result":" results"):advance?"Save and check next":"Save result"}

@@ -1,5 +1,6 @@
 import { labIn, type LabScope } from "../sites/labs";
 import { sql, type SQL } from "drizzle-orm";
+import type { HandoutState } from "@/lib/domain/condition";
 import { todayIn } from "@/lib/domain/weeks";
 import type { Actor } from "../auth";
 import { rows, type Tx } from "../db";
@@ -43,6 +44,8 @@ export type Checkout = {
 };
 
 export type CheckoutRequest = {
+  /** Only for people who hand out, on an open request: what is known about the units. Never sent to the borrower. */
+  handout?: HandoutState;
   id: string;
   ref: string;
   itemId: string;

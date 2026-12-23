@@ -18,6 +18,7 @@ On Linux and Docker there is no window: `packaging/local/assetflow` starts the s
 - Starts the engine as a child process and shows `ui/starting.html` until the engine prints `READY`.
 - The main window loads the engine's address and stays on it. Every request that is not to this computer (`127.0.0.1`) or one of the program's own files is cancelled before it leaves, and the browser engine's own background network features are switched off.
 - Closing the window writes `stop` to the engine and waits for it to finish, so the database is always shut down properly.
+- `previous.mjs`: after a new installation, finds records put away by an earlier uninstall, or a backup in Documents, and asks whether to use them. It only moves folders and never deletes them.
 - File menu: back up, test or restore a backup, unlock a Drive backup, backup history and schedule, open the backups and records folders. Restoring always tests the backup first and asks for the workspace's name (`ui/recovery.html`).
 
 ## The engine (`engine/`)
@@ -35,6 +36,7 @@ On Linux and Docker there is no window: `packaging/local/assetflow` starts the s
 | `recovery.ts` | Opens a backup in a separate, temporary workspace to test it, and replaces the records only with the receipt of a passed test, after a safety copy. |
 | `auto-backup.ts` | The scheduled backups and Drive uploads. `backup-schedule.ts` works out the days, `backup-state.ts` and `backup-journal.ts` record every copy, `retention.ts` removes old ones. |
 | `readiness.ts` | "Started" is not "working": the application must answer a real question before the window opens. |
+| `service-log.ts` | For a Windows service, which has no window: keeps what the program reports in `host.log`, and one earlier file when that is full. |
 | `edition.ts` | What this edition does where another edition would do more. In Community: nothing extra. |
 
 `npm run build:engine` bundles the engine into `engine-dist/cli.mjs`, which is what the installed program runs.

@@ -1,4 +1,5 @@
 import { listCheckouts, listRequests } from "@/lib/server/movements/checkouts";
+import { handoutStates } from "@/lib/server/movements/reservations";
 import { route } from "@/lib/server/http";
 import { requireAnywhere } from "@/lib/server/principal";
 
@@ -27,6 +28,9 @@ export async function GET(request: Request) {
     const more = found.length > PAGE;
     const checkouts = more ? found.slice(0, PAGE) : found;
     const theirs = none(handout) ? [] : await listRequests(db, actor, { ...scope, labs: handout });
+    const waiting = theirs.filter((request) => ["pending", "reserved", "partly_fulfilled"].includes(request.status));
+    const states = await handoutStates(db, waiting.map((request) => request.itemId));
+    for (const request of waiting) request.handout = states.get(request.itemId);
     const own = none(ask) || handout === "all" ? [] : await listRequests(db, actor, { ...scope, labs: ask, requesterId: actor.id });
     const personal=principal.kind==="account" && !none(ask)
       ? (await listCheckouts(db,actor,{...scope,labs:ask,recipientUserId:actor.id}))

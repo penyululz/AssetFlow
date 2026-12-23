@@ -9,7 +9,7 @@ for f in runtime/node/node runtime/pgsql/bin/{postgres,initdb,pg_ctl,pg_dump,pg_
 done
 install -m 0755 packaging/local/assetflow "$stage/assetflow"
 version=$(cat "$stage/VERSION")
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 if [[ ${1:-} == --package ]]; then
   deb="$work/community"
   install -d "$deb/DEBIAN" "$deb/usr/lib/assetflow" "$deb/usr/bin"

@@ -58,6 +58,30 @@ export async function runSaveTemplate(tx: Tx, actor: Actor, input: TemplateInput
   return { template: { id: created.id, name: input.name, labId: input.labId, version: created.version, items } };
 }
 
+// ---- checklist.retire -------------------------------------------------------
+
+export type RetireInput = { id: string; expectedVersion: number };
+
+export function parseRetire(payload: unknown): RetireInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  if (!isUuid(source.id) || !Number.isInteger(source.expectedVersion)) throw validation([{ path: "id", message: "Reload the checklists and try again." }]);
+  return { id: source.id, expectedVersion: source.expectedVersion as number };
+}
+
+/**
+ * Stops using a checklist without putting another in its place. The version is switched off, never deleted, so weeks
+ * that answered it and their reports keep it. A site then uses the shared checklist, or has none.
+ */
+export async function runRetireTemplate(tx: Tx, actor: Actor, input: RetireInput) {
+  await tx.execute(sql`select pg_advisory_xact_lock(3004)`);
+  const retired = rows<{ name: string; labId: string | null }>(
+    await tx.execute(sql`update checklist_templates set active = false where id = ${input.id} and version = ${input.expectedVersion} and active returning name, lab_id as "labId"`),
+  )[0];
+  if (!retired) throw conflict("VERSION_CONFLICT", "This checklist has changed or is already retired. Reload and look again.");
+  await audit(tx, actor, "checklist.retire", "checklist", input.id, retired.labId, { name: retired.name, version: input.expectedVersion });
+  return { retired: { id: input.id, name: retired.name, labId: retired.labId } };
+}
+
 // ---- inspection.answer ------------------------------------------------------
 
 export type AnswerInput = { inspectionId: string; templateId: string; itemKey: string; expectedVersion: number; result: "pass" | "fail" | "na"; note: string | null };

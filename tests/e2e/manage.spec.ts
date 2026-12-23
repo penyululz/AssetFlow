@@ -17,13 +17,13 @@ const row = (page: Page, text: string) => page.getByTestId("inventory").locator(
 test("Undo after adding removes the item and keeps its tag reserved", async ({ page, playwright, baseURL }) => {
   const { lab } = await setup(playwright, baseURL!);
   await page.goto("/");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   // The form remembers the last kind used, and other tests share this workspace.
   await page.getByRole("radio", { name: /Equipment/ }).check();
   const name = unique("Undo Me");
   await page.getByLabel("Item name").fill(name);
   await fillRequired(page, "Room 1", undefined, lab.id);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-001`);
 
   await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -36,14 +36,14 @@ test("Undo after adding removes the item and keeps its tag reserved", async ({ p
   await page.getByRole("button", { name: "Add another item" }).click();
   await page.getByLabel("Item name").fill(name);
   await fillRequired(page, "Room 1", undefined, lab.id);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-E-002`);
 });
 
 test("Save & add another keeps shared details, clears identifiers and counts; a repeated serial is flagged before saving", async ({ page, playwright, baseURL }) => {
   const { lab } = await setup(playwright, baseURL!);
   await page.goto("/");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   // The form remembers the last kind used, and other tests share this workspace.
   await page.getByRole("radio", { name: /Equipment/ }).check();
   const name = unique("Lab PC");
@@ -68,7 +68,7 @@ test("Save & add another keeps shared details, clears identifiers and counts; a 
   await expect(page.getByRole("status").filter({ hasText: `Already used by ${name}` })).toBeVisible();
   await page.getByLabel("Serial number").fill(`${serial}-B`);
   await expect(page.getByRole("status").filter({ hasText: `Already used by ${name}` })).toHaveCount(0);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-PC-002`);
   await expect(page.getByText("2 added this session")).toBeVisible();
 });
@@ -126,6 +126,7 @@ test("archive is undone from the toast; archived items can be shown and restored
 
   await row(page, gone).getByRole("button", { name: /^Archive/ }).click();
   await expect(row(page, gone)).toHaveCount(0);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByLabel("Show archived").check();
   await expect(page).toHaveURL(/archived=1/);
   await expect(row(page, gone)).toContainText("Archived");
@@ -198,6 +199,8 @@ test("accessibility: Labs, the item page and the Edit panel have no WCAG 2.2 AA 
   const created = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Axe PC"), tracking: "individual", specs: { ram: "16 GB" } });
   await local.dispose();
   const scan = async (label: string) => {
+    // A dialog fades in. Its colours are only right once it has settled.
+    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${label}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.html ?? ""}`)).toEqual([]);
   };

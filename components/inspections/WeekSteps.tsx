@@ -400,12 +400,12 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
   const id = `check-${item.key}`;
   const change = (next: Partial<AnswerDraft>) => form.set({ result, note, base: form.dirty ? form.value.base : version, ...next });
 
-  async function save(next = result, text = note) {
-    if (!next || saver.busy) return;
+  async function save() {
+    if (!result || saver.busy) return;
     // What is being submitted. Anything typed while the save is on its way makes a newer draft, which is kept.
     const submitted = form.raw();
     // Opening the week (if it is not open yet) happens inside the same attempt, so a second click cannot start another.
-    const outcome = await saver.save("inspection.answer", async () => ({ inspectionId: await ensureInspection(), templateId, itemKey: item.key, expectedVersion: version, result: next, note: text }));
+    const outcome = await saver.save("inspection.answer", async () => ({ inspectionId: await ensureInspection(), templateId, itemKey: item.key, expectedVersion: version, result, note }));
     if (outcome.ok) {
       // Reload first, then drop the draft, so the saved answer is on screen the whole time.
       await onSaved();
@@ -454,10 +454,8 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
                 name={id}
                 value={value} checked={result === value}
                 onChange={() => {
-                  const nextNote=shell.hosted&&result!==value?"":note;
-                  change({ result: value, note: nextNote });
-                  // A pass needs nothing else, so it is saved at once. Fail and Not applicable wait for the note.
-                  if (value === "pass"&&!overtaken) void save("pass",nextNote);
+                  // A choice is never a save: every answer, a pass included, waits for Save answer.
+                  change({ result: value, note: shell.hosted&&result!==value?"":note });
                 }}
               />
               <span>{RESULT_LABEL[value]}</span>
@@ -483,7 +481,7 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
         )}
         {saver.problem}
         <p className="save-state" data-state={saver.error ? "failed" : dirty ? "unsaved" : item.result ? "saved" : undefined} aria-live="polite">
-          {saver.busy ? "Saving…" : dirty ? "Not saved yet" : item.result && item.checkedBy && item.checkedAt ? `Saved. ${item.checkedBy}, ${formatDateTime(item.checkedAt)}` : "Not answered"}
+          {saver.busy ? "Saving…" : dirty ? "Not saved yet. Choose Save answer." : item.result && item.checkedBy && item.checkedAt ? `Saved. ${item.checkedBy}, ${formatDateTime(item.checkedAt)}` : "Not answered"}
         </p>
         {editable && (dirty || result === "fail" || result === "na") && (
           <div className="actions">
@@ -504,7 +502,7 @@ function CheckRow({ item, templateId, draftKey, editable, ensureInspection, onSa
             )}
           </div>
         )}
-        {/* A pass saves itself, but the form still has a real submit control for keyboards and assistive technology. */}
+        {/* Unanswered, there is nothing to save yet, but the form still has a real submit control for keyboards and assistive technology. */}
         {editable && !dirty && result !== "fail" && result !== "na" && (
           <button type="submit" className="visually-hidden" tabIndex={-1} aria-hidden="true">
             Save answer

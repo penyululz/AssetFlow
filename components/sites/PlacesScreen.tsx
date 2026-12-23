@@ -122,6 +122,16 @@ export function PlacesScreen({ home }: {home?:SiteOptions} = {}) {
       .then((result) => setTypes(result.options))
       .catch(() => undefined);
   }, []);
+  // Arriving from a first step opens the form straight away.
+  const first = home?.site?.id;
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!first || !url.searchParams.has("new")) return;
+    url.searchParams.delete("new");
+    window.history.replaceState(window.history.state, "", url);
+    openKept.set({ kind: "new", labId: first });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, [first]);
   // The items in a place and in every place inside it: what a label run for the place holds.
   const here = (place: Place): number => place.itemCount + (places ?? []).filter((other) => other.parentId === place.id && !other.archived).reduce((sum, child) => sum + here(child), 0);
   const done = (message: string) => {

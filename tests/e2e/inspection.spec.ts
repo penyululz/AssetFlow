@@ -21,7 +21,7 @@ test("scenario J in the browser: 25 workstations recorded as 19 + 2 + 3 + 1, and
 
   await page.goto("/");
   // Every site has its own weekly report on Home, and other tests have made sites, so this one's link is chosen by its code.
-  await page.getByRole("link", { name: new RegExp(`weekly report for ${lab.code}$`) }).click();
+  await page.getByRole("link", { name: new RegExp(`inspection for ${lab.code}$`) }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Weekly inspection" })).toBeVisible();
   await expect(page.getByTestId("progress")).toContainText("0 of 2 items checked (0 of 26 units)");
 
@@ -121,6 +121,8 @@ test("an item with units out starts with an On loan group, and recording them as
   const first = row.getByRole("group", { name: "Group 1", exact: true });
   const second = row.getByRole("group", { name: "Group 2", exact: true });
   await expect(first.getByLabel("How many units")).toHaveValue("4");
+  await expect(first.getByRole("radio", { checked: true })).toHaveCount(0);
+  await first.getByRole("radio", { name: "Working", exact: true }).check();
   await expect(first.getByRole("radio", { name: "Present", exact: true })).toBeChecked();
   await expect(second.getByLabel("How many units")).toHaveValue("2");
   await expect(second.getByRole("radio", { name: "On loan", exact: true })).toBeChecked();
@@ -158,7 +160,7 @@ test("a single asset that is checked out and recorded as present shows the warni
   await expect(row.getByRole("button", { name: "Save result" })).toBeEnabled();
 });
 
-test("an item with an earlier result and a new checkout starts from that result with the units out On loan", async ({ page, playwright, baseURL }) => {
+test("an item with an earlier result and a new checkout starts unanswered, and can copy that result with the units out On loan", async ({ page, playwright, baseURL }) => {
   const local = await api(playwright.request, baseURL!);
   const lab = await createLab(local);
   const group = await mutate<Item>(local, "item.create", { labId: lab.id, kind: "equipment", name: unique("Lent Tablet"), tracking: "group", quantity: 6 });
@@ -177,6 +179,8 @@ test("an item with an earlier result and a new checkout starts from that result 
   const first = row.getByRole("group", { name: "Group 1", exact: true });
   const second = row.getByRole("group", { name: "Group 2", exact: true });
   await expect(first.getByLabel("How many units")).toHaveValue("4");
+  await expect(first.getByRole("radio", { checked: true })).toHaveCount(0);
+  await row.getByRole("button", { name: "Same as last time" }).click();
   await expect(first.getByRole("radio", { name: "Present", exact: true })).toBeChecked();
   await expect(first.getByRole("radio", { name: "Working", exact: true })).toBeChecked();
   await expect(second.getByLabel("How many units")).toHaveValue("2");

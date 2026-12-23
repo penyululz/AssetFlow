@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, definitelyRejected, newRequestId, post, read, write } from "@/lib/client/api";
+import { ApiError, definitelyRejected, missedRefresh, newRequestId, post, read, write } from "@/lib/client/api";
 import { Button, LoadFailed, Problem } from "../ui/WorkspaceUI";
 
 // Keep protected data in the mounted session only. Never show results from an earlier selection.
@@ -14,7 +14,9 @@ export function useWorkspaceData<T>(url:string) {
       const data = await read<T>(url,{background});
       if (generation.current===id) set({url,data});
     } catch (error) {
-      if (generation.current===id) set({url,error:error instanceof ApiError ? error.message : "Reconnect and try again."});
+      if (generation.current!==id) return;
+      const failed={url,error:error instanceof ApiError ? error.message : "Reconnect and try again."};
+      set(now=>background && now?.data!==undefined && now.url===url && missedRefresh(error) ? now : failed);
     }
   },[url]);
   useEffect(()=>{
@@ -27,7 +29,9 @@ export function useWorkspaceData<T>(url:string) {
     <p role="status">Loading…</p>};
 }
 
-type Attempt<T> = {action:string;payload:unknown;id:string;onSaved:(result:T)=>void};
+/** Return the refresh, and the buttons stay busy until the page shows what was saved. */
+type Saved<T> = (result:T)=>void|Promise<unknown>;
+type Attempt<T> = {action:string;payload:unknown;id:string;onSaved:Saved<T>};
 
 // Retry the exact reviewed request after a lost response or expired password confirmation.
 export function useWorkspaceWrite<T=Record<string,unknown>>(onConflict?:()=>void) {
@@ -51,7 +55,8 @@ export function useWorkspaceWrite<T=Record<string,unknown>>(onConflict?:()=>void
       }
       const result=await write<T>(request.action,request.payload,request.id);
       hold(undefined);
-      request.onSaved(result);
+      // The save is done. A refresh that fails reports itself.
+      await Promise.resolve(request.onSaved(result)).catch(()=>{});
     } catch(error) {
       if(error instanceof ApiError&&error.code==="VERSION_CONFLICT"&&onConflict)onConflict();
       const needsPassword=error instanceof ApiError && ["REAUTH_REQUIRED","REAUTH_FAILED"].includes(error.code);
@@ -61,7 +66,7 @@ export function useWorkspaceWrite<T=Record<string,unknown>>(onConflict?:()=>void
     } finally { active.current=false; setBusy(false); }
   }
   return {
-    save:(action:string,payload:unknown,onSaved:(result:T)=>void)=>{if(!held) void send({action,payload,id:newRequestId(),onSaved});},
+    save:(action:string,payload:unknown,onSaved:Saved<T>)=>{if(!held) void send({action,payload,id:newRequestId(),onSaved});},
     busy:busy || !!held,
     clearMessage:()=>{if(!held&&!busy)report("");},
     feedback:<>

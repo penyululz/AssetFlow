@@ -10,7 +10,8 @@
  * (and to the linked Google Drive, if there is one; the engine does that, not this window).
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from "electron";
-import { extraMenu, chooseWorkspace, openUtility } from "./edition.mjs";
+import { extraMenu, openFromPage, chooseWorkspace, openUtility } from "./edition.mjs";
+import { askAboutPrevious } from "./previous.mjs";
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -178,6 +179,7 @@ function restrictNavigation(window) {
   });
   window.webContents.on("did-create-window", restrictNavigation);
   window.webContents.setWindowOpenHandler(({ url }) => {
+    if (window === main && openFromPage(url, { development, install, origin })) return { action: "deny" };
     if (stay(url)) return { action: "allow" };
     // The one exception: Google's sign-in page, when linking Google Drive under Settings. It opens in the
     // computer's own browser, never in this window, so this window's network lock stays as it is.
@@ -417,12 +419,12 @@ function setMenu() {
           { type: "separator" },
           { label: "Backup history and schedule…", enabled: !!origin && !maintenance, click: () => void main.loadURL(new URL("/settings?backups=history#settings-google",origin).href) },
           { label: "Open the backups folder", click: () => (mkdirSync(backupsFolder(), { recursive: true }), void shell.openPath(backupsFolder())) },
-          ...extraMenu({ development, install }),
           { label: "Open the records folder", click: () => void shell.openPath(dataDir) },
           { type: "separator" },
           { label: "Close AssetFlow", accelerator: "Alt+F4", click: () => void quit() },
         ],
       },
+      ...extraMenu({ development, install }),
       { label: "View", submenu: [{ role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
       { label: "Help", submenu: [{ label: `AssetFlow ${app.getVersion()}`, enabled: false }, { label: "Works offline. Only a linked Google Drive receives backups.", enabled: false }] },
     ]),
@@ -487,8 +489,12 @@ if (openUtility(install)) {
       }
       respond({ responseHeaders: headers });
     });
+    let earlierBackup = null;
     try {
       if(!await chooseWorkspace({ development, install, dataDir }))return quit();
+      // A packaged program with its own folder only: never a test or development workspace.
+      if (!development && !process.env.AM_DATA_DIR) earlierBackup = await askAboutPrevious({ dialog, install, dataDir, backups: backupsFolder() });
+      if (earlierBackup === "cancel") return quit();
       setMenu();
       showSplash();
       origin = await startEngine(status);
@@ -499,6 +505,7 @@ if (openUtility(install)) {
     if (!quitting) {
       setMenu();
       showMain();
+      if (earlierBackup) void maintain(() => restoreBackup(earlierBackup));
     }
   });
 }

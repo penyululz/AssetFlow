@@ -38,7 +38,7 @@ test("every standalone page is ready for a customer", async ({ page, playwright,
     await page.getByRole("tab", { name: tab, exact: true }).click();
     await looking.look("asset-" + tab.toLowerCase().replace(/\W+/g, "-"));
   }
-  for (const [name, button] of [["menu", "All tools"], ["help", "Help centre"], ["search", "Search assets or screens"], ["add", "Add item"]] as const) {
+  for (const [name, button] of [["menu", "All tools"], ["help", "Help centre"], ["search", "Search assets or screens"], ["add", "Add asset"]] as const) {
     await page.goto("/");
     looking.at(name);
     await page.getByRole("button", { name: button }).first().click();

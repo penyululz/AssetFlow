@@ -13,6 +13,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { format } from "node:util";
 import { secretStore } from "./platform";
 import { restrictFolder, verifyAllRestricted, verifyRestricted } from "./acl";
 import { maintenanceLock } from "./backup";
@@ -20,6 +21,7 @@ import { DEFAULT_PORTS, paths, programs, readSettings, requireRealFolder, writeS
 import { APP_ROLE, databaseUrl, ensureRoles, initCluster, prepareDatabase, startServer, stopServer } from "./database";
 import { recoverInterruptedRestore } from "./recovery";
 import { createSecrets, loadAppSecrets, loadSecrets } from "./secrets";
+import { serviceLog } from "./service-log";
 
 export type InitOptions = {
   ports?: Partial<Settings["ports"]>;
@@ -107,15 +109,17 @@ export function runApp(config: Settings, host: Record<string, string> = {}): Chi
   if (keys.length > 1) throw new Error("Cannot set both DATABASE_URL and DATABASE_URL_FILE.");
   for (const key of keys) delete env[key];
   const connection = appConnection(databaseUrl(APP_ROLE, appPassword, config), !!host.AM_HOST_CONFIG, paths().configDir);
+  const service = process.env.AF_SERVICE_STDIN === "1";
   try {
     const child = spawn(run.node, args, {
       cwd: run.app,
       // The engine owns stdin, including private control requests.
-      stdio: ["ignore", process.env.AF_SERVICE_STDIN==="1" ? "ignore" : "inherit", "inherit"],
+      stdio: ["ignore", service ? "ignore" : "inherit", service ? "pipe" : "inherit"],
       windowsHide: true,
       env: { ...env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", ...connection.env,
         LR3_FILES_DIR: paths().files, PORT: host.PORT ?? String(config.ports.app), HOSTNAME: "127.0.0.1" },
     });
+    child.stderr?.on("data", serviceLog(paths().logs));
     child.once("close", () => {
       try { connection.dispose(); }
       catch { console.error("Could not remove the private application connection file."); }
@@ -129,7 +133,10 @@ export function runApp(config: Settings, host: Record<string, string> = {}): Chi
 
 import { runExtraCommand } from "./edition";
 async function main(command: string | undefined) {
-  if (process.env.AF_SERVICE_STDIN==="1") console.log=console.error;
+  if (process.env.AF_SERVICE_STDIN==="1") {
+    const log = serviceLog(paths().logs);
+    console.log = console.error = (...words: unknown[]) => log(`[${new Date().toISOString()}] ${format(...words)}\n`);
+  }
   if (command === "standalone" || command?.startsWith("standalone-")) {
     delete process.env.AM_CONFIG_DIR;
     delete process.env.AM_HOST_FILES;

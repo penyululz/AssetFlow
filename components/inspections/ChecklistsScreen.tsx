@@ -6,7 +6,8 @@ import { saveFailureText, useKept, useSaver, useSaveSettled } from "@/lib/client
 import type { ChecklistItem } from "@/lib/client/types";
 import { useManagement } from "../shell/AppShell";
 import {FlowRow,ModuleIndex} from "../ui/FlowUI";
-import {Button} from "../ui/WorkspaceUI";
+import {Button,Confirm} from "../ui/WorkspaceUI";
+import {useWorkspaceWrite} from "../shell/WorkspaceData";
 import { Icon } from "../ui/Icon";
 
 type Template = { id: string; name: string; labId: string | null; lab: string | null; version: number; items: ChecklistItem[] };
@@ -118,6 +119,10 @@ export function ChecklistsScreen({home,close}:{home?:SiteOptions;close?:()=>void
                   <Icon name="pencil" size={16} /> Edit as a new version
                 </button>
               </div>
+              <RetireChecklist template={template} shared={templates.some((entry) => !entry.labId)} onRetired={() => {
+                shell.toast({ message: `${template.name} is retired. Answered weeks keep it.` });
+                void load();
+              }} />
               <p className="muted">{template.lab ? `Used by ${template.lab}` : "Used by every site that has no checklist of its own"}</p>
               <ol className="bullets numbered">
                 {template.items.map((item) => (
@@ -130,6 +135,21 @@ export function ChecklistsScreen({home,close}:{home?:SiteOptions;close?:()=>void
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Stops using a checklist without replacing it. Nothing already answered is changed. */
+function RetireChecklist({ template, shared, onRetired }: { template: Template; shared: boolean; onRetired: () => void }) {
+  const { save, busy, feedback } = useWorkspaceWrite();
+  return (
+    <div>
+      <Confirm title="Retire checklist" disabled={busy} accept={() => save("checklist.retire", { id: template.id, expectedVersion: template.version }, onRetired)}>
+        <p>
+          Stop using {template.name}? {template.lab && shared ? `${template.lab} will use the shared checklist instead.` : `${template.lab ?? "Sites without their own checklist"} will have no checklist to answer in the weekly inspection until you add one.`} Weeks already answered keep their answers.
+        </p>
+      </Confirm>
+      {feedback}
     </div>
   );
 }
@@ -206,6 +226,7 @@ function TemplateForm({ templates, labs, labId, from, onCancel, onSaved }: { tem
             </li>
           ))}
         </ul>
+        {lines.length === 1 && <p className="hint">A checklist needs at least one check.{from ? " To stop using this checklist, open All templates and choose Retire checklist." : ""}</p>}
         <button type="button" className="button small start" onClick={() => setLines([...lines, { text: "", required: true }])} disabled={lines.length >= 100}>
           <Icon name="plus" size={16} /> Add a check
         </button>

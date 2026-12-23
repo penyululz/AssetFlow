@@ -86,7 +86,10 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
         <header className="page-head">
           <div>
             <h1>Loans</h1>
-            <p className="muted">Equipment and tools handed out, and requests for them. To hand something out, use the item&apos;s Custody tab.</p>
+            <p className="muted">Who has borrowed what.</p>
+          </div>
+          <div className="actions">
+            <Link className="button" href="/inventory?bucket=available">Choose something to lend</Link>
           </div>
         </header>
       )}
@@ -123,7 +126,7 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
 
       <section className="stack" aria-labelledby="out-title">
         <div className="section-head">
-          <h2 id="out-title">{item ? "Custody" : "Out now"}</h2>
+          <h2 id="out-title">{item ? "Loans" : "Out now"}</h2>
           {item && canWrite && canHandOut && !open && (
             <button type="button" className="button primary small" onClick={() => setOpen({ kind: "handout" })} disabled={free < 1}>
               <Icon name="handout" size={16} /> Hand out
@@ -224,8 +227,8 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
                         <button type="button" className="button small primary" onClick={() => setOpen({ kind: "return", id: entry.id })} aria-label={`Record return of ${entry.ref}`}>
                           Record return
                         </button>
-                        <button type="button" className="button small quiet" onClick={() => setOpen({ kind: "recover", id: entry.id })} aria-label={`It cannot be returned normally: ${entry.ref}`}>
-                          It cannot be returned normally
+                        <button type="button" className="button small quiet" onClick={() => setOpen({ kind: "recover", id: entry.id })} aria-label={`Lost or damaged: ${entry.ref}`}>
+                          Lost or damaged
                         </button>
                       </div>
                     )
@@ -667,8 +670,8 @@ export type PersonalLoan=Pick<Checkout,"id"|"version"|"itemName"|"tag"|"ref"|"qu
   "included"|"checkedOutBy"|"checkedOutAt"|"acceptance"|"acceptanceAt"|"acceptanceNote"|"status">;
 type Refresh={reload:()=>Promise<void>};
 
-export function ReservedHandover({request:r,reload}:Refresh & {request:CheckoutRequest}){
-  const {save,feedback,busy}=useWorkspaceWrite();
+export function ReservedHandover({request:r,reload,handed}:Refresh & {request:CheckoutRequest;handed:(loan:Checkout)=>void}){
+  const {save,feedback,busy}=useWorkspaceWrite<{checkout:Checkout}>();
   const [qty,set]=useState(String(r.outstanding));
   const [reason,describe]=useState("");
   const [included,pack]=useState("");
@@ -676,7 +679,13 @@ export function ReservedHandover({request:r,reload}:Refresh & {request:CheckoutR
   const quantity=Number(qty);
   if(!r.reservedFrom || !r.reservedUntil) return null;
   if(todayIn()<r.reservedFrom || todayIn()>r.reservedUntil)
-    return <p>Hand out only within the reserved dates.</p>;
+    return <p>{todayIn()<r.reservedFrom?"You can hand this out from "+formatDate(r.reservedFrom)+".":
+      "The reserved dates have passed. Change the dates before handing this out."}</p>;
+  const known=r.handout;
+  const verdict=known?checkoutCapacity({...known,requested:Number.isInteger(quantity)&&quantity>0?quantity:1}):null;
+  const stopped=known?.stopped?"This item is out of service. Record its return to service in Maintenance before lending it.":
+    verdict?.verdict==="refused"?verdict.why:"";
+  const doubtful=!stopped&&verdict?.verdict==="reason_needed";
   return <div className="af-wizard af-handover">
     <div className="af-meter"><strong>Hand out equipment</strong><span>Step 1 of 3</span>
       <div><i data-done="true"/><i/><i/></div>
@@ -689,12 +698,16 @@ export function ReservedHandover({request:r,reload}:Refresh & {request:CheckoutR
       <Field label="Included" value={included} maxLength={500} placeholder="Equipment and accessories" onChange={e=>pack(e.target.value)}/>
       <Field label="Due date" value={dueDate} type="date" min={todayIn()} max={r.reservedUntil} onChange={e=>setDue(e.target.value)}/>
       <Field type="number" label="Units to hand out" value={qty} min={1} max={r.outstanding} onChange={e=>set(e.target.value)}/>
-      <Field label="Reason if condition is doubtful" maxLength={500} value={reason} onChange={e=>describe(e.target.value)}/>
+      {stopped?<div className="af-advice af-caution" role="alert"><Glyph name="warning"/><span><strong>This cannot go out</strong>{stopped}</span></div>:
+       doubtful?<><div className="af-advice af-caution" role="status"><Glyph name="warning"/><span><strong>Condition doubtful</strong>{verdict.why} Say why it is going out.</span></div>
+        <Field label="Why is it going out in this condition?" required maxLength={500} value={reason} onChange={e=>describe(e.target.value)}/></>:
+       verdict&&reachesUnestablished(verdict,quantity)&&<div className="af-advice af-caution" role="status"><Glyph name="warning"/>
+        <span><strong>Condition not established</strong>Look at it before it goes out. You can still hand it out.</span></div>}
       <div className="ws-row">
-      <Confirm title="Hand out" disabled={busy || !dueDate || dueDate<todayIn() || dueDate>r.reservedUntil || !Number.isInteger(quantity) || quantity<1 || quantity>r.outstanding}
+      <Confirm title="Hand out" disabled={busy || !!stopped || doubtful&&!reason.trim() || !dueDate || dueDate<todayIn() || dueDate>r.reservedUntil || !Number.isInteger(quantity) || quantity<1 || quantity>r.outstanding}
         accept={()=>save("checkout.create",{itemId:r.itemId,requestId:r.id,requestVersion:r.version,recipientKind:"user",
-          recipientUserId:r.requesterId,quantity,dueDate,included,purpose:r.purpose,conditionReason:reason},reload)}>
-        <p>Give {quantity} of {r.tag} to {r.requester}, due {dueDate}? They count as out immediately.</p>
+          recipientUserId:r.requesterId,quantity,dueDate,included,purpose:r.purpose,conditionReason:doubtful?reason:""},({checkout})=>{handed(checkout);void reload();})}>
+        <p>Give {quantity} of {r.tag} to {r.requester}, due {formatDate(dueDate)}? {quantity===1?"It counts":"They count"} as out immediately.</p>
         {included.trim()&&<p>Included · {included}</p>}
       </Confirm>
       <a className="ws-action" href={"/checkouts?lab="+r.labId}>Cancel</a>
@@ -704,6 +717,34 @@ export function ReservedHandover({request:r,reload}:Refresh & {request:CheckoutR
     <aside className="af-panel"><Glyph name="info"/><h2>Good to know</h2>
       <p>Confirm the tag, accessories and due date with the borrower. The reservation fixes the asset and recipient. The borrower confirms receipt after handout.</p>
       <a className="af-text" href={"/checkouts?lab="+r.labId+"&reservations=1"}>Review bookings</a>
+        <HelpLink/>
+      </aside>
+    </div>
+  </div>;
+}
+
+/** After a reserved handout: what was saved, who does what next, and the way on. */
+export function HandoutRecorded({loan:c,site,close,next}:{loan:Checkout;site:string;close:()=>void;next:()=>void}){
+  const root=useRef<HTMLDivElement>(null);
+  useEffect(()=>{root.current?.querySelector("h1")?.focus({preventScroll:true});window.scrollTo(0,0);},[]);
+  const waiting=c.acceptance==="pending";
+  return <div ref={root} className="af-wizard af-handover" data-testid="handed-out">
+    <FlowHeading kicker={"Loans  /  "+site} title="Handout recorded" subtitle={waiting?"Waiting for the borrower to confirm":"On loan"}/>
+    <div className="af-panels">
+      <section className="af-panel">
+        <span className="af-tile"><Glyph name="check"/></span>
+        <h2>{c.itemName} handed out</h2>
+        <dl>
+          <div><dt>Equipment</dt><dd>{c.tag}</dd></div>
+          <div><dt>Reference</dt><dd>{c.ref}</dd></div>
+          <div><dt>Quantity</dt><dd>{c.quantity}</dd></div>
+          <div><dt>Borrower</dt><dd>{c.recipient}</dd></div>
+          <div><dt>Return by</dt><dd>{c.dueDate?formatDate(c.dueDate):"No date recorded"}</dd></div>
+        </dl>
+        <div className="ws-row"><Button primary onClick={close}>Back to loans</Button><Button onClick={next}>Next handout</Button></div>
+      </section>
+      <aside className="af-panel"><Glyph name="clipboard"/><h2>What happens next</h2>
+        <p>{waiting?c.recipient+" signs in and confirms receipt under My loans. ":""}When it comes back, choose Scan a return in Loans.</p>
         <HelpLink/>
       </aside>
     </div>
@@ -766,7 +807,7 @@ export function HandoverReceipt({loan:c, user, close, reload}:Refresh & {loan:Pe
             <div><dt>Due</dt><dd>{due}</dd></div>
           </dl>
           <div className="ws-row">
-            <Button primary onClick={close}>My requests</Button>
+            <Button primary onClick={close}>My loans</Button>
             <Button onClick={()=>{close();requestAnimationFrame(()=>document.getElementById("handover-"+c.id)?.focus());}}>View receipt</Button>
           </div>
         </>:signing?<><h2>Acknowledge receipt</h2>

@@ -10,7 +10,7 @@ test("an item starts as not assessed; an assessment is recorded without defaults
   await local.dispose();
 
   await page.goto(`/inventory/${laptop.item.id}?tab=assess`);
-  await expect(page.getByTestId("assessment-latest")).toContainText("Not assessed yet");
+  await expect(page.getByTestId("assessment-latest")).toContainText("Not checked yet");
 
   await page.getByRole("button", { name: "Record an assessment" }).click();
   const form = page.getByTestId("assessment-form");
@@ -57,6 +57,6 @@ test("an item starts as not assessed; an assessment is recorded without defaults
   await expect(page.getByLabel("Needs Parts Replacement")).toBeChecked();
   await page.getByRole("button", { name: "Create work order" }).click();
   await expect(page.getByTestId("work-orders")).toContainText("Needs Parts Replacement");
-  await page.getByRole("tab", { name: "Assessments" }).click();
+  await page.getByRole("tab", { name: "Condition" }).click();
   await expect(page.getByTestId("assessments").locator("> li").first()).toContainText("Work raised from this assessment: WO-");
 });

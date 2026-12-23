@@ -18,7 +18,7 @@ test("the workspace and resources menu opens maintenance and the Maintenance pag
   const headings = page.locator('nav[aria-label="Main"] .af-group');
   // Background work is not in the menu; its page still opens from where work is started.
   await expect(page.locator('nav[aria-label="Main"] a[href="/jobs"]')).toHaveCount(0);
-  await expect(headings).toHaveText(["Workspace","Resources"]);
+  await expect(headings).toHaveText(["Daily work","Manage"]);
   await expect(page.locator('nav[aria-label="Main"] a[href="/maintenance"]')).toHaveText("Maintenance");
   await page.goto("/maintenance");
   await expect(page.getByRole("heading", { level: 1, name: "Maintenance" })).toBeVisible();

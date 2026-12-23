@@ -40,7 +40,7 @@ export function DriveUpload({data,copyId,busy,feedback,act,refresh}:Props){
         ["On this host",badge("Not saved")],["Google Drive","No new copy"],["Reason","Check space and storage access"],
         ["Last local backup",data.backups.lastLocalAt?date(data.backups.lastLocalAt):"None recorded"],
       ],<>{data.automatic&&<button className="button primary" type="button" disabled={busy}
-        onClick={()=>void act({action:"backupNow"},()=>say("Backup requested. Check history within a minute."))}>Try again</button>}{history}</>)}
+        onClick={()=>void act({action:"backupNow"})}>Try again</button>}{history}</>)}
     </BackupFrame>;
   if(!copy||copy.remoteRemoved||copy.state==="local")
     return <BackupFrame title={copyId&&!copy?"Backup no longer listed":"No current upload"}

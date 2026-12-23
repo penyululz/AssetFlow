@@ -158,7 +158,7 @@ export function AssessmentsPanel({ item, canWrite, onCreateWork, onChanged }: { 
         {list === null ? (
           <div className="skeleton" role="status" aria-busy="true" aria-label="Loading assessments" />
         ) : !latest ? (
-          <p className="muted" data-testid="assessment-latest">Not assessed yet, so its condition is not known. It is not assumed to be working.</p>
+          <p className="muted" data-testid="assessment-latest">Not checked yet, so its condition is not known. It is not assumed to be working.</p>
         ) : (
           <div data-testid="assessment-latest" className="stack">
             <p className="muted">
@@ -367,7 +367,7 @@ function AssessmentForm({ item, lists, latest, amending, onCancel, onSaved, onSt
       <p className="muted">
         <span className="tag small">{item.tag}</span> {item.name}
         {isGroup ? `, ${item.quantity} units` : ""}.{" "}
-        {latest ? `Last assessed ${formatDateTime(latest.assessedAt)} by ${latest.assessor}.` : "Not assessed before."} Leave anything you did not check empty; it shows as not recorded.
+        {latest ? `Last checked ${formatDateTime(latest.assessedAt)} by ${latest.assessor}.` : "Not checked before."} Leave anything you did not check empty; it shows as not recorded.
       </p>
       {amending && (
         <div className="field">

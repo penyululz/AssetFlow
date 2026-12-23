@@ -127,13 +127,14 @@ async function labScope(db: Tx, actor: Actor, labId?: string): Promise<SQL | nul
 }
 
 /** Without `limit` every matching issue is returned. Screens pass a limit and page with `after`. */
-export type IssueQuery = { labId?: string; itemId?: string; status?: "open" | "resolved"; asOf?: string; ids?: string[]; after?: string; limit?: number };
+export type IssueQuery = { labs?: LabScope; labId?: string; itemId?: string; status?: "open" | "resolved"; asOf?: string; ids?: string[]; after?: string; limit?: number };
 
 export async function listIssues(db: Tx, actor: Actor, query: IssueQuery): Promise<Issue[]> {
   const scope = await labScope(db, actor, query.labId);
   if (!scope) return [];
   const asOf = isDate(query.asOf) ? query.asOf : todayIn();
   const filters: SQL[] = [scope];
+  if (query.labs) filters.push(labIn(sql`i.lab_id`, query.labs));
   if (query.itemId) filters.push(sql`s.item_id = ${query.itemId}`);
   if (query.status) filters.push(sql`s.status = ${query.status}`);
   if (query.ids) filters.push(query.ids.length ? sql`s.id in ${uuids(query.ids)}` : sql`false`);
@@ -171,6 +172,11 @@ export async function listIssues(db: Tx, actor: Actor, query: IssueQuery): Promi
   }));
 }
 
+/** An issue as staff of a shared workspace see it: the problem, how much of it is left, and what was done about it. */
+export function hostedIssue({ id, ref, itemId, tag, itemName, labId, summary, issueTypes, affectedQuantity, resolvedQuantity, outstandingQuantity, status, firstIdentified, ageDays, version, events, cursor }: Issue) {
+  return { id, ref, itemId, tag, itemName, labId, summary, issueTypes, affectedQuantity, resolvedQuantity, outstandingQuantity, status, firstIdentified, ageDays, version, events, cursor };
+}
+
 export function hostedOrder(order: WorkOrder) {
   const { id, ref, itemId, tag, itemName, labId, title, priority, status, statusKey, owner, dueDate,
     downtimeSince, testPassed, requiresTest, version, completedAt } = order;
@@ -185,6 +191,7 @@ export type WorkOrderQuery = {
   labs?: LabScope;
   labId?: string;
   itemId?: string;
+  issueId?: string;
   ownerId?: string;
   /** Any of these priorities AND any of these statuses, on the SAME work order. */
   priorityIds?: string[];
@@ -203,6 +210,7 @@ export async function listWorkOrders(db: Tx, actor: Actor, query: WorkOrderQuery
   const filters: SQL[] = [scope];
   if (query.labs) filters.push(labIn(sql`i.lab_id`, query.labs));
   if (query.itemId) filters.push(sql`w.item_id = ${query.itemId}`);
+  if (query.issueId) filters.push(sql`w.issue_id = ${query.issueId}`);
   if (query.ownerId) filters.push(sql`w.owner_id = ${query.ownerId}`);
   if (query.priorityIds?.length) filters.push(sql`w.priority_id in ${uuids(query.priorityIds)}`);
   if (query.statusIds?.length) filters.push(sql`w.status_id in ${uuids(query.statusIds)}`);

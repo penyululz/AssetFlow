@@ -109,6 +109,8 @@ export function LabsScreen({site}: {site?:string} = {}) {
     };
     return <NewSite site={site??"All sites"} cancel={close} saved={result=>{
       apply(result);
+      // The first site: the workspace can now be opened, and home shows what comes next.
+      if (!site) { window.location.assign(`/?lab=${result.lab.id}`); return; }
       close();
       shell.toast({message:`Created ${result.lab.name} with code ${result.lab.code}.`});
     }}/>;

@@ -6,12 +6,12 @@
 
 **Keep assets moving. Keep work organised.**
 
-[![Download](https://img.shields.io/badge/Download-Releases-08872B?logo=github&logoColor=white)](https://github.com/penyululz/AssetFlow/releases) [![Version](https://img.shields.io/badge/Version-3.4.0--beta.1-08872B)](CHANGELOG.md) [![Runs on](https://img.shields.io/badge/Runs_on-Windows_|_Linux_|_Docker-555)](docs/INSTALL.md) [![Works offline](https://img.shields.io/badge/Works-offline-555)](docs/SECURITY.md) [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
+[![Download](https://img.shields.io/badge/Download-Releases-08872B?logo=github&logoColor=white)](https://github.com/penyululz/AssetFlow/releases) [![Version](https://img.shields.io/badge/Version-3.4.0-08872B)](CHANGELOG.md) [![Runs on](https://img.shields.io/badge/Runs_on-Windows_|_Linux_|_Docker-555)](docs/INSTALL.md) [![Works offline](https://img.shields.io/badge/Works-offline-555)](docs/SECURITY.md) [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
 
 </div>
 
 > [!NOTE]
-> This is the source for **3.4.0-beta.1**, a test version. The latest version for everyday use is on [GitHub Releases](https://github.com/penyululz/AssetFlow/releases/latest), the only place AssetFlow is distributed. The Windows installer is not code-signed yet, so Windows may say "Windows protected your PC": choose **More info → Run anyway**.
+> The current version is **3.4.0**. Download it from [GitHub Releases](https://github.com/penyululz/AssetFlow/releases/latest), the only place AssetFlow is distributed. The Windows installer is not code-signed yet, so Windows may say "Windows protected your PC": choose **More info → Run anyway**.
 
 AssetFlow Community is a free program for keeping track of equipment, tools and supplies: what each site has, where it is kept, what condition it is in, who has it, what is wrong and who is fixing it. It runs entirely on one computer, with **no server to set up, no account to create and no internet needed**.
 
@@ -42,7 +42,7 @@ AssetFlow Community is a free program for keeping track of equipment, tools and 
 
 Linux and Docker start with 3.4. If [Releases](https://github.com/penyululz/AssetFlow/releases) has no file for your system yet, [build it from source](docs/DEVELOPMENT.md).
 
-Then add your first site and choose **Add item**. Nothing else to install. See [Install](docs/INSTALL.md) for updating, backing up and moving computers, and [what's new](CHANGELOG.md).
+Then add your first site and choose **Add asset**. Nothing else to install. See [Install](docs/INSTALL.md) for updating, backing up and moving computers, and [what's new](CHANGELOG.md).
 
 ## Editions
 

@@ -33,7 +33,7 @@ export async function runService(tx: Tx, actor: Actor, input: z.infer<typeof ser
   const order = await lockOrder(tx, actor, input.id, input.expectedVersion);
   const { kind, note } = input;
   if (kind === "repair") {
-    if (!order.down || order.status_key !== "work_status.in_progress") throw conflict("NOT_IN_PROGRESS", "Start downtime and work before recording repairs.");
+    if (!order.down || order.status_key !== "work_status.in_progress") throw conflict("NOT_IN_PROGRESS", "Take the item out of service and start work before recording repairs.");
     await tx.execute(sql`insert into repair_evidence (work_order_id,cycle,lab_id,actor_id,kind,note,part,minutes)
       values (${order.id},${order.repair_cycle},${order.lab_id},${actor.id},'repair',${note},${input.part || null},${input.minutes})`);
     const [updated]=rows<{version:number}>(await tx.execute(sql`
@@ -59,10 +59,10 @@ export async function runService(tx: Tx, actor: Actor, input: z.infer<typeof ser
         exists (select 1 from work_orders where item_id = i.id and downtime_since is not null) as down
       from items i where i.id = ${order.item_id}`))[0]!;
     if (!item.usable || item.away) throw conflict("NOT_AVAILABLE", "Only active equipment on site can be taken out of service.");
-    if (item.down) throw conflict("ALREADY_DOWN", "Downtime is already running for this item.");
+    if (item.down) throw conflict("ALREADY_DOWN", "This item is already out of service for another repair.");
   }
   if (kind === "pass" || kind === "fail") {
-    if (!order.down || finished) throw conflict("NOT_IN_SERVICE_TEST", "Start downtime on an open order before recording a test.");
+    if (!order.down || finished) throw conflict("NOT_IN_SERVICE_TEST", "Take the item out of service on an open order before recording a test.");
   }
   if ((kind === "pass" || kind === "fail") && (hosted || input.condition || input.checks)) {
     const latest = rows<{ kind:string }>(await tx.execute(sql`
@@ -78,7 +78,7 @@ export async function runService(tx: Tx, actor: Actor, input: z.infer<typeof ser
     }
   }
   if (kind === "return") {
-    if (!order.down) throw conflict("NOT_DOWN", "Downtime is not running for this work order.");
+    if (!order.down) throw conflict("NOT_DOWN", "This work order has not taken the item out of service.");
     if (order.status_key !== COMPLETED || order.test_passed !== true) {
       throw conflict("NOT_CLEARED", "Record a passing service test and complete the work order before returning this item.");
     }

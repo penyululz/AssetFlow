@@ -127,6 +127,9 @@ export function checkoutCapacity(input: CheckoutCapacityInput): CheckoutCapacity
   return { verdict: "ok", ...counts, why: "" };
 }
 
+/** What a hand-out form is told about an item. `stopped`: it is out of service, so nothing may go out until it is returned. */
+export type HandoutState = Omit<CheckoutCapacityInput, "requested"> & { stopped: boolean };
+
 /**
  * True when the units asked for reach ones whose condition nobody established, so the hand-out form says
  * "Condition not established". Working units are taken first, then doubtful ones, then unknown ones.

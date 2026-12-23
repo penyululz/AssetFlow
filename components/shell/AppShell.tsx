@@ -198,36 +198,36 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     [user, summary],
   );
 
-  type NavEntry={href:string; label:string; icon:GlyphName & IconName};
+  type NavEntry={href:string; label:string; detail:string; icon:GlyphName & IconName};
   const hidden=hiddenHrefs(summary.settings.hiddenParts);
   const groups:{heading:string;entries:NavEntry[]}[]=[
-    {heading:"Workspace",entries:[
-      {href:"/",label:"Home",icon:"home"},
-      {href:"/inventory",label:"Assets",icon:"box"},
-      {href:"/labs?view=inspections",label:"Inspections",icon:"clipboard"},
-      {href:"/maintenance",label:"Maintenance",icon:"wrench"},
-      {href:"/checkouts",label:"Loans",icon:"handout"},
-      {href:"/reports",label:"Reports",icon:"file"},
+    {heading:"Daily work",entries:[
+      {href:"/",label:"Home",detail:"What needs doing today",icon:"home"},
+      {href:"/inventory",label:"Assets",detail:"Everything you own, and where it is",icon:"box"},
+      {href:"/labs?view=inspections",label:"Inspections",detail:"Weekly checks of each site",icon:"clipboard"},
+      {href:"/maintenance",label:"Maintenance",detail:"Items that need repair or checking",icon:"wrench"},
+      {href:"/checkouts",label:"Loans",detail:"Who has borrowed what",icon:"handout"},
+      {href:"/reports",label:"Reports",detail:"Weekly and monthly reports",icon:"file"},
     ]},
-    {heading:"Resources",entries:[
-      {href:"/labs?view=sites",label:"Sites & people",icon:"pin"},
-      {href:"/inventory?view=stock",label:"Stock",icon:"stack"},
-      {href:"/transfers",label:"Transfers",icon:"move"},
-      {href:"/purchases",label:"Purchases",icon:"cart"},
-      {href:"/licences",label:"Licences",icon:"key"}
+    {heading:"Manage",entries:[
+      {href:"/labs?view=sites",label:"Sites & people",detail:"Locations and who looks after them",icon:"pin"},
+      {href:"/inventory?view=stock",label:"Stock",detail:"Supplies you use up, such as paper",icon:"stack"},
+      {href:"/transfers",label:"Transfers",detail:"Items moving between sites",icon:"move"},
+      {href:"/purchases",label:"Purchases",detail:"Requests to buy, and deliveries",icon:"cart"},
+      {href:"/licences",label:"Licences",detail:"Software licences and end dates",icon:"key"}
     ]}
   ];
   const navGroups=groups.map(g=>({...g,entries:g.entries.filter(e=>!hidden.has(e.href))}));
   const adminEntries:NavEntry[]=[
-    {href:"/places",label:"Rooms and storage",icon:"pin"},
-    {href:"/people",label:"People in charge",icon:"people"},
-    {href:"/audits",label:"Asset audits",icon:"clipboard"},
-    {href:"/actions",label:"Issues and work orders",icon:"warning"},
-    {href:"/checklists",label:"Checklists",icon:"list"},
-    {href:"/reference",label:"Reference data",icon:"sliders"},
-    {href:"/custom-fields",label:"Custom fields",icon:"pencil"},
-    {href:"/import",label:"Import a workbook",icon:"upload"},
-    {href:localSettings,label:"Settings",icon:"gear"},
+    {href:"/places",label:"Rooms and storage",detail:"Rooms, stores and cabinets in a site",icon:"pin"},
+    {href:"/people",label:"People in charge",detail:"Names you can put against an asset",icon:"people"},
+    {href:"/audits",label:"Asset audits",detail:"Count what is really in each room",icon:"clipboard"},
+    {href:"/actions",label:"Issues and work orders",detail:"Problems found, and the work to fix them",icon:"warning"},
+    {href:"/checklists",label:"Checklists",detail:"Questions asked in an inspection",icon:"list"},
+    {href:"/reference",label:"Reference data",detail:"The choices offered in lists",icon:"sliders"},
+    {href:"/custom-fields",label:"Custom fields",detail:"Extra details to record on assets",icon:"pencil"},
+    {href:"/import",label:"Import a workbook",detail:"Bring in records from Excel",icon:"upload"},
+    {href:localSettings,label:"Settings",detail:"This PC, backups and preferences",icon:"gear"},
   ];
   const nav=[...navGroups.flatMap(g=>g.entries),...adminEntries];
   const currentQuery=useSearchParams();
@@ -236,8 +236,8 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     pathname==="/inventory"&&currentQuery.get("view")==="stock"?"/inventory?view=stock":
     pathname==="/labs"&&["inspections","review","checklist"].includes(currentQuery.get("view")??"")?"/labs?view=inspections":
     pathname==="/labs"?"/labs?view=sites":pathname.startsWith("/inventory/")?"/inventory":pathname;
-  const navLink=({href,label,icon}:Omit<NavEntry,'icon'>&{icon:GlyphName})=><Link key={href} href={href} prefetch={false}
-    onClick={()=>drawerRef.current?.close()} aria-label={label} title={label} aria-current={current===href?"page":undefined}>
+  const navLink=({href,label,detail,icon}:Omit<NavEntry,'icon'|'detail'>&{icon:GlyphName;detail?:string})=><Link key={href} href={href} prefetch={false}
+    onClick={()=>drawerRef.current?.close()} aria-label={label} title={detail?label+": "+detail:label} aria-current={current===href?"page":undefined}>
     <Glyph name={icon}/><span>{label}</span></Link>;
   const help=useRef<HTMLDialogElement>(null);
 
@@ -270,7 +270,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
   const [active, setActive] = useState(0);
   const commands = useMemo(() => {
     const all: { label: string; hint?: string; page?: string; icon: IconName; run: () => void }[] = [];
-    if (summary.canAddItems) all.push({ label: "Add item", icon: "plus", run: () => setAddItemOpen(true) });
+    if (summary.canAddItems) all.push({ label: "Add asset", icon: "plus", run: () => setAddItemOpen(true) });
     all.push({ label: "Create a site", icon: "building", run: () => router.push("/labs?new=1") });
     for (const entry of nav) all.push({ label: `Go to ${entry.label}`, page: entry.href.slice(1).split("?")[0], icon: entry.icon, run: () => router.push(entry.href) });
     for (const lab of summary.labs) {
@@ -342,23 +342,26 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
           <div className="af-scroll">
             {navGroups.map(g=><Fragment key={g.heading}><div className="af-group">{g.heading}</div>{g.entries.map(navLink)}</Fragment>)}
             <div className="af-spacer"/>
+            <button type="button" aria-label="All tools" title="All tools: every screen, with a short explanation" onClick={openDrawer}><Glyph name="list"/><span>All tools</span></button>
             {navLink(adminEntries[adminEntries.length-1]!)}
             <button type="button" aria-label="Help centre" title="Help centre" onClick={()=>help.current?.showModal()}><Glyph name="info"/><span>Help centre</span></button>
           </div>
-          <Link href={localSettings} className="af-person" title="Local workspace"><b>LW</b><span><strong>Local workspace</strong><small>Standalone</small></span></Link>
+          <Link href={localSettings} className="af-person" title="Local workspace"><b>LW</b><span><strong>Local workspace</strong><small>On this PC</small></span></Link>
         </nav>
         <nav className="af-mobile" aria-label="Mobile workspace">
           {navLink({href:"/",icon:"home22",label:"Home"})}
           {navLink({href:"/inventory",icon:"box22",label:"Assets"})}
           {navLink({href:"/inventory?scan=1",icon:"scan22",label:"Scan"})}
-          {navLink({href:"/maintenance",icon:"clipboard22",label:"Work"})}
+          {navLink({href:"/maintenance",icon:"clipboard22",label:"Repairs"})}
           <button type="button" onClick={openDrawer} data-testid="nav-menu"><Glyph name="menu22"/>Menu</button>
         </nav>
         <dialog className="af-directory" ref={drawerRef} aria-label="Menu" data-testid="drawer">
           <div className="af-panel-title"><h2>All tools</h2><button type="button" className="button" onClick={()=>drawerRef.current?.close()}>Close</button></div>
-          <div className="af-index-links">{nav.map(navLink)}
-            <button type="button" className="button" onClick={()=>{drawerRef.current?.close();help.current?.showModal();}}>Help centre</button>
-          </div>
+          {[...navGroups,{heading:"Setup and records",entries:adminEntries}].map(g=><Fragment key={g.heading}><h3 className="af-group">{g.heading}</h3>
+            <div className="af-index-links">{g.entries.map(({href,label,detail,icon})=>
+              <Link key={href} className="af-row" href={href} prefetch={false} onClick={()=>drawerRef.current?.close()} aria-current={current===href?"page":undefined}>
+                <Glyph name={icon}/><span className="af-copy"><strong>{label}</strong><small>{detail}</small></span></Link>)}</div></Fragment>)}
+          <button type="button" className="button" onClick={()=>{drawerRef.current?.close();help.current?.showModal();}}>Help centre</button>
         </dialog>
         <dialog className="af-directory" ref={help} aria-label="Help centre">
           <div className="af-panel-title"><h2>Help centre</h2><button type="button" className="button" onClick={()=>help.current?.close()}>Close</button></div>
@@ -374,14 +377,11 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
               <Glyph name="search"/><span>Search assets or screens</span><kbd>Ctrl K</kbd>
             </button>
             <span className="status-note" aria-live="polite">{pollFailed&&<span data-testid="poll-status">{connection.lastOkAt?"Showing data from "+timeOf(connection.lastOkAt)+". Updating…":"Updating…"}</span>}</span>
-            <Link className="af-outline" href="/labs?view=sites"><Glyph name="pin18"/>All sites</Link>
-            <button className="af-index" type="button" onClick={openDrawer}>All tools</button>
             <Link href="/notifications" aria-label={unread?"Notifications, "+unread+" unread":"Notifications"} className="bell" data-testid="bell">
               <Glyph name="bell22"/>{unread>0&&<span className="bell-count">{unread}</span>}
             </Link>
-            <button type="button" className="af-mobile-only" aria-label="Open navigation" onClick={openDrawer}><Glyph name="panel23"/></button>
             <Link href="/inventory?scan=1" className="af-outline"><Glyph name="scan18"/>Scan asset</Link>
-            {!preferencesPage&&(pathname!=="/"||summary.labs.length>0)&&<button type="button" className="af-primary" onClick={()=>setAddItemOpen(true)} aria-label="Add item" data-open-add-item=""><Glyph name="plus18"/><span>Add item</span></button>}
+            {!preferencesPage&&(pathname!=="/"||summary.labs.length>0)&&<button type="button" className="af-primary" onClick={()=>setAddItemOpen(true)} aria-label="Add asset" data-open-add-item=""><Glyph name="plus18"/><span>Add asset</span></button>}
           </header>
 
           <main id="main" tabIndex={-1}>

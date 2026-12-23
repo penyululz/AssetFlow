@@ -34,7 +34,7 @@ function recordWrites(page: Page): Request[] {
 test("R1: pressing Enter in Item name saves the item", async ({ page, playwright, baseURL }) => {
   const { lab } = await siteWithPlace(playwright, baseURL!);
   await page.goto("/");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   const name = unique("Enter Saves");
   await page.getByLabel("Item name").fill(name);
   await fillRequired(page, "Room 1", undefined, lab.id);
@@ -57,8 +57,8 @@ test("R2: with every read failing or hanging, Save item still saves, sends one w
   await expect(page.getByTestId("poll-status")).toBeVisible();
 
   const writes = recordWrites(page);
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
-  const save = page.getByRole("button", { name: "Save item", exact: true });
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
+  const save = page.getByRole("button", { name: "Save asset", exact: true });
   await expect(save).toBeEnabled();
   const name = unique("Saved While Offline-ish");
   await page.getByLabel("Item name").fill(name);
@@ -75,7 +75,7 @@ test("R2: with every read failing or hanging, Save item still saves, sends one w
 test("R4: the connection drops after the save committed; the page finds out what happened and one item exists", async ({ page, playwright, baseURL }) => {
   const { lab } = await siteWithPlace(playwright, baseURL!);
   await page.goto("/");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
 
   let dropped = false;
   await page.route("**/api/mutate", async (route) => {
@@ -88,7 +88,7 @@ test("R4: the connection drops after the save committed; the page finds out what
   const name = unique("Reset After Commit");
   await page.getByLabel("Item name").fill(name);
   await fillRequired(page, "Room 1", undefined, lab.id);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
 
   await expect(page.getByTestId("saved-note")).toContainText(`Saved ${name}`);
   await expect(page.getByTestId("saved-note").locator(".tag")).toHaveText(`${lab.code}-E-001`);
@@ -100,7 +100,7 @@ test("R4: the connection drops after the save committed; the page finds out what
 test("R4: when even the follow-up check fails, Retry resends the same request and still one item exists", async ({ page, playwright, baseURL }) => {
   const { lab } = await siteWithPlace(playwright, baseURL!);
   await page.goto("/");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
 
   let dropped = false;
   await page.route("**/api/mutate", async (route) => {
@@ -120,7 +120,7 @@ test("R4: when even the follow-up check fails, Retry resends the same request an
   const name = unique("Manual Retry");
   await page.getByLabel("Item name").fill(name);
   await fillRequired(page, "Room 1", undefined, lab.id);
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
 
   await expect(page.getByTestId("error-summary")).toContainText("AssetFlow did not answer. Your item is not lost.");
   await expect(page.getByTestId("saved-note")).toHaveCount(0);
@@ -189,11 +189,11 @@ test("a click on Add item made before the page's scripts have loaded still opens
     await route.continue();
   });
   await page.goto("/", { waitUntil: "commit" });
-  const button = page.getByRole("button", { name: "Add item", exact: true });
+  const button = page.getByRole("button", { name: "Add asset", exact: true });
   await expect(button).toBeVisible();
   await button.click(); // the page is drawn but not yet interactive
-  await expect(page.getByRole("dialog", { name: "Add item" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Add asset" })).toHaveCount(0);
   release();
-  await expect(page.getByRole("dialog", { name: "Add item" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Add asset" })).toBeVisible();
   await expect(page.getByLabel("Item name")).toBeVisible();
 });

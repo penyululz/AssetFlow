@@ -21,3 +21,10 @@ export const iso = (column: string | SQL) =>
 
 /** A bracketed list of ids for `in (...)`; anything that is not an id is left out. */
 export const uuids = (ids: string[]) => sql`(${sql.join(ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => sql`${id}::uuid`), sql`, `)})`;
+
+/** The path of a place from the outermost one inwards ("Block A › Room 2"), or null when there is none. */
+export const placePath = (id: SQL) => sql`(
+  with recursive up as (
+    select id, name, parent_id, 1 as depth from places where id = ${id}
+    union all select p.id, p.name, p.parent_id, up.depth + 1 from places p join up on p.id = up.parent_id where up.depth < 32)
+  select string_agg(up.name, ' › ' order by up.depth desc) from up)`;

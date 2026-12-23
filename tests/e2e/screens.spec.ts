@@ -22,11 +22,11 @@ test("screens render for review", async ({ page, playwright, baseURL }, info) =>
   const shot = (name: string) => page.screenshot({ path: path.join(out, `${info.project.name}-${name}.png`) });
   await page.goto("/");
   await shot("home");
-  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
   await page.getByLabel("Item name").fill("Document camera");
   await fillRequired(page, "Room 1", undefined, lab.id);
   await shot("add-item");
-  await page.getByRole("button", { name: "Save item", exact: true }).click();
+  await page.getByRole("button", { name: "Save asset", exact: true }).click();
   await expect(page.getByTestId("saved-note")).toBeVisible();
   await shot("saved");
   await page.getByRole("link", { name: "View in list" }).click();
