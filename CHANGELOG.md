@@ -45,6 +45,7 @@ The project started as "LabReport v3", was renamed "Asset Management", and becam
 
 ### Fixed
 - **Back up now** follows the backup to its end and says if it failed. It used to say "requested" and stop there.
+- **Test or restore a backup** works with a backup made by an older version. In the 3.4 beta it stopped with an error.
 - An asset kept in a room no longer says "No location" in the list.
 - The purchase list shows a decision, order or delivery without reloading.
 - A short network gap no longer closes an open confirmation or clears a form.

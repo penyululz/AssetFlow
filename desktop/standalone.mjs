@@ -359,17 +359,23 @@ async function chooseBackup(){
   return chosen.canceled?undefined:chosen.filePaths[0];
 }
 
+/** The answer is the last line: testing an older backup first upgrades the test copy, and says so above it. */
+function reviewAnswer(tested){
+  try{return tested.ok?JSON.parse(tested.stdout.trim().split(/\r?\n/).at(-1)):null;}
+  catch{return null;}
+}
+
 async function restoreBackup(selected){
   const folder=selected??await chooseBackup();
   if(!folder)return;
   main.setProgressBar(2);
   const tested=await runCommand(["standalone-review",folder]);
   main.setProgressBar(-1);
-  if(!tested.ok){
+  const report=reviewAnswer(tested);
+  if(!report){
     if(await recoveryDialog({mode:"failed"},["choose"])==="choose")await restoreBackup();
     return;
   }
-  const report=JSON.parse(tested.stdout);
   const {madeAt,current,sites,items,files,bytes}=report;
   const name=await recoveryDialog({mode:"test",name:report.name,madeAt,sites,items,files,bytes,
     current:{sites:current.sites,items:current.items,uploads:current.uploads}},[report.name]);

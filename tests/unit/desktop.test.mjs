@@ -131,6 +131,27 @@ test("restore stops the engine only after the user reviews the right workspace",
   expect(dialog.showMessageBox.mock.calls.some(args=>args.some(arg=>arg?.message==="AssetFlow has stopped."))).toBe(false);
 });
 
+test("a backup from an older version can be restored: its upgrade messages come before the answer",async()=>{
+  const older="[upgrade] 15 schema changes to apply (from 34 to 49).\n[upgrade] Schema changes applied. The database is at 49.\n";
+  const report={name:"North",receipt:"private",madeAt:"2026-12-14",sites:2,items:7,files:2,bytes:34,current:{sites:0,items:0,uploads:0}};
+  await ready();
+  const choose=async(at,answer)=>{
+    menu[0].submenu[1].click();
+    await commandResult(children[at],"[]");
+    ipc.emit("assetflow-confirm",dialogEvent(),"folder");
+    await tick();
+    await commandResult(children[at+1],answer);
+    return handlers.get("assetflow-review")(dialogEvent());
+  };
+  expect(await choose(1,older+JSON.stringify(report)+"\r\n\r\n")).toMatchObject({mode:"test",name:"North",sites:2,items:7,files:2});
+  ipc.emit("assetflow-confirm",dialogEvent(),"");
+  await tick();
+  // An answer that cannot be read is a failed test, never a raw error.
+  expect(await choose(3,older)).toEqual({mode:"failed"});
+  expect(dialog.showMessageBox).not.toHaveBeenCalled();
+  expect(children[0].stdin.write).not.toHaveBeenCalled();
+});
+
 test("an unknown source cannot be supplied by a dialog and a failed test cannot replace records",async()=>{
   await ready();
   menu[0].submenu[1].click();
