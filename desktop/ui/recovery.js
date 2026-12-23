@@ -47,18 +47,18 @@ function button(text,action="",style=""){
 // This preview cannot replace records. Only a completed host test can open replacement review.
 function preview(copy,index){
   screen("Restore a backup","Attention required","Restore from a backup","What happens next",
-    "A real restore closes active sessions. This preview never changes the database.");
+    "Testing a backup never changes your current records.");
   document.querySelector("main").classList.add("preview");
   fact("Selected",date(copy.madeAt));
   fact("Integrity","Verified","ok");
   fact("Backup size",size(copy.bytes));
   const notice=element("div","","notice success");
   const message=element("div");
-  message.append(element("strong","Host console only"),
-    element("p","Protect current records with a verified copy before replacing data. Staff must sign in again."));
+  message.append(element("strong","Testing changes nothing"),
+    element("p","Your current records stay as they are. If you replace them later, AssetFlow makes and checks a safety copy first."));
   notice.append(element("span","","icon"),message);
   get("fields").append(notice);
-  button("Test on host","recent-"+index,"primary");
+  button("Test this backup","recent-"+index,"primary");
   button("Cancel").focus();
 }
 function pick(copies){
@@ -131,7 +131,7 @@ function display(report){
       button("Cancel");
       break;
     case "done":
-      screen("Restore complete","The restored workspace is ready for review on this host.","Recovery complete",
+      screen("Restore complete","The restored workspace is ready for review on this computer.","Recovery complete",
         "Review the backup connection","Check the destination before resuming automatic uploads. Keep the safety copy until you finish checking the restored records.","success");
       fact("Selected backup",date(report.madeAt));
       fact("Data check","Passed","ok");
@@ -157,6 +157,6 @@ function display(report){
   }
 }
 window.assetflow.review().then(display).catch(()=>{
-  screen("Recovery unavailable","Close this window and try again.","Review unavailable","Check the host","No replacement was requested.","warning");
+  screen("Recovery unavailable","Close this window and try again.","Review unavailable","Check this computer","No replacement was requested.","warning");
   button("Close").focus();
 });
