@@ -213,13 +213,14 @@ export function OptionalFields({
       setDuplicates([]);
       return;
     }
+    let current = true; // an answer about values that have changed since is ignored
     const timer = setTimeout(() => {
       const query = new URLSearchParams({ serial, ip: ipAddress, anydesk: anydeskId, exclude: excludeId ?? "" });
       read<{ duplicates: Duplicate[] }>(`/api/duplicates?${query}`, { timeoutMs: 5_000 })
-        .then((result) => setDuplicates(result.duplicates))
+        .then((result) => { if (current) setDuplicates(result.duplicates); })
         .catch(() => undefined); // a hint that cannot load is simply not shown
     }, 400);
-    return () => clearTimeout(timer);
+    return () => { current = false; clearTimeout(timer); };
   }, [serial, ipAddress, anydeskId, excludeId]);
 
   const notice = (field: Duplicate["field"]) => {

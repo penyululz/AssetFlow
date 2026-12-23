@@ -48,6 +48,7 @@ The project started as "LabReport v3", was renamed "Asset Management", and becam
 - An asset kept in a room no longer says "No location" in the list.
 - The purchase list shows a decision, order or delivery without reloading.
 - A short network gap no longer closes an open confirmation or clears a form.
+- **Save & add another** no longer shows a leftover "Already used by" hint on the empty form.
 - Buttons stay busy after a save until the page shows the new state.
 - A list that cannot be loaded says so and offers another try. It no longer looks empty.
 - Dates use one style, such as 21 Dec 2026.

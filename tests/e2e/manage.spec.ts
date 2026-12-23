@@ -73,6 +73,32 @@ test("Save & add another keeps shared details, clears identifiers and counts; a 
   await expect(page.getByText("2 added this session")).toBeVisible();
 });
 
+test("an already-used lookup that answers after the save does not mark the empty form", async ({ page, playwright, baseURL }) => {
+  const { lab } = await setup(playwright, baseURL!);
+  // The lookup is held back until the asset it asks about has been saved.
+  let answer = () => {};
+  const saved = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/duplicates?**", async (route) => { await saved; await route.continue(); });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Add asset", exact: true }).click();
+  await page.getByRole("radio", { name: /Equipment/ }).check();
+  await page.getByLabel("Item name").fill(unique("Slow PC"));
+  await fillRequired(page, "Room 1", DESKTOP, lab.id);
+  await page.getByText("Optional details").click();
+  const asked = page.waitForRequest(/\/api\/duplicates\?/);
+  await page.getByLabel("Serial number").fill(unique("SN").replace(" ", "-"));
+  await asked;
+  await page.getByLabel("Item name").press("Control+Enter");
+  await expect(page.getByTestId("saved-note")).toContainText(`${lab.code}-PC-001`);
+  await expect(page.getByLabel("Serial number")).toHaveValue("");
+
+  const late = page.waitForResponse(/\/api\/duplicates\?/);
+  answer();
+  expect(((await (await late).json()) as { duplicates: unknown[] }).duplicates).toHaveLength(1); // it does find the asset just saved
+  await page.waitForTimeout(500); // time for the page to show a wrong hint
+  await expect(page.getByText(/Already used by/)).toHaveCount(0);
+});
+
 test("editing an item saves, and a stale edit is shown side by side instead of overwriting", async ({ page, playwright, baseURL }) => {
   const { local, lab } = await setup(playwright, baseURL!);
   const name = unique("Projector");
