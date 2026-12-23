@@ -7,8 +7,8 @@ export const WHOLE_SITE = "site";
 export const WHOLE_SITE_LABEL = "Anywhere in the site";
 
 /** Where an item is kept, in words: its permanent place, then the spot in it. Never "no location" while either is known. */
-export const locationLabel = (item: { placePath?: string | null; wholeSite?: boolean; location?: string | null }) =>
-  [item.placePath || (item.wholeSite ? WHOLE_SITE_LABEL : ""), item.location].filter(Boolean).join(" · ") || "Location not recorded";
+export const locationLabel = (item: { placePath?: string | null; place?: { path: string } | null; wholeSite?: boolean; location?: string | null }) =>
+  [item.placePath || item.place?.path || (item.wholeSite ? WHOLE_SITE_LABEL : ""), item.location].filter(Boolean).join(" · ") || "Location not recorded";
 
 /** The place choice an item has now: a place's id, WHOLE_SITE, or null when not recorded. */
 export const placeChoice = (placeId: string | null, wholeSite: boolean): string | null => placeId ?? (wholeSite ? WHOLE_SITE : null);

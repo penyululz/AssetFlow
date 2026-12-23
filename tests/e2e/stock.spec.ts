@@ -185,3 +185,17 @@ test("Add multiple: Next without Product type and Place lists what is missing; w
     { place_id: place.id, typed: true },
   ]);
 });
+
+test("the Stock page says where each supply is kept", async ({ page, playwright, baseURL }) => {
+  const local = await api(playwright.request, baseURL!);
+  const lab = await createLab(local);
+  const cupboard = await createPlace(local, lab.id, "Store cupboard");
+  const placed = unique("Gloves"), loose = unique("Tape");
+  await mutate(local, "item.create", { labId: lab.id, kind: "supply", name: placed, quantity: 6, stockUnit: "boxes", placeId: cupboard.id });
+  await mutate(local, "item.create", { labId: lab.id, kind: "supply", name: loose, quantity: 4, stockUnit: "rolls" });
+  await local.dispose();
+  await page.goto(`/inventory?view=stock&lab=${lab.id}`);
+
+  await expect(page.getByRole("link", { name: placed })).toContainText("Store cupboard · 6 boxes");
+  await expect(page.getByRole("link", { name: loose })).toContainText("Location not recorded · 4 rolls");
+});
