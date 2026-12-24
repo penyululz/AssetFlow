@@ -40,10 +40,10 @@ AssetFlow Community is a free program for keeping track of equipment, tools and 
 | System | What to do |
 |---|---|
 | **Windows 10 or 11**, 64-bit | Run the Community setup program, then open **AssetFlow** from the Start menu |
-| **Ubuntu or Debian**, 64-bit | `sudo apt install ./assetflow-community_*.deb`, then run `assetflow` |
-| **Docker on Linux** | Load the Community image, then run `bash packaging/local/docker-desktop.sh` |
+| **Ubuntu 24.04 or Debian 13**, or newer, 64-bit | Download the `.deb` file, `sudo apt install ./assetflow-community_*.deb`, then run `assetflow` |
+| **Docker on Linux** | Download the image and `assetflow-docker.sh`, `docker load -i assetflow-community-docker_*.tar.gz`, then run `bash assetflow-docker.sh` |
 
-Linux and Docker start with 3.4. If [Releases](https://github.com/penyululz/AssetFlow/releases) has no file for your system yet, [build it from source](docs/DEVELOPMENT.md).
+All the files are in [Releases](https://github.com/penyululz/AssetFlow/releases/latest). On Linux and Docker, AssetFlow opens in your own browser. You can also [build it from source](docs/DEVELOPMENT.md).
 
 Then add your first site and choose **Add asset**. Nothing else to install. See [Install](docs/INSTALL.md) for updating, backing up and moving computers, and [what's new](CHANGELOG.md).
 

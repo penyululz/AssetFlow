@@ -114,6 +114,8 @@ docker build -f packaging/local/Dockerfile -t assetflow-community:3.5.0 dist/sta
 
 The Debian package is written to `dist/`.
 
+To use a build the way a person does, on an empty data folder: `node packaging/local/check.mjs assetflow`, or `node packaging/local/check.mjs bash packaging/local/docker-desktop.sh`. The **Linux and Docker** job on GitHub does all of this on clean computers for every version tag, or when somebody starts it under **Actions**. It keeps the files with its run and publishes nothing.
+
 ## Conventions
 
 - Plain words in the interface. Say what happened and what to do.

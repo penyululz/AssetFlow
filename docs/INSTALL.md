@@ -5,10 +5,10 @@ AssetFlow is one program on one computer, for one trusted person at a time. It n
 | You have | Use |
 |---|---|
 | Windows 10 or 11, 64-bit | The setup program, below |
-| Ubuntu or Debian, 64-bit Intel or AMD | The [Debian package](#linux) |
+| Ubuntu 24.04 or Debian 13, or newer, 64-bit Intel or AMD | The [Debian package](#linux) |
 | Docker on a Linux computer | The [local container](#docker-on-linux) |
 
-Windows is where AssetFlow is used most. Linux and Docker are new in 3.4 and still in testing.
+Windows is where AssetFlow is used most. Linux and Docker are newer and have had less everyday use. An automatic check builds both, installs them on clean systems, saves a record, makes a backup, and starts them again.
 
 ## Windows
 
@@ -20,6 +20,8 @@ Closing the window stops the program completely. Nothing keeps running.
 
 ## Linux
 
+Download `assetflow-community_<version>_amd64.deb` from [Releases](https://github.com/penyululz/AssetFlow/releases/latest). In the folder with the file:
+
 ```sh
 sudo apt install ./assetflow-community_*.deb
 assetflow
@@ -29,11 +31,14 @@ Run `assetflow` as your ordinary user, not as root. It prints an address on this
 
 ## Docker on Linux
 
-Load the image from the release, or [build it](DEVELOPMENT.md#linux-and-docker), then run this as your ordinary user:
+Download `assetflow-community-docker_<version>_amd64.tar.gz` and `assetflow-docker.sh` from [Releases](https://github.com/penyululz/AssetFlow/releases/latest). In the folder with both files, as your ordinary user, who must be allowed to use Docker:
 
 ```sh
-bash packaging/local/docker-desktop.sh
+docker load -i assetflow-community-docker_*.tar.gz
+bash assetflow-docker.sh
 ```
+
+If you [build the image yourself](DEVELOPMENT.md#linux-and-docker), start it with `bash packaging/local/docker-desktop.sh`. It is the same script.
 
 Open the address it prints. The container opens no port to the network and runs under your own user, with its records in a private folder. Docker Desktop and remote Docker contexts are not supported. Type `stop` and press Enter to finish.
 
