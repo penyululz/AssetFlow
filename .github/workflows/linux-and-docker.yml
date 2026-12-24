@@ -5,7 +5,7 @@ name: Linux and Docker
 on:
   workflow_dispatch:
   push:
-    branches: [linux-and-docker]
+    tags: ["v*"]
 
 permissions:
   contents: read
