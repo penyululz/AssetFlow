@@ -109,7 +109,7 @@ On Ubuntu 24.04 (x86-64) install `build-essential bison flex perl pkg-config pyt
 ```sh
 bash packaging/local/build.sh --verify-inputs
 bash packaging/local/build.sh --package
-docker build -f packaging/local/Dockerfile -t assetflow-community:3.4.0 dist/stage/app
+docker build -f packaging/local/Dockerfile -t assetflow-community:3.5.0 dist/stage/app
 ```
 
 The Debian package is written to `dist/`.

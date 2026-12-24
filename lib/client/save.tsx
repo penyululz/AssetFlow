@@ -8,6 +8,9 @@ export const UNKNOWN_OUTCOME = "Could not confirm this was saved. What you enter
 
 export const saveFailureText = (failure: unknown) => (failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : UNKNOWN_OUTCOME);
 
+/** For a list or a record that could not be read. Nothing was being saved, so it does not raise the question whether it was. */
+export const loadFailureText = (failure: unknown) => (failure instanceof ApiError ? (failure.issues[0]?.message ?? failure.message) : "Could not load this. Nothing was changed. Try again.");
+
 /** The reference (ISS-00012, WO-00003 ...) of a saved record, wherever it sits in a save's result. */
 function refIn(value: unknown, depth = 0): string | null {
   if (!value || typeof value !== "object" || depth > 3) return null;

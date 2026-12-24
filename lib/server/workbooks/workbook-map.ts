@@ -10,14 +10,14 @@
  * The import shows every one of these before anything is saved.
  */
 import { sql } from "drizzle-orm";
-import { rows, type Db } from "../db";
+import { rows, type Tx } from "../db";
 
 const key = (text: string | null | undefined) => (text ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 export type Choice = { id: string; seedKey: string | null; label: string };
 export type Lists = { issueTypes: Choice[]; actions: Choice[]; priorities: Choice[]; productTypes: Choice[] };
 
-export async function loadLists(db: Db): Promise<Lists> {
+export async function loadLists(db: Tx): Promise<Lists> {
   const options = rows<{ id: string; field: string; seed_key: string | null; label: string }>(
     await db.execute(sql`select id, field, seed_key, label from ref_options where field in ('issue_types', 'required_actions', 'priority', 'product_type') and archived_at is null order by field, sort_order, label`),
   );

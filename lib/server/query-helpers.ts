@@ -28,3 +28,6 @@ export const placePath = (id: SQL) => sql`(
     select id, name, parent_id, 1 as depth from places where id = ${id}
     union all select p.id, p.name, p.parent_id, up.depth + 1 from places p join up on p.id = up.parent_id where up.depth < 32)
   select string_agg(up.name, ' › ' order by up.depth desc) from up)`;
+
+/** Text to look for anywhere in a value. % and _ are letters like any other here, not wildcards. */
+export const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;

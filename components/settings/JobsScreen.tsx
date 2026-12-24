@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
-import { saveFailureText, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useSaveSettled } from "@/lib/client/save";
 import { Icon } from "../ui/Icon";
 import {FlowHeading,FlowPanel,FlowRow,Glyph} from "../ui/FlowUI";
 import {LoadFailed} from "../ui/WorkspaceUI";
@@ -29,6 +29,8 @@ export type Job = {
   finishedAt: string | null;
 };
 const STATUS: Record<Job["status"], string> = { queued: "Waiting to start", running: "Working", done: "Finished", failed: "Failed", cancelled: "Stopped" };
+/** The kinds with something to open on the import page. Checking a list and undoing an import say all they have to say here. */
+const OPENS = ["workbook.read", "workbook.import", "workbook.list.import"];
 export const jobOpen = (job: Job) => job.status === "queued" || job.status === "running";
 
 /**
@@ -53,7 +55,7 @@ export function useJob(id: string | null) {
         if (jobOpen(found)) timer = setTimeout(ask, 2000);
       } catch (failure) {
         if (stopped) return;
-        setError(saveFailureText(failure));
+        setError(loadFailureText(failure));
         timer = setTimeout(ask, 5000);
       }
     };
@@ -110,7 +112,7 @@ export function JobsScreen({hosted}:{hosted?:{lab:string;site:string;reports:boo
       setJobs((await read<{ jobs: Job[] }>("/api/jobs")).jobs);
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
       setJobs([]);
     }
   }, []);
@@ -197,7 +199,7 @@ export function JobsScreen({hosted}:{hosted?:{lab:string;site:string;reports:boo
                     Download {job.file.name}
                   </a>
                 )}
-                {job.status === "done" && job.kind.startsWith("workbook.") && (
+                {(job.status === "done" || (job.kind === "workbook.list.import" && !jobOpen(job))) && OPENS.includes(job.kind) && (
                   <a className="button small" href={`/import?job=${job.id}`}>
                     Open the import
                   </a>

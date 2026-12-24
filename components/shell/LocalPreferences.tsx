@@ -38,7 +38,7 @@ export function LocalPreferences({summary}:{summary:HomeSummary}){
         <BackHome/>
       </div>
       <FlowPanel title="Local data">
-        <FlowRow icon="upload" title="Import workbook" detail="Review before importing" href="/import"/>
+        <FlowRow icon="upload" title="Import a list or workbook" detail="Review before importing" href="/import"/>
         <FlowRow icon="archive" title="Backups" detail="Local backups and Google Drive" href="/settings?view=protection"/>
         <FlowRow icon="gear" title="Asset defaults" detail="Tags and due dates" href="/settings?view=defaults"/>
       </FlowPanel>

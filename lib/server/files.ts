@@ -20,6 +20,7 @@ export type StoredFile = { id: string; name: string; mime: string; size: number;
 export const filesDir = () => process.env.LR3_FILES_DIR ?? path.join(process.cwd(), ".files");
 const MB = 1024 * 1024;
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const CSV = "text/csv";
 
 const starts = (bytes: Buffer, ...signature: number[]) => signature.every((byte, index) => bytes[index] === byte);
 /** What the bytes are, or null when they are not a kind of file that is accepted. */
@@ -29,6 +30,9 @@ function sniff(bytes: Buffer, name: string): string | null {
   if (bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
   if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") return "application/pdf";
   if (starts(bytes, 0x50, 0x4b, 0x03, 0x04) && /\.xlsx$/i.test(name)) return XLSX;
+  // Plain text has no signature of its own. The name says it is a list, and the bytes must not be another kind of file:
+  // no zero bytes, unless the text is marked as UTF-16. It is only ever read as text (lib/server/workbooks/csv.ts).
+  if (/\.csv$/i.test(name) && (starts(bytes, 0xff, 0xfe) || starts(bytes, 0xfe, 0xff) || !bytes.includes(0)) && !starts(bytes, 0x50, 0x4b, 0x03, 0x04)) return CSV;
   return null;
 }
 const RULES: Record<Purpose, { max: number; types: string[]; say: string; /** A lower limit for some of the accepted types. */ maxByType?: Record<string, number> }> = {
@@ -40,7 +44,7 @@ const RULES: Record<Purpose, { max: number; types: string[]; say: string; /** A 
     say: "Attach a photo (JPEG, PNG or WebP, up to 10 MB) or a PDF (up to 20 MB).",
     maxByType: { "image/jpeg": 10 * MB, "image/png": 10 * MB, "image/webp": 10 * MB },
   },
-  import: { max: 20 * MB, types: [XLSX], say: "Choose an Excel workbook (.xlsx)." },
+  import: { max: 20 * MB, types: [XLSX, CSV], say: "Choose an Excel workbook (.xlsx) or a .csv file. Save an older .xls file as .xlsx first." },
   export: { max: 50 * MB, types: [XLSX, "application/pdf"], say: "Only Excel and PDF files are produced." },
 };
 

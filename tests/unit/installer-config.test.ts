@@ -5,7 +5,7 @@ const text=(file:string)=>readFileSync(file,"utf8");
 test("host version matches both lockfiles and includes service-aware hooks",()=>{
   for(const root of ["","desktop/"]){
     const p=JSON.parse(text(root+"package.json")), lock=JSON.parse(text(root+"package-lock.json"));
-    expect(p.version).toBe("3.4.0");
+    expect(p.version).toBe("3.5.0");
     expect(lock.version).toBe(p.version);
     expect(lock.packages[""].version).toBe(p.version);
   }

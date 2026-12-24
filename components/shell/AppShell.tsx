@@ -226,7 +226,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     {href:"/checklists",label:"Checklists",detail:"Questions asked in an inspection",icon:"list"},
     {href:"/reference",label:"Reference data",detail:"The choices offered in lists",icon:"sliders"},
     {href:"/custom-fields",label:"Custom fields",detail:"Extra details to record on assets",icon:"pencil"},
-    {href:"/import",label:"Import a workbook",detail:"Bring in records from Excel",icon:"upload"},
+    {href:"/import",label:"Import a list or workbook",detail:"Bring in records from Excel or a .csv file",icon:"upload"},
     {href:localSettings,label:"Settings",detail:"This PC, backups and preferences",icon:"gear"},
   ];
   const nav=[...navGroups.flatMap(g=>g.entries),...adminEntries];
@@ -279,6 +279,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
     const typed = query.trim();
     const matching = typed ? all.filter((command) => command.label.toLowerCase().includes(typed.toLowerCase()) || (command.page && command.page in destinations && pageMatches(command.page as HostedPage, typed))) : all;
     if (typed) {
+      if (!hidden.has("/checkouts")) matching.unshift({ label: `Find “${typed}” in loans`, hint: "who has it, what it is or CO number", icon: "handout", run: () => router.push(`/checkouts?q=${encodeURIComponent(typed)}`) });
       matching.unshift({ label: `Find “${typed}” in assets`, hint: "name, tag, serial, model, IP or AnyDesk", icon: "search", run: () => router.push(`/inventory?q=${encodeURIComponent(typed)}`) });
     }
     return matching.slice(0, 9);
@@ -367,7 +368,7 @@ export function AppShell({ summary: initial, children }: { summary: HomeSummary;
           <div className="af-panel-title"><h2>Help centre</h2><button type="button" className="button" onClick={()=>help.current?.close()}>Close</button></div>
           <FlowRow href="/labs" icon="pin" title="Set up a site" detail="Add a location for equipment and inspections"/>
           <FlowRow href="/inventory?scan=1" icon="scan" title="Find an asset" detail="Scan a label or type a tag"/>
-          <FlowRow href="/import" icon="upload" title="Import a workbook" detail="Review the records before saving"/>
+          <FlowRow href="/import" icon="upload" title="Import a list or workbook" detail="Review the records before saving"/>
           <FlowRow href="/settings?backups=history#settings-google" icon="archive" title="Backup history" detail="Check recent copies and schedules"/>
         </dialog>
         <div className="shell-main">

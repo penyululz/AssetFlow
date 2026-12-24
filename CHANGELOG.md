@@ -6,12 +6,39 @@ The project started as "LabReport v3", was renamed "Asset Management", and becam
 
 | Version | Date | In one line |
 |---|---|---|
+| [3.5.0](#350--24-december-2026) | 24 Dec 2026 | Import the equipment list you already have, download it again, and lending in fewer steps |
 | [3.4.0](#340--23-december-2026) | 23 Dec 2026 | Linux and Docker, asset profiles, QR labels and audits, backup history, valuation, reports for any kind of asset, quicker and smaller |
 | [3.3.0](#330--15-december-2026) | 15 Dec 2026 | Accounts and tickets removed: one operator, no sign-in, no "someone else must approve" rules |
 | [3.2.0](#320--14-december-2026) | 14 Dec 2026 | Automatic and Google Drive backups, a settable time zone, delete for archived things, a simpler menu, faster inventory; the team workspace removed |
 | [3.1.1](#311--15-to-23-october-2026) | 15–23 Oct 2026 | Weekly carry-over, tags by product type, work status from the weekly report, a fuller weekly Excel |
 | [3.1.0](#310--14-october-2026) | 14 Oct 2026 | The first AssetFlow release: new name, logo and design, and ticketing |
 | [3.0](#30--8-to-10-october-2026) | 8–10 Oct 2026 | The first versions: inventory, weekly inspections, reports, and the move to one program on one computer |
+
+---
+
+## 3.5.0 — 24 December 2026
+
+### Added
+- **Import the list you already have.** An Excel or .csv list in its own layout can be imported as it is. AssetFlow suggests what each column is, shows what will be recorded and what will be left out before anything is saved, and can add the site, its rooms and the people in charge on the way.
+- **Undo an import.** Deletes the records an import of a list added, except those changed or used since.
+- **Download the asset list** as Excel or CSV, with the filters you have chosen. The file can be imported into another copy of AssetFlow.
+- **Change a loan's return date** without returning it and lending it again. What the date was stays on the loan.
+- **Search the loans** by borrower, asset, tag, purpose or CO number, also from the search box at the top.
+- **Lend several assets to one person, and take several loans back, in one step.** Either all of them are recorded or none is.
+- **Names are offered when you hand something out**, so the same person is written the same way each time.
+- **Two filters**: loans past their return date, and assets with units not working or whose number of units changed.
+
+### Changed
+- "Import a workbook" is now **Import a list or workbook**. AssetFlow's own workbook is recognised and imported as before.
+
+### Fixed
+- **Choose something to lend** showed nothing until assets had been checked, though they could be lent. It now lists exactly what can go out, and choosing an asset opens its hand-out form.
+- In Assets, typing a new search right after another one could put the earlier words back in the box. What you type now stays, and choosing a filter applies what stands in the box.
+- A list that could not be loaded said it might not have been saved. It now says that it could not be loaded and that nothing was changed.
+- AssetFlow's own workbook can be imported before there is a site. Its sites can be added from the import.
+- On Home, the lines under what needs attention for units not working, changed numbers and late loans open only what they count, not the whole list.
+- **Open the import** in Background work opens a finished import instead of saying it was not a workbook.
+- Notes written on several lines are shown on several lines.
 
 ---
 

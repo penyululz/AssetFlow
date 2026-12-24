@@ -490,6 +490,9 @@ form.toolbar { display: block; }
 .saved-views .hint { flex-basis: 100%; }
 .list-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 24px; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--am-accent-soft); border: 1px solid var(--am-accent); border-radius: var(--am-radius-panel); }
+.bulk-note { display: flex; flex: 1 1 260px; align-items: center; gap: 8px; }
+.bulk-note > span { white-space: nowrap; }
+.bulk-note input { flex: 1 1 auto; min-width: 0; }
 .bulk-bar > strong { margin-right: 4px; font-variant-numeric: tabular-nums; }
 [data-testid="bulk-bar"] { position: sticky; top: calc(var(--am-header) + 8px); z-index: 3; }
 
@@ -664,6 +667,9 @@ p.picked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; p
 .flow li[data-done] .step-number { background: var(--am-surface-subtle); }
 .check { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: var(--am-control); cursor: pointer; }
 .check input { width: 18px; height: 18px; flex: none; margin: 0; }
+/* Words somebody typed on more than one line, such as notes, keep their lines. */
+.as-written { white-space: pre-line; overflow-wrap: anywhere; }
+/* One with nothing to focus inside it takes the focus itself (tabIndex 0), so the arrow keys can reach its hidden columns. */
 .table-scroll { position: relative; overflow-x: auto; scrollbar-width: thin; }
 details > summary { cursor: pointer; }
 
@@ -768,6 +774,8 @@ main#main .card > p.muted, main#main .notice, main#main > .stack-lg > p { max-wi
   .plain-table tr { padding: 8px 0; border-bottom: 1px solid var(--am-border); background: transparent !important; }
   .plain-table td { border: 0; padding: 1px 0; }
   .plain-table .num { text-align: left; }
+  /* Tables whose values say nothing without their heading: a row number, a quantity, "None". */
+  .plain-table.labelled td[data-label]::before { content: attr(data-label) ": "; color: var(--am-text-secondary); font-size: 13px; font-weight: 400; }
   .transfer-lines .num { display: flex; justify-content: space-between; gap: 12px; }
   .transfer-lines .num::before { content: attr(data-label); color: var(--am-text-secondary); }
   .plain-table td[data-label="When"], .plain-table td[data-label="Who"] { display: inline; color: var(--am-text-secondary); font-size: 13px; }

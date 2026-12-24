@@ -27,7 +27,7 @@ export async function reservedUnits(tx: Tx, itemId: string, window: DateWindow, 
 }
 
 /** Open work that keeps an item from being lent: it is out of service, or a damaged return is not finished. */
-const loanHold=(itemId:SQL)=>sql`select 1 from work_orders w join ref_options st on st.id=w.status_id
+export const loanHold=(itemId:SQL)=>sql`select 1 from work_orders w join ref_options st on st.id=w.status_id
     where w.item_id=${itemId} and (w.downtime_since is not null or
       (st.seed_key is distinct from 'work_status.completed' and exists(
         select 1 from audit_events e where e.action='checkout.return' and e.detail->>'repairId'=w.id::text))) limit 1`;

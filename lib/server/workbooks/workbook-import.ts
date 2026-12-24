@@ -30,7 +30,7 @@ import { isDate, isFriday } from "@/lib/domain/weeks";
 import type { Actor } from "../auth";
 import { rows, type Db } from "../db";
 import { AppError, validation } from "../errors";
-import { fileBytes, requireFileRead } from "../files";
+import { requireFileRead } from "../files";
 import { getWeek, type WeekView } from "../inspections/inspections";
 import { registerJob } from "../jobs";
 import type { EnsureItemResult } from "../actions/import-item";
@@ -39,7 +39,12 @@ import { executeMutation, lookupMutation } from "../mutations";
 import { localPrincipal } from "../principal";
 import { assetNumberHolder } from "../actions/item-create";
 import { inactivePersonOnImport, normalizePersonName, peopleNamed } from "../sites/people";
-import { readWorkbook, type EntryRow, type RegisterRow, type Workbook } from "./workbook";
+import { NEW_SITE, type ListTab } from "@/lib/domain/asset-list";
+import { gridsOf, newSiteName } from "./list-import";
+import { listTabs } from "./list-plan";
+import { stepId } from "./step-id";
+import { readGrids, type EntryRow, type RegisterRow, type Workbook } from "./workbook";
+import type { Grid } from "./workbook-load";
 import { loadLists, mapRow, productTypeOf, type Lists, type Mapped } from "./workbook-map";
 import { isUuid } from "../query-helpers";
 
@@ -51,21 +56,11 @@ const lower = (text: string) => text.toLowerCase();
 const pairKey = (room: string, item: string, tag = "") => JSON.stringify(tag ? [lower(room), lower(item), lower(tag)] : [lower(room), lower(item)]);
 const addDays = (date: string, days: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + days * 86_400_000).toISOString().slice(0, 10);
 
-/** A request identity that is the same every time the same step of the same job is run. */
-export function stepId(jobId: string, step: string): string {
-  const hex = createHash("sha256").update(`${jobId}|${step}`).digest("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+export { stepId };
 
-async function workbookOf(db: Db, actor: Actor, fileId: string): Promise<{ book: Workbook; name: string }> {
-  const file = await requireFileRead(db, actor, fileId);
-  if (file.purpose !== "import") throw validation([{ path: "fileId", message: "Choose a workbook that was sent for import." }]);
-  try {
-    return { book: await readWorkbook(await fileBytes(file)), name: file.name };
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    throw new AppError(400, "NOT_A_WORKBOOK", "This file could not be read as an Excel workbook. Save it again as .xlsx and send it again.");
-  }
+async function workbookOf(db: Db, actor: Actor, fileId: string): Promise<{ book: Workbook; grids: Grid[]; name: string }> {
+  const { grids, name } = await gridsOf(db, actor, fileId);
+  return { book: readGrids(grids), grids, name };
 }
 
 type Spec = {
@@ -242,6 +237,8 @@ export type WorkbookPreview = {
   problemCount: number;
   /** People named in the register's Person in charge column that are not in the directory: made when the import is run, not before. */
   newPeople: string[];
+  /** Every tab as it stands, for a list in a layout of somebody's own (see list-import.ts). */
+  list?: ListTab[];
 };
 
 registerJob<{ fileId: string; scoped?:SiteRead }, never>("workbook.read", {
@@ -260,7 +257,7 @@ registerJob<{ fileId: string; scoped?:SiteRead }, never>("workbook.read", {
   },
   async run({ db, actor, payload, progress }) {
     await progress({ done: 0, total: 1, message: "Reading the workbook." });
-    const { book, name } = await workbookOf(db, actor, payload.fileId);
+    const { book, grids, name } = await workbookOf(db, actor, payload.fileId);
     if(payload.scoped){
       const result=await db.transaction(tx=>reviewSite(tx,actor,payload.scoped!,book,name),{isolationLevel:"repeatable read"});
       return {result,message:"Review the proposed changes."};
@@ -315,7 +312,9 @@ registerJob<{ fileId: string; scoped?:SiteRead }, never>("workbook.read", {
       problems: problems.slice(0, 300),
       problemCount: problems.length,
       newPeople: profile.newPeople,
+      list: listTabs(grids),
     };
+    if (!book.rooms.length) return { result: preview, message: "Read the file. Say what each of its columns is. Nothing has been imported yet." };
     return { result: preview, message: `Read ${book.weeks.length} weekly ${book.weeks.length === 1 ? "tab" : "tabs"} and ${items.length} items. Nothing has been imported yet.` };
   },
 });
@@ -342,7 +341,7 @@ type ImportState = {
   /** The day the job began, used wherever a date has to be assumed, so a job resumed after midnight assumes the same one. */
   effectiveDate?: string;
 };
-export type ImportResult = Omit<ImportState, "next" | "v" | "items" | "planVersion" | "planFingerprint" | "effectiveDate"> & { weeks: { sheet: string; weekEnding: string }[]; note: string };
+export type ImportResult = Omit<ImportState, "next" | "v" | "items" | "planVersion" | "planFingerprint" | "effectiveDate"> & { weeks: { sheet: string; weekEnding: string }[]; note: string; /** Sites the import added. Absent from imports made before it could. */ sites?: { id: string; code: string; name: string }[]; /** The sites the weeks were recorded for. */ labIds?: string[] };
 
 type Step =
   | { kind: "item"; room: string; item: string; tag: string }
@@ -361,12 +360,19 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     if (!isUuid(source.fileId)) throw validation([{ path: "fileId", message: "Choose a workbook." }]);
     const file = await requireFileRead(tx, actor, source.fileId);
     if (file.purpose !== "import") throw validation([{ path: "fileId", message: "Choose a workbook that was sent for import." }]);
-    const rooms = Object.fromEntries(Object.entries((source.rooms ?? {}) as Record<string, unknown>).filter((entry): entry is [string, string] => isUuid(entry[1])));
+    const rooms = Object.fromEntries(Object.entries((source.rooms ?? {}) as Record<string, unknown>).filter((entry): entry is [string, string] => isUuid(entry[1]) || entry[1] === NEW_SITE));
     if (Object.keys(rooms).length === 0) throw validation([{ path: "rooms", message: "Say which site at least one room is." }]);
     const labs = rows<{ id: string }>(await tx.execute(sql`select id from labs where archived_at is null`)).map((lab) => lab.id);
-    if (Object.values(rooms).some((labId) => !labs.includes(labId))) throw validation([{ path: "rooms", message: "Choose sites that are in use." }]);
+    const chosen = Object.values(rooms).filter((labId) => labId !== NEW_SITE);
+    if (chosen.some((labId) => !labs.includes(labId))) throw validation([{ path: "rooms", message: "Choose sites that are in use." }]);
+    // A room of the workbook may become a new site with the room's own name, so an import does not have to wait for one.
+    for (const [room, choice] of Object.entries(rooms)) {
+      if (choice !== NEW_SITE) continue;
+      if (room.length > 80) throw validation([{ path: "rooms", message: "A site's name can be up to 80 characters. Create the site first, then choose it here." }]);
+      await newSiteName(tx, room, "rooms");
+    }
     // Two rooms may be the same lab, but then an item named in both could not be told apart.
-    if (new Set(Object.values(rooms)).size !== Object.keys(rooms).length) throw validation([{ path: "rooms", message: "Each room must be a different site: two rooms cannot be imported into one site." }]);
+    if (new Set(chosen).size !== chosen.length) throw validation([{ path: "rooms", message: "Each room must be a different site: two rooms cannot be imported into one site." }]);
     const weeks = Object.fromEntries(Object.entries((source.weeks ?? {}) as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""));
     const today = rows<{ today: string }>(await tx.execute(sql`select to_char((now() at time zone ${timeZone()})::date, 'YYYY-MM-DD') as today`))[0]!.today;
     for (const [sheet, date] of Object.entries(weeks)) {
@@ -469,11 +475,21 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     const save = (action: string, body: unknown, step: string) => executeMutation(db, localPrincipal(actor), { action, requestId: stepId(id, step), payload: body }, guard);
     const already = (step: string) => lookupMutation(db, actor, stepId(id, step));
 
+    // Sites this import adds. Their steps have identities too, so a job picked up again finds the ones it made.
+    const labOf = { ...payload.rooms };
+    const sites: ImportResult["sites"] = [];
+    for (const [room, choice] of Object.entries(payload.rooms)) {
+      if (choice !== NEW_SITE) continue;
+      const { lab } = (await save("lab.create", { name: room }, JSON.stringify(["site", room]))) as { lab: { id: string; code: string; name: string } };
+      labOf[room] = lab.id;
+      sites.push({ id: lab.id, code: lab.code, name: lab.name });
+    }
+
     const views = new Map<string, WeekView & { inspectionId: string; open: boolean }>();
     async function weekOf(sheet: string, room: string) {
       const key = JSON.stringify([sheet, room]);
       if (!views.has(key)) {
-        const labId = payload.rooms[room]!;
+        const labId = labOf[room]!;
         const weekEnding = payload.weeks[sheet]!;
         const opened = (await save("inspection.open", { labId, weekEnding }, `open:${labId}:${weekEnding}`)) as { inspection: { id: string } };
         const view = await getWeek(db, actor, labId, weekEnding);
@@ -487,7 +503,7 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     for (let index = now.next; index < steps.length; index++) {
       const step = steps[index]!;
       const skip = (reason: string) => now.skipped.push({ sheet: step.kind === "item" ? null : step.sheet, room: step.room, item: step.tag ? `${step.item} (${step.tag})` : step.item, reason });
-      const labId = payload.rooms[step.room]!;
+      const labId = labOf[step.room]!;
       const pair = pairKey(step.room, step.item, step.tag);
       // The record found or made by this item's own step. A job begun before that was remembered looks it up again.
       const recordOf = async (key: string) => now.items![pair] ?? ((await save("import.ensureItem", { labId, name: step.item, create: null, tag: step.tag || undefined }, `find:${key}`)) as EnsureItemResult).itemId;
@@ -618,6 +634,8 @@ registerJob<ImportPayload, ImportState>("workbook.import", {
     const { next: _next, v: _v, items: _items, planVersion: _plan, planFingerprint: _fingerprint, effectiveDate: _date, ...totals } = now;
     const result: ImportResult = {
       ...totals,
+      sites,
+      labIds: Object.values(labOf),
       weeks: chosen.map((week) => ({ sheet: week.sheet, weekEnding: payload.weeks[week.sheet]! })),
       note: "The imported weeks are drafts. Open each one, check it against the workbook, and submit it yourself.",
     };

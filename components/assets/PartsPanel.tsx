@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import { formatDate } from "@/lib/client/format";
-import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { ItemRow, Seat } from "@/lib/client/types";
 import { useShell } from "../shell/AppShell";
 import { Icon } from "../ui/Icon";
@@ -30,7 +30,7 @@ export function PartsPanel({ item, canWrite, onChanged }: { item: Target; canWri
       setView(await read<View>(`/api/items/${item.id}/parts`));
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
     }
   }, [item.id]);
   useEffect(() => void load(), [load]);

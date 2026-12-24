@@ -59,7 +59,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
       where i.archived_at is null and i.lifecycle = 'active' and i.kind <> 'supply' and ${currentHasGroup(["functional_condition.not_working"])}`),
     "item with units not working in its current condition",
     "items with units not working in their current condition",
-    "/inventory",
+    "/inventory?state=not_working",
     "bad",
   );
   add("not_assessed", await one(sql`select count(*)::int as n from (${latest}) x where x.assessment_id is null`), "asset whose condition was never checked", "assets whose condition was never checked", "/inventory?cond=none", "info");
@@ -68,7 +68,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
     await one(sql`select count(*)::int as n from (${latest}) x where x.assessment_id is not null and x.assessed_revision is distinct from x.pool_revision`),
     "item whose number of units changed since it was assessed",
     "items whose number of units changed since they were assessed",
-    "/inventory",
+    "/inventory?state=recount",
     "warn",
   );
   add(
@@ -76,7 +76,7 @@ export async function attention(tx: Tx, actor: Actor): Promise<AttentionLine[]> 
     await one(sql`select count(*)::int as n from checkouts c join items i on i.id = c.item_id where c.status = 'active' and c.due_date < ${today}::date`),
     "loan past its return date",
     "loans past their return date",
-    "/checkouts",
+    "/checkouts?overdue=1",
     "bad",
   );
   add(

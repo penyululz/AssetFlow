@@ -5,7 +5,7 @@ import { Button } from "../ui/WorkspaceUI";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
-import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import { useManagement } from "../shell/AppShell";
 import { DeleteDialog } from "../ui/DeleteDialog";
 import { Icon } from "../ui/Icon";
@@ -24,7 +24,7 @@ export function usePeople(inactive = false) {
       setPeople((await read<{ people: Person[] }>(`/api/people${inactive ? "?inactive=1" : ""}`)).people);
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
       setPeople((current) => current ?? []);
     }
   }, [inactive]);

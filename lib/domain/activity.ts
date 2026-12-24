@@ -3,6 +3,7 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   "item.create": "Added",
   "item.batchCreate": "Added several",
   "item.received": "Registered on delivery",
+  "item.import": "Imported from a list",
   "item.update": "Details changed",
   "item.acquisition": "Purchase or warranty details changed",
   "item.archive": "Archived",

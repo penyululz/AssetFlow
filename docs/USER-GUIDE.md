@@ -2,7 +2,7 @@
 
 A guide for using AssetFlow day to day. The desktop opens into one local workspace with access to every site. There is no email, password, staff account or sign-out step, and there are no tickets: record a problem directly as an issue or a work order.
 
-Home shows what needs doing today, and the menu on the left holds the everyday pages. **All tools**, near the bottom of the menu, lists every page with a line on what it is for, including the ones used less often: Rooms and storage, People in charge, Asset audits, Issues and work orders, Checklists, Reference data, Custom fields and Import a workbook.
+Home shows what needs doing today, and the menu on the left holds the everyday pages. **All tools**, near the bottom of the menu, lists every page with a line on what it is for, including the ones used less often: Rooms and storage, People in charge, Asset audits, Issues and work orders, Checklists, Reference data, Custom fields and Import a list or workbook.
 
 ## Setting up, once
 
@@ -11,7 +11,8 @@ Home shows what needs doing today, and the menu on the left holds the everyday p
 3. **Reference lists.** Conditions, issue types, product groups, categories and types are ready to use and can be extended under Reference data. Custom fields for a kind of item (a projector's lamp hours, say) are defined under Custom fields.
 4. **Places** (Rooms and storage under All tools). Rooms, store rooms and cabinets inside a site, if you want to record where things are kept. Anything in a store room counts as in storage.
 5. **People in charge.** Under People in charge, add the people who look after assets: a name (required), and optionally position, department, phone, email and a note. You can also skip this and add people later, or let an import add them.
-6. **Earlier records.** If you kept weekly reports in Excel, you can bring them in under Import a workbook: the workbook is read first, you choose which site each name in the workbook is and which Friday each tab is for, and the weeks arrive as drafts for you to check.
+6. **The list you already have.** If your equipment is in a spreadsheet, import it as it is: see [Bringing in a list you already keep](#bringing-in-a-list-you-already-keep). It can add the site, its rooms and the people in charge for you, so you can also do this first.
+7. **Earlier records.** If you kept weekly reports in Excel, you can bring them in under Import a list or workbook: the workbook is read first, you choose which site each name in the workbook is and which Friday each tab is for, and the weeks arrive as drafts for you to check.
 
 ## Every day
 
@@ -19,7 +20,17 @@ Home shows what needs doing today, and the menu on the left holds the everyday p
 
 **Find an item.** Search by name, tag, serial, brand, model, asset number, person in charge, IP address or AnyDesk ID. Choose a site or category, or press one of the words under the search box, such as **On loan** or **Needs repair**. **Filters** opens the rest: person in charge (or "No one in charge"), condition, warranty, archived records and saved views. **Columns** can also show the person in charge and the asset number; they are hidden until you tick them. Save a set of filters as a view.
 
-**Lend something.** On the asset, Loans, Hand out. Enter the person's name or a place, with a due date if you like. They do not need an account, and nobody has to confirm the hand-out. A unit that was found not working cannot be handed out, and the form says why. A unit that works only partly can go out if you say why; the reason is kept with the hand-out. If no check or assessment says what condition it is in, the form says so. (A hand-out made by an earlier version that is still waiting to be confirmed is listed on the Loans page, where you can confirm it.) When it comes back, record the return, in whole or in part. If it cannot be found, record what is known and account for the loss.
+**Download the list.** Above the list in Assets, **Download these as Excel or CSV** gives a file of every asset the filters show, not only the rows on the page: what the record says, then its condition, its availability, who it is lent to and when it was last verified. Custom fields that are filled in get a column each. One file holds up to 20,000 assets.
+
+**Lend something.** On the Loans page, **Choose something to lend** lists only what can go out now, including assets nobody has checked yet; choose one and its form opens. Or, on the asset, Loans, Hand out. Enter the person's name or a place, with a due date if you like. Names used before, and the people in charge, are offered as you type. They do not need an account, and nobody has to confirm the hand-out. A unit that was found not working cannot be handed out, and the form says why. A unit that works only partly can go out if you say why; the reason is kept with the hand-out. If no check or assessment says what condition it is in, the form says so. (A hand-out made by an earlier version that is still waiting to be confirmed is listed on the Loans page, where you can confirm it.) When it comes back, record the return, in whole or in part. If it cannot be found, record what is known and account for the loss.
+
+**Lend several to one person.** In Assets, tick them and choose **Hand out selected**. Each becomes a loan of its own, all with the same person and date. What cannot go is listed with the reason before you save, and if one is refused, none goes out. A group of units is handed out on its own page, where you say how many.
+
+**See what somebody has.** On the Loans page, search for their name. The search also finds an asset's name, its tag, what the loan is for, or its CO number. Tick **Show returned as well** to look through earlier loans.
+
+**Give more time.** On the loan, **Change return date**. The loan goes on; what the date was, who changed it, when and why stay on the loan. A later date is refused if the asset is set aside for somebody else on those days.
+
+**Take several back.** On the Loans page, tick the loans, or **Select all**, and record the returns together, with one note. Everything still out on those loans is recorded as back. If one of them changed in the meantime, nothing is recorded and the list is read again.
 
 **Request an asset.** On the asset, Loans, **Request this item**: how many, what for and, if you like, when it is needed. Open requests are listed under Loans. A request is a note that someone wants the asset. It does not set anything aside.
 
@@ -73,15 +84,32 @@ Reports, for a week or any period, can be read on screen, printed, or downloaded
 - **A save that might not have gone through** (the network dropped) is not reported as failed. Your entries are kept and the same save is tried again, so it cannot be applied twice.
 - **Unknown is not healthy.** Availability figures count only what was checked and found working.
 
+## Bringing in a list you already keep
+
+An equipment list in your own layout can be imported as it is, from an Excel workbook (.xlsx) or a .csv file of up to 5,000 rows. The headings do not have to match anything, there can be a title above them, and you do not need a site first.
+
+1. **Choose the file.** Open Import a list or workbook, choose the file and press **Read the file**.
+2. **Say what each column is.** AssetFlow suggests what each column holds from its heading and shows the first values in it. Change any that is wrong. A column set to **Keep in the notes, with its heading** is added to the asset's notes under its heading; one set to **Leave out** is not brought in. Choose the site the list belongs to, or **Add a new site** and name it. If the list has a Site column, that is used instead.
+3. **Check what will be added.** Nothing has been saved yet. You see how many records there will be, the first of them as they will be recorded, the new sites, rooms and people, every value that does not fit its field, and every row that will be left out and why. Words that are not one of your product types can be matched to one here.
+4. **Import.** The rows are added one at a time. You can leave the page, and stop it part way: what was added stays, and importing the same list again adds only the rest.
+
+Prices and dates are only recorded when they are certain. A price in another currency, or a date that is not a whole date, is kept in the notes in the list's own words. A condition written in your list ("Good") is kept in the notes too, because nobody has checked it in AssetFlow: the asset shows "Not checked yet" until somebody does.
+
+A row that is already here is left out and said: its asset tag, asset number or serial number is on a record, or, when it has none of those, the site already has a record with the same name.
+
+**Undo this import**, on the import's result, deletes the records that import added. A record you have changed since, or that has a loan, a check, a repair or anything else recorded on it, is kept and listed. Sites, rooms and people the import added also stay. To find an earlier import, open Background work and press **Open the import**.
+
+A list downloaded from Assets can be imported into another copy of AssetFlow the same way.
+
 ## Recording in Excel and importing it
 
 AssetFlow runs on one computer. For checks done away from it (on site, by someone else, or a first count of a new site), record in the workbook the program makes and import it afterwards.
 
-1. **Get the workbook.** Open Import a workbook, choose a site and the week's Friday under "Get a workbook to fill in", and download it. Its columns are the system's own fields and its drop-downs are your lists as they are now. For a site it already lists everything the site has, each with its asset ID.
+1. **Get the workbook.** Open Import a list or workbook, choose a site and the week's Friday under "Or get a workbook to fill in", and download it. Its columns are the system's own fields and its drop-downs are your lists as they are now. For a site it already lists everything the site has, each with its asset ID.
 2. **Asset_Register tab.** One row per record. Add a row for anything new. **Asset number** and **Person in charge** are optional columns (older workbooks without them still import): the asset number must be different for every item, however it is spaced or capitalised, and a row whose number is taken, by an item or by an earlier row, is left out and said. A person is matched by name ignoring capitals and spaces; a name nobody has is added to People in charge when the import runs, and an inactive person makes the row a problem ("<name> is inactive. Make them active, or change the name."). Import fills these for new records only. **Brand / model** goes into Model. Leave Asset ID empty for something new: the site's next ID is given on import and can be changed on the record afterwards. An ID is never reused for a different asset.
 3. **WEEK tab.** For each row choose the Condition and enter the Date checked. If some of a quantity differ, use one row for each (8 Working, 2 Not working), with the same Item and Asset ID. A row with no Condition is left out and said; it is never taken to be working.
 4. **When something is wrong.** Issue type raises an issue against the asset for the row's quantity. Action needed, Priority, Owner and Due date raise a work order. A problem already open from an earlier week is not raised again.
-5. **Import.** Import a workbook shows, before anything is saved: the records that will be made, the asset ID each gets, the product type each gets (from the equipment type, such as "PC / desktop" for a desktop computer, or from the item's name when that is exactly a product type, such as "Router"), what every fault and action will be recorded as, the people who will be added, and every row that cannot be used and why. Imported weeks are drafts: open each one, check it, and submit it yourself.
+5. **Import.** Choose the filled-in workbook under Import a list or workbook. If a site in it is not here yet, choose **Add … as a new site** for it. You are shown, before anything is saved: the records that will be made, the asset ID each gets, the product type each gets (from the equipment type, such as "PC / desktop" for a desktop computer, or from the item's name when that is exactly a product type, such as "Router"), what every fault and action will be recorded as, the people who will be added, and every row that cannot be used and why. Imported weeks are drafts: open each one, check it, and submit it yourself.
 
 What an import never does: change or overwrite an existing record or result, submit a week, resolve an issue, or close a work order.
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
-import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { Supplier } from "@/lib/client/types";
 import { useManagement } from "../shell/AppShell";
 import { TextField } from "../assets/ItemFields";
@@ -17,7 +17,7 @@ export function useSuppliers(enabled=true,lab?:string) {
       setSuppliers((await read<{ suppliers: Supplier[] }>("/api/suppliers"+(lab?"?lab="+lab:""))).suppliers);
       setError("");
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
     }
   }, [enabled,lab]);
   useEffect(() => void load(), [load]);

@@ -10,6 +10,8 @@ import { useShell } from "../shell/AppShell";
 import { Icon } from "../ui/Icon";
 import { JobCancel, JobProgress, jobOpen, useJob } from "./JobsScreen";
 import { useForm } from "../ui/useForm";
+import { NEW_SITE, type ListTab } from "@/lib/domain/asset-list";
+import { ListImportProgress, MatchColumns, ReviewList } from "./ListImport";
 
 type Preview = {
   fileId: string;
@@ -23,39 +25,65 @@ type Preview = {
   problems: { sheet: string; row: number | null; message: string }[];
   problemCount: number;
   newPeople?: string[];
+  /** Every tab as it stands, for a list in a layout of one's own. Absent from a workbook read before that was offered. */
+  list?: ListTab[];
 };
-type Result = { peopleCreated?: string[]; issuesRaised?: number; workRaised?: number; alreadyOpen?: number; created: number; existing: number; recorded: number; skipped: { sheet: string | null; room: string; item: string; reason: string }[]; weeks: { sheet: string; weekEnding: string }[]; note: string };
-type Stage = { readJob?: string; importJob?: string; rooms?: Record<string, string> };
+type Result = { sites?: { id: string; code: string; name: string }[]; labIds?: string[]; peopleCreated?: string[]; issuesRaised?: number; workRaised?: number; alreadyOpen?: number; created: number; existing: number; recorded: number; skipped: { sheet: string | null; room: string; item: string; reason: string }[]; weeks: { sheet: string; weekEnding: string }[]; note: string };
+/** `own` is set when the person says a workbook AssetFlow recognised is to be read as a list of their own. The last three are the steps of importing one. */
+type Stage = { readJob?: string; importJob?: string; rooms?: Record<string, string>; own?: boolean; checkJob?: string; listJob?: string; undoJob?: string };
 type Choices = { rooms: Record<string, string>; weeks: Record<string, { use: boolean; date: string }>; raise?: boolean };
 
-/** Bringing in the weekly-report workbooks the labs kept before: read first, look, then import. */
+/** Bringing in what somebody already keeps: a list in any layout, or AssetFlow's own workbook. Read first, look, then import. */
 export function ImportScreen({ job }: { job?: string }) {
   const shell = useShell();
   // Which workbook is being worked on is kept, so leaving the page (or the host doing the work) loses nothing.
-  const stage = useKept<Stage>(shell.user.id, "import:stage", job ? { readJob: job } : {});
+  const stage = useKept<Stage>(shell.user.id, "import:stage", {});
+  // Opened from Background work: that piece of work is shown, whatever was on this page before. Once only, so
+  // choosing another file afterwards is not undone by the address.
+  const [asked, setAsked] = useState(job && !Object.values(stage.value).includes(job) ? job : null);
+  const opened = useJob(asked);
+  const openedKind = opened.job?.kind;
+  useEffect(() => {
+    if (!asked || !openedKind) return;
+    stage.set(openedKind === "workbook.import" ? { importJob: asked } : openedKind === "workbook.list.import" ? { listJob: asked } : { readJob: asked });
+    setAsked(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, openedKind]);
   const reading = useJob(stage.value.readJob ?? null);
   const importing = useJob(stage.value.importJob ?? null);
   const preview = reading.job?.status === "done" && reading.job.kind === "workbook.read" ? (reading.job.result as Preview) : null;
   const result = importing.job?.status === "done" ? (importing.job.result as Result) : null;
+  // A site the import added is offered everywhere at once, not after the next reload.
+  const added = result?.sites;
+  useEffect(() => {
+    for (const site of added ?? []) shell.addLab(site);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [added]);
+  // Nothing in AssetFlow's own layout, or the person says so: the columns are matched by hand.
+  const recognised = Boolean(preview && preview.rooms.length > 0);
+  const file = preview?.list?.length && (stage.value.own || !recognised) ? { fileId: preview.fileId, fileName: preview.fileName, list: preview.list } : null;
+  const { importJob, listJob, checkJob, undoJob } = stage.value;
+  const started = Boolean(stage.value.readJob || importJob || listJob);
+  const steps = file || listJob ? ["Choose a file", "Say what each column is", "Check what will be added", "Import and result"] : ["Choose a file", "Read the file", "Review and confirm", "Import and result"];
+  const current = importJob || listJob ? 3 : file ? (checkJob ? 2 : 1) : preview ? 2 : started ? 1 : 0;
 
   return (
     <div className="stack-lg">
       <header className="page-head">
         <div>
-          <h1>Import a workbook</h1>
-          <p className="muted">Bring in assets and weekly checks from an Excel workbook: AssetFlow&apos;s own, or the weekly-report workbooks used before it. Nothing is saved until you review what was found and choose to import.</p>
+          <h1>Import a list or workbook</h1>
+          <p className="muted">Bring in the equipment list you already keep, in any layout, or weekly checks from AssetFlow&apos;s own workbook. Nothing is saved until you review what was found and choose to import.</p>
         </div>
-        {(stage.value.readJob || stage.value.importJob) && !(importing.job && jobOpen(importing.job)) && (
+        {started && !(importing.job && jobOpen(importing.job)) && (
           <button type="button" className="button quiet" onClick={() => stage.clear()}>
-            Use another workbook
+            Use another file
           </button>
         )}
       </header>
 
       {/* Where this workbook is on its way in. It only reports the stage; it starts and saves nothing. */}
       <ol className="flow" aria-label="Import stages" data-testid="import-stages">
-        {(["Get a workbook and choose it", "Read the workbook", "Review and confirm", "Import and result"] as const).map((label, index) => {
-          const current = stage.value.importJob ? 3 : preview ? 2 : stage.value.readJob ? 1 : 0;
+        {steps.map((label, index) => {
           return (
             <li key={label} aria-current={index === current ? "step" : undefined} data-done={index < current || undefined}>
               <span className="step-number">{index + 1}</span>
@@ -65,18 +93,41 @@ export function ImportScreen({ job }: { job?: string }) {
         })}
       </ol>
 
-      {!stage.value.readJob && <TemplateCard />}
-      {!stage.value.readJob && <UploadForm onStarted={(readJob) => stage.set({ readJob })} />}
+      {!started && asked && <section className="card stack" aria-label="Opening the import">{opened.error ? <p className="notice" role="status">{opened.error}</p> : <div className="skeleton" role="status" aria-busy="true" aria-label="Loading" />}</section>}
+      {!started && !asked && <UploadForm onStarted={(readJob) => stage.set({ readJob })} />}
+      {!started && !asked && <TemplateCard />}
 
       {stage.value.readJob && !preview && (
-        <section className="card stack" aria-label="Reading the workbook">
+        <section className="card stack" aria-label="Reading the file">
           {reading.error && <p className="notice" role="status">{reading.error}</p>}
           {reading.job ? <JobProgress job={reading.job} /> : !reading.error && <div className="skeleton" role="status" aria-busy="true" aria-label="Loading" />}
           {reading.job && reading.job.kind !== "workbook.read" && <p className="error-text">That is not a workbook that was read for import.</p>}
         </section>
       )}
 
-      {preview && !stage.value.importJob && <PreviewForm key={preview.fileId} preview={preview} onStarted={(importJob, rooms) => stage.set({ ...stage.value, importJob, rooms })} />}
+      {preview && !recognised && !file && (
+        <p className="notice" role="status">
+          <Icon name="info" /> {preview.list ? "There is nothing in this file." : "This file was read before lists in your own layout could be imported. Choose “Use another file” and read it again."}
+        </p>
+      )}
+      {preview && recognised && !file && !importJob && !listJob && (
+        <>
+          {(preview.list?.length ?? 0) > 0 && (
+            <p className="notice">
+              <Icon name="info" /> This was read as AssetFlow&apos;s own workbook.
+              <button type="button" className="button quiet" onClick={() => stage.set({ readJob: stage.value.readJob, own: true })}>
+                Match the columns yourself
+              </button>
+            </p>
+          )}
+          <PreviewForm key={preview.fileId} preview={preview} onStarted={(importJob, rooms) => stage.set({ ...stage.value, importJob, rooms })} />
+        </>
+      )}
+      {file && !checkJob && !listJob && <MatchColumns key={file.fileId} file={file} onChecking={(id) => stage.set({ ...stage.value, checkJob: id })} onStandard={recognised ? () => stage.set({ readJob: stage.value.readJob }) : undefined} />}
+      {file && checkJob && !listJob && (
+        <ReviewList key={checkJob} file={file} jobId={checkJob} onChecking={(id) => stage.set({ ...stage.value, checkJob: id })} onBack={() => stage.set({ ...stage.value, checkJob: undefined })} onImporting={(id) => stage.set({ ...stage.value, listJob: id })} />
+      )}
+      {listJob && <ListImportProgress key={listJob} jobId={listJob} undoJob={undoJob} onUndoing={(id) => stage.set({ ...stage.value, undoJob: id })} />}
 
       {stage.value.importJob && (
         <section className="card stack" aria-labelledby="import-progress" data-testid="import-progress">
@@ -90,7 +141,7 @@ export function ImportScreen({ job }: { job?: string }) {
               <Icon name="info" /> What was imported before it stopped is kept. Importing the same workbook again picks up where it stopped.
             </p>
           )}
-          {result && <ResultView result={result} rooms={stage.value.rooms ?? {}} />}
+          {result && <ResultView result={result} labIds={result.labIds ?? Object.values(stage.value.rooms ?? {})} />}
         </section>
       )}
     </div>
@@ -105,8 +156,8 @@ function TemplateCard() {
   const valid = isDate(week) && isFriday(week);
   return (
     <section className="card stack" aria-labelledby="import-template" data-testid="import-template">
-      <h2 id="import-template">Get a workbook to fill in</h2>
-      <p className="muted">It uses AssetFlow&apos;s fields and your current lists. Choose a site to have its assets listed with their asset IDs, ready for the week&apos;s check.</p>
+      <h2 id="import-template">Or get a workbook to fill in</h2>
+      <p className="muted">For weekly checks away from AssetFlow, or to start a list from nothing. It uses AssetFlow&apos;s fields and your current lists. Choose a site to have its assets listed with their asset IDs, ready for the week&apos;s check.</p>
       <div className="form-grid">
         <div className="field">
           <label className="label" htmlFor="template-lab">
@@ -158,7 +209,7 @@ function UploadForm({ onStarted }: { onStarted: (jobId: string) => void }) {
     setIssue(null);
     let fileId = form.value.fileId;
     if (!fileId) {
-      if (!picked) return setIssue("Choose the workbook.");
+      if (!picked) return setIssue("Choose the file.");
       setSending(true);
       try {
         const stored = await upload(picked, "import");
@@ -166,7 +217,7 @@ function UploadForm({ onStarted }: { onStarted: (jobId: string) => void }) {
         form.set({ fileId, fileName: stored.name });
       } catch (failure) {
         setSending(false);
-        return setIssue(failure instanceof ApiError ? failure.message : "The workbook could not be sent.");
+        return setIssue(failure instanceof ApiError ? failure.message : "The file could not be sent.");
       }
       setSending(false);
     }
@@ -182,25 +233,25 @@ function UploadForm({ onStarted }: { onStarted: (jobId: string) => void }) {
         void submit();
       }}
     >
-      <h2>1. Choose the filled-in workbook</h2>
+      <h2>1. Choose your file</h2>
       <div className="field">
         <label className="label" htmlFor="import-file">
-          Excel workbook (.xlsx)
+          Excel workbook (.xlsx) or .csv file
         </label>
         {form.value.fileId ? (
           <p id="import-file">{form.value.fileName} has been sent and is waiting to be read.</p>
         ) : (
-          <input id="import-file" ref={input} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => setPicked(event.target.files?.[0] ?? null)} aria-describedby="import-file-hint" aria-invalid={Boolean(issue) || undefined} />
+          <input id="import-file" ref={input} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={(event) => setPicked(event.target.files?.[0] ?? null)} aria-describedby="import-file-hint" aria-invalid={Boolean(issue) || undefined} />
         )}
         <span className="hint" id="import-file-hint">
-          The workbook from above, filled in, or an older one with weekly tabs that have the columns Site (or Lab or Room), Item, Quantity and Condition. Up to 20 MB. Your copy is not changed.
+          Your own list of equipment, tools or supplies, one row for each, in any layout: you say what its columns are at the next step. Or AssetFlow&apos;s workbook from below, filled in. Up to 20 MB, or 5 MB for a .csv file. Your copy is not changed.
         </span>
         {issue && <span className="error-text" role="alert">{issue}</span>}
       </div>
       {!issue && form.problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy || sending}>
-          {sending ? "Sending…" : form.busy ? "Starting…" : "Read the workbook"}
+          {sending ? "Sending…" : form.busy ? "Starting…" : "Read the file"}
         </button>
       </div>
     </form>
@@ -211,7 +262,8 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
   const shell = useShell();
   const labs = shell.summary.labs;
   const form = useForm<Choices>(`import:choices:${preview.fileId}`, {
-    rooms: Object.fromEntries(preview.rooms.map((room) => [room.room, room.suggestedLabId ?? ""])),
+    // Before there is any site to match, the sites the workbook names are the ones to add.
+    rooms: Object.fromEntries(preview.rooms.map((room) => [room.room, room.suggestedLabId ?? (labs.length === 0 ? NEW_SITE : "")])),
     // A tab is ticked only when the workbook is clear about its week. The others wait for a date from you.
     weeks: Object.fromEntries(preview.weeks.map((week) => [week.sheet, { use: Boolean(week.weekEnding), date: week.weekEnding ?? "" }])),
     raise: true,
@@ -244,7 +296,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
       <section className="card stack" aria-labelledby="import-found">
         <h2 id="import-found">2. What was found in {preview.fileName}</h2>
         <p>
-          {preview.weeks.length} weekly {preview.weeks.length === 1 ? "tab" : "tabs"}, {preview.items.length} items in {preview.rooms.length} {preview.rooms.length === 1 ? "site" : "sites"}. Nothing has been imported yet.
+          {preview.weeks.length} weekly {preview.weeks.length === 1 ? "tab" : "tabs"}, {preview.items.length} {preview.items.length === 1 ? "item" : "items"} in {preview.rooms.length} {preview.rooms.length === 1 ? "site" : "sites"}. Nothing has been imported yet.
         </p>
         {preview.problemCount > 0 && (
           <details open={preview.problemCount <= 12}>
@@ -291,6 +343,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
               </label>
               <select id={`import-site-${room.room}`} value={value.rooms[room.room] ?? ""} onChange={(event) => form.set({ ...value, rooms: { ...value.rooms, [room.room]: event.target.value } })}>
                 <option value="">Do not import these rows</option>
+                {!room.suggestedLabId && <option value={NEW_SITE}>Add “{room.room}” as a new site</option>}
                 {labs.map((lab) => (
                   <option key={lab.id} value={lab.id}>
                     {lab.code} – {lab.name}
@@ -343,7 +396,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
         {toMake.length === 0 ? (
           <p className="muted">Choose a site to see its items.</p>
         ) : (
-          <div className="table-scroll"><table className="plain-table">
+          <div className="table-scroll" tabIndex={0} role="group" aria-labelledby="import-items"><table className="plain-table labelled">
             <thead>
               <tr>
                 <th scope="col">Site in the workbook</th>
@@ -399,7 +452,7 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
         {reported.length === 0 ? (
           <p className="muted">{(preview.workCount ?? 0) === 0 ? "No row in this workbook reports a problem or asks for work." : "Choose a site and a week to see what their rows report."}</p>
         ) : (
-          <div className="table-scroll"><table className="plain-table">
+          <div className="table-scroll" tabIndex={0} role="group" aria-labelledby="import-work"><table className="plain-table labelled">
             <thead>
               <tr>
                 <th scope="col">Tab and row</th>
@@ -442,15 +495,14 @@ function PreviewForm({ preview, onStarted }: { preview: Preview; onStarted: (job
       {!issue && form.problem}
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy}>
-          {form.busy ? "Starting…" : `Import ${Object.keys(weeks).length} ${Object.keys(weeks).length === 1 ? "week" : "weeks"}`}
+          {form.busy ? "Starting…" : Object.keys(weeks).length === 0 ? "Import the assets" : `Import ${Object.keys(weeks).length} ${Object.keys(weeks).length === 1 ? "week" : "weeks"}`}
         </button>
       </div>
     </form>
   );
 }
 
-function ResultView({ result, rooms }: { result: Result; rooms: Record<string, string> }) {
-  const labIds = [...new Set(Object.values(rooms))];
+function ResultView({ result, labIds }: { result: Result; labIds: string[] }) {
   return (
     <div className="stack" data-testid="import-result">
       <dl className="facts">

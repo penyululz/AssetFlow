@@ -2,7 +2,7 @@
 
 import { useContext, useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
-import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { RefOption } from "@/lib/client/types";
 import { useManagement } from "../shell/AppShell";
 import { DeleteDialog } from "../ui/DeleteDialog";
@@ -65,7 +65,7 @@ export function CustomFieldsScreen({home,close}:{home?:SiteOptions;close?:()=>vo
       );
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
       setFields((current) => current ?? []);
     }
   }, []);

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { newRequestId, read, write } from "@/lib/client/api";
 import { formatDateTime } from "@/lib/client/format";
-import { saveFailureText } from "@/lib/client/save";
+import { loadFailureText, saveFailureText } from "@/lib/client/save";
 import { Icon } from "../ui/Icon";
 
 export type Notification = { id: string; kind: string; title: string; href: string; createdAt: string; read: boolean };
@@ -54,7 +54,7 @@ export function NotificationsScreen({ onRead }: { onRead?: (unread: number) => v
       onRead?.(loaded.unread);
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
       setData((current) => current ?? { notifications: [], unread: 0, nextCursor: null });
     }
   }, [onRead]);
@@ -75,7 +75,7 @@ export function NotificationsScreen({ onRead }: { onRead?: (unread: number) => v
       const next = await read<Loaded>(`/api/notifications?after=${encodeURIComponent(data.nextCursor)}`);
       setData({ ...next, notifications: [...data.notifications, ...next.notifications] });
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
     }
   }
 

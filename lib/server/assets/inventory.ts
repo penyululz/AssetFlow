@@ -8,8 +8,9 @@ import type { Kind } from "@/lib/domain/tags";
 import { activeLabs, inScope, type LabScope } from "../sites/labs";
 import type { Actor } from "../auth";
 import { rows, type Db, type Tx } from "../db";
-import { forbidden, notFound } from "../errors";
-import { iso } from "../query-helpers";
+import { forbidden, notFound, validation } from "../errors";
+import { iso, likePattern } from "../query-helpers";
+import { loanHold } from "../movements/reservations";
 import { currentConditionJoin, currentHasGroup } from "./condition";
 import type { CurrentCondition } from "@/lib/domain/condition";
 
@@ -140,6 +141,20 @@ const needsMaintenance = sql`(
   or exists (select 1 from work_orders w left join ref_options st on st.id = w.status_id where w.item_id = i.id and (w.downtime_since is not null or st.seed_key is null or st.seed_key not in (${terminalWork})))
   or ${currentHasGroup(["functional_condition.not_working", "functional_condition.partially_working", "functional_condition.intermittent"])})`;
 
+/**
+ * At least one unit can be handed out now: the rules of checkout.create (actions/checkouts.ts) as a filter, so a list
+ * of what to lend offers nothing that would be refused. An item nobody has checked yet can go out, so it is offered.
+ * Units set aside for a request depend on the dates of the loan, so they are left to the hand-out itself.
+ */
+const lendable = sql`(
+  i.kind <> 'supply' and i.archived_at is null and i.lifecycle = 'active' and i.transit_order_id is null and i.parent_id is null
+  and i.quantity
+    - (select coalesce(sum(c.quantity - c.returned_quantity), 0) from checkouts c where c.item_id = i.id and c.status = 'active')
+    - (select coalesce(sum((g->>'quantity')::int), 0) from jsonb_array_elements(cc.groups) g where cc.matches_pool and g->>'functionalKey' = 'functional_condition.not_working') >= 1
+  and not exists (${loanHold(sql`i.id`)})
+  and not (i.tracking = 'individual' and exists (select 1 from work_orders w join ref_options st on st.id = w.status_id
+    where w.item_id = i.id and st.seed_key in ('work_status.in_progress', 'work_status.under_testing', 'work_status.waiting_for_parts'))))`;
+
 export async function getItemRow(tx: Tx, id: string): Promise<ItemRow | null> {
   return rows<ItemRow>(await tx.execute(sql`select ${itemColumns} ${itemJoins} where i.id = ${id}`))[0] ?? null;
 }
@@ -179,6 +194,9 @@ export async function equipmentStatus(db:Db,allowed:LabScope,lab?:string){
   return groups;
 }
 
+/** Two questions about what is known of an item's units today, asked by Home's attention links. */
+export const STATES = ["not_working", "recount"] as const;
+
 export type InventoryQuery = {
   bucket?:EquipmentGroup;
   publicSearch?: boolean;
@@ -212,12 +230,15 @@ export type InventoryQuery = {
   equipmentOnly?: boolean;
   /** Only items that need maintenance: an open issue, a work order not finished or cancelled, or a unit not working, partly working or intermittent in the current condition (the newer of the weekly check and the latest assessment). */
   needsMaintenance?: boolean;
+  /** Only what can be handed out now. */
+  lendable?: boolean;
+  /** `not_working`: a unit is not working in the current condition. `recount`: the number of units has changed since the latest assessment. */
+  state?: (typeof STATES)[number];
   cursor?: string;
   limit?: number;
 };
 export type InventoryPage = { items: ItemRow[]; nextCursor: string | null; total: number; changeCursor: number };
 
-const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 const ORDER: Record<Sort, SQL> = {
   newest: sql`i.created_at desc, i.id desc`,
@@ -227,20 +248,20 @@ const ORDER: Record<Sort, SQL> = {
   updated: sql`i.updated_at desc, i.id desc`,
 };
 
-/** One page of inventory, from sites still in use. */
-export async function listInventory(db: Db, actor: Actor, query: InventoryQuery, allowed: LabScope = "all"): Promise<InventoryPage> {
+/**
+ * Which items a query is about, from sites still in use: the joins, the condition and the order that pick them.
+ * Null when nothing can match, as when the site is outside the request's scope.
+ */
+async function pickItems(db: Db, query: InventoryQuery, allowed: LabScope): Promise<{ from: SQL; where: SQL; order: SQL } | null> {
   const labs = await activeLabs(db);
   const labIds = labs.map((lab) => lab.id).filter((id) => inScope(allowed, id));
   if (query.labId && inScope(allowed, query.labId) && !labIds.includes(query.labId)) {
     throw forbidden("That site is archived or no longer exists.", "SITE_ARCHIVED");
   }
-  const changeCursor = Number(rows<{ c: string }>(await db.execute(sql`select coalesce(max(id), 0) as c from changes`))[0]?.c ?? 0);
   // A site outside the request's scope gives an empty page, as if it had nothing in it.
   const scope = query.labId ? (inScope(allowed, query.labId) ? [query.labId] : []) : labIds;
-  if (scope.length === 0) return { items: [], nextCursor: null, total: 0, changeCursor };
+  if (scope.length === 0) return null;
 
-  const limit = Math.min(Math.max(query.limit ?? 50, 1), 100);
-  const offset = Math.max(0, Number.parseInt(query.cursor ?? "0", 10) || 0);
   const filters: SQL[] = [sql`i.lab_id in (${sql.join(scope.map((id) => sql`${id}::uuid`), sql`, `)})`];
   if (query.archivedOnly) filters.push(sql`i.archived_at is not null`);
   else if (!query.archived) filters.push(sql`i.archived_at is null and i.lifecycle = 'active'`);
@@ -248,7 +269,7 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery,
   if(query.bucket){
     const groups=await equipmentStatus(db,scope);
     const ids=groups[query.bucket];
-    if(!ids.length)return {items:[],nextCursor:null,total:0,changeCursor};
+    if(!ids.length)return null;
     filters.push(sql`i.id = any(${sql.param(ids)}::uuid[])`);
   }
   if (query.kind) filters.push(sql`i.kind = ${query.kind}`);
@@ -268,6 +289,10 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery,
     filters.push(sql`(i.last_verified_at is null or i.last_verified_at < ((now() at time zone lr_time_zone())::date - make_interval(months => ${months}))::date)`);
   }
   if (query.needsMaintenance) filters.push(needsMaintenance);
+  if (query.lendable) filters.push(lendable);
+  if (query.state) filters.push(sql`i.kind <> 'supply'`);
+  if (query.state === "not_working") filters.push(currentHasGroup(["functional_condition.not_working"]));
+  if (query.state === "recount") filters.push(sql`la.id is not null and la.pool_revision is distinct from i.pool_revision`);
   for (const [list, column] of [[query.productTypes, sql`i.product_type_id`], [query.productCategories, sql`pt.parent_id`], [query.productGroups, sql`pc.parent_id`]] as const) {
     if (!list?.length) continue;
     const ids = list.filter((id) => /^[0-9a-f-]{36}$/i.test(id));
@@ -313,21 +338,58 @@ export async function listInventory(db: Db, actor: Actor, query: InventoryQuery,
   }
   const where = sql.join(filters, sql` and `);
   const withLatest = Boolean(
-    query.conditions?.length || query.physicalConditions?.length || query.issueTypes?.length || query.actions?.length,
+    query.conditions?.length || query.physicalConditions?.length || query.issueTypes?.length || query.actions?.length || query.state === "recount",
   );
-  const order = ORDER[query.sort ?? "newest"];
-  const total = Number(rows<{ n: string }>(await db.execute(sql`select count(*) as n ${pickJoins(withLatest, Boolean(query.needsMaintenance))} where ${where}`))[0]?.n ?? 0);
+  return { from: pickJoins(withLatest, Boolean(query.needsMaintenance || query.lendable) || query.state === "not_working"), where, order: ORDER[query.sort ?? "newest"] };
+}
+
+/** One page of inventory, from sites still in use. */
+export async function listInventory(db: Db, actor: Actor, query: InventoryQuery, allowed: LabScope = "all"): Promise<InventoryPage> {
+  // Read before the items, so a change made in between is told again rather than missed.
+  const changeCursor = Number(rows<{ c: string }>(await db.execute(sql`select coalesce(max(id), 0) as c from changes`))[0]?.c ?? 0);
+  const picked = await pickItems(db, query, allowed);
+  if (!picked) return { items: [], nextCursor: null, total: 0, changeCursor };
+  const { from, where, order } = picked;
+  const limit = Math.min(Math.max(query.limit ?? 50, 1), 100);
+  const offset = Math.max(0, Number.parseInt(query.cursor ?? "0", 10) || 0);
+  const total = Number(rows<{ n: string }>(await db.execute(sql`select count(*) as n ${from} where ${where}`))[0]?.n ?? 0);
   // The page is chosen first, by id, and only its rows get their full details. The ids are gathered into an array
   // first (`= any(array(...))`), so the per-row lookups (the current condition above all) run for the page only;
   // with `in (...)` the planner may work them out for every item and only then keep the page.
   const items = rows<ItemRow>(
     await db.execute(sql`
       select ${itemColumns} ${itemJoins}
-      where i.id = any(array(select i.id ${pickJoins(withLatest, Boolean(query.needsMaintenance))} where ${where} order by ${order} limit ${limit} offset ${offset}))
+      where i.id = any(array(select i.id ${from} where ${where} order by ${order} limit ${limit} offset ${offset}))
       order by ${order}`),
   );
   const nextCursor = offset + items.length < total ? String(offset + items.length) : null;
   return { items, nextCursor, total, changeCursor };
+}
+
+/** An item with everything its record says, for a file of the whole list. */
+export type FullItem = ItemRow & {
+  purchaseDate: string | null; supplier: string | null; unitCostMinor: number | null; currency: string | null; ipAddress: string | null; notes: string | null; retireReason: string | null;
+  custom: Record<string, string> | null;
+  /** Who has units of it now, with how many when it is more than one. */
+  lentTo: string | null;
+};
+/** Every item a query is about, in its order, up to `most`. Read a thousand at a time, so one long list does not hold everything at once. */
+export async function allItems(db: Db, query: InventoryQuery, most: number, allowed: LabScope = "all"): Promise<FullItem[]> {
+  const picked = await pickItems(db, query, allowed);
+  if (!picked) return [];
+  const ids = rows<{ id: string }>(await db.execute(sql`select i.id ${picked.from} where ${picked.where} order by ${picked.order} limit ${most + 1}`)).map((row) => row.id);
+  if (ids.length > most) throw validation([{ path: "query", message: `This list has more than ${most.toLocaleString("en-GB")} assets. Choose a site or a filter, and download it in parts.` }]);
+  const found = new Map<string, FullItem>();
+  for (let from = 0; from < ids.length; from += 1000) {
+    for (const item of rows<FullItem>(await db.execute(sql`
+      select ${itemColumns}, to_char(i.purchase_date, 'YYYY-MM-DD') as "purchaseDate", coalesce(pr.supplier, i.purchase_supplier) as supplier,
+        coalesce(pr.unit_cost_minor, i.unit_cost_minor)::float8 as "unitCostMinor", coalesce(pr.currency, i.currency) as currency, i.ip_address as "ipAddress", i.notes, i.retire_reason as "retireReason", i.custom,
+        (select string_agg(c.recipient_name || case when c.quantity - c.returned_quantity > 1 then ' (' || (c.quantity - c.returned_quantity) || ')' else '' end, '; ' order by c.number)
+          from checkouts c where c.item_id = i.id and c.status = 'active') as "lentTo"
+      ${itemJoins} left join purchase_receipts receipt on receipt.id = i.receipt_id left join purchase_requests pr on pr.id = receipt.request_id
+      where i.id = any(${sql.param(ids.slice(from, from + 1000))}::uuid[])`))) found.set(item.id, item);
+  }
+  return ids.map((id) => found.get(id)).filter((item): item is FullItem => item !== undefined);
 }
 
 /** Active shared names matching what is being typed (case- and space-insensitive). */

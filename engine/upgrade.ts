@@ -20,6 +20,7 @@ const RELEASES: { version: string; migrations: number }[] = [
   { version: "3.2.0", migrations: 34 },
   { version: "3.3.0", migrations: 40 },
   { version: "3.4.0", migrations: 49 },
+  { version: "3.5.0", migrations: 49 }, // no schema change: a database of 3.4.0 opens as it is
 ];
 /** The release a database with this many migrations belongs to. */
 export function versionAt(migrations: number): string {

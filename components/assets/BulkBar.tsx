@@ -1,8 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
 import type { ItemRow } from "@/lib/client/types";
+import { checkoutCapacity } from "@/lib/domain/condition";
+import { RecipientFields, useFreshRecipient } from "../loans/RecipientFields";
 import { useShell } from "../shell/AppShell";
 import { startArchive } from "./BulkArchive";
 import { Icon } from "../ui/Icon";
@@ -19,7 +22,7 @@ import { useForm } from "../ui/useForm";
  */
 export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; labs: { id: string; code: string; name: string }[]; onClear: () => void; onDone: () => void; merge?: (item: ItemRow) => void }) {
   const shell = useShell();
-  const [mode, setModeState] = useState<"idle" | "archive" | "send" | "assess" | "person" | "labels">("idle");
+  const [mode, setModeState] = useState<"idle" | "archive" | "send" | "assess" | "person" | "labels" | "lend">("idle");
   // What an action applies to is fixed when its confirmation opens: the rows as they were shown then, with their
   // versions and counts. Ticking or unticking rows afterwards does not change what is being confirmed.
   const [batch, setBatch] = useState<ItemRow[]>([]);
@@ -56,6 +59,11 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
         <button type="button" className="button small" onClick={() => setMode("person")} disabled={busy}>
           <Icon name="people" size={16} /> Set person in charge
         </button>
+        {!shell.summary.settings.hiddenParts.includes("checkouts") && (
+          <button type="button" className="button small" onClick={() => setMode("lend")} disabled={busy}>
+            <Icon name="handout" size={16} /> Hand out selected
+          </button>
+        )}
         <button type="button" className="button small" onClick={() => setMode("labels")} disabled={busy}>
           <Icon name="printer" size={16} /> Print labels
         </button>
@@ -87,6 +95,9 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
       {mode === "person" && (
         <PersonForm items={batch} onCancel={() => setMode("idle")} onSaved={(message) => { shell.toast({ message }); setMode("idle"); onDone(); }} />
       )}
+      {mode === "lend" && (
+        <LendForm items={batch} onCancel={() => setMode("idle")} onSaved={(message) => { shell.toast({ message }); setMode("idle"); onDone(); }} />
+      )}
       {mode === "send" &&
         (fromLabs.length !== 1 ? (
           <p className="notice" role="alert">
@@ -101,6 +112,80 @@ export function BulkBar({ items, labs, onClear, onDone }: { items: ItemRow[]; la
           <SendForm items={sendable} fromLabId={fromLabs[0]!} labs={labs} onCancel={() => setMode("idle")} onSaved={(ref) => { shell.toast({ message: `Sent ${count} on ${ref}. They are in transit until the other site receives them.` }); onDone(); }} />
         ))}
     </div>
+  );
+}
+
+/** Why an asset cannot go out with the others, or null when it can. The server decides again; this says it before anything is typed. */
+function notWithOthers(item: ItemRow): string | null {
+  if (item.tracking === "stock") return "is a supply, which is used up, not lent";
+  if (item.archived || item.lifecycle !== "active") return "is no longer in use";
+  if (item.inTransit) return "is on its way to another site";
+  if (item.checkedOut >= item.quantity) return "is already out";
+  if (item.tracking === "group") return "is a group: open it to say how many go";
+  const { verdict, why } = checkoutCapacity({ quantity: item.quantity, checkedOut: item.checkedOut, individual: true, activeWork: item.activeWork, current: item.condition, requested: 1 });
+  return verdict === "ok" ? null : verdict === "refused" ? `cannot go out. ${why}` : "works only partly: open it to say why it goes out";
+}
+
+/** One loan for each ticked asset, all to the same person or place. Either all of them go out or none does. */
+function LendForm({ items, onCancel, onSaved }: { items: ItemRow[]; onCancel: () => void; onSaved: (message: string) => void }) {
+  const form = useForm("bulk:lend", useFreshRecipient());
+  const [issue, setIssue] = useState<string | null>(null);
+  const checked = items.map((item) => ({ item, why: notWithOthers(item) }));
+  const going = checked.filter((one) => !one.why).map((one) => one.item);
+  const leftOut = checked.filter((one) => one.why);
+  const noun = (count: number) => `${count} ${count === 1 ? "asset" : "assets"}`;
+  const reasons = leftOut.length > 0 && (
+    <>
+      <p className="muted">Left out:</p>
+      <ul className="resolution-list" aria-label="Assets left out">
+        {leftOut.map(({ item, why }) => <li key={item.id}><span className="tag small">{item.tag}</span> <Link href={`/inventory/${item.id}?tab=custody`}>{item.name}</Link> {why}{why!.endsWith(".") ? "" : "."}</li>)}
+      </ul>
+    </>
+  );
+  if (going.length === 0) {
+    return (
+      <div className="card stack" role="alert" data-testid="bulk-lend">
+        <p><strong>None of the selected assets can be lent together.</strong></p>
+        {reasons}
+        <div className="actions"><button type="button" className="button quiet" onClick={onCancel}>Close</button></div>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="card stack"
+      noValidate
+      data-testid="bulk-lend"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setIssue(null);
+        const to = form.value.recipientName.trim();
+        void form.save<{ checkouts: unknown[] }>(
+          "checkout.createMany",
+          { itemIds: going.map((item) => item.id), ...form.value },
+          (result) => onSaved(`Handed ${noun(result.checkouts.length)} to ${to}.`),
+          () => undefined,
+          (failure) => setIssue(failure.code === "VALIDATION" ? null : `${failure.message} Nothing was handed out.`),
+        );
+      }}
+    >
+      <h3>Hand out {noun(going.length)}</h3>
+      <ul className="chips" aria-label="Assets to hand out">
+        {going.map((item) => <li key={item.id}><span className="tag small">{item.tag}</span> {item.name}</li>)}
+      </ul>
+      {reasons}
+      <RecipientFields id="bulk-lend" value={form.value} set={(change) => form.set({ ...form.value, ...change })} />
+      {going.some((item) => !item.condition) && <p className="hint">Nobody has recorded the condition of some of these. Look at them before they go out.</p>}
+      {issue ? <p className="error-text" role="alert">{issue}</p> : form.problem}
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy}>
+          {form.busy ? "Saving…" : `Hand out ${noun(going.length)}`}
+        </button>
+        <button type="button" className="button quiet" disabled={form.busy} onClick={() => { form.abandon(); onCancel(); }}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 

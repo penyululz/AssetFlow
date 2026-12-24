@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ApiError, post, read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
-import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { ItemRow, Licence, RefOption, Seat } from "@/lib/client/types";
 import { useManagement } from "../shell/AppShell";
 import { DeleteDialog } from "../ui/DeleteDialog";
@@ -188,7 +188,7 @@ export function LicencesScreen({lab,access}:{lab?:string;access?:LicenceAccess}=
       setData(await read(url));
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
       setData((current) => current ?? { licences: [], nextCursor: null });
     }
   }, [url]);
@@ -211,7 +211,7 @@ export function LicencesScreen({lab,access}:{lab?:string;access?:LicenceAccess}=
       const detail = await read<Detail>(`/api/licences/${id}`);
       setDetails((current) => ({ ...current, [id]: detail }));
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
     }
   }, []);
   // A form that was left open is shown again with its licence's seats.
@@ -225,7 +225,7 @@ export function LicencesScreen({lab,access}:{lab?:string;access?:LicenceAccess}=
       const next = await read<{ licences: Licence[]; nextCursor: string | null }>(`${url}&after=${encodeURIComponent(data.nextCursor)}`);
       setData({ licences: [...data.licences, ...next.licences], nextCursor: next.nextCursor });
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
     }
   }
   /** After a save: what came back is the licence as it now is, with its seats. */

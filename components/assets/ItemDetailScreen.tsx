@@ -327,7 +327,7 @@ export function ItemDetailScreen({ id }: { id: string }) {
           {item.notes && (
             <>
               <h3>Notes</h3>
-              <p data-testid="facts-notes">{item.notes}</p>
+              <p data-testid="facts-notes" className="as-written">{item.notes}</p>
             </>
           )}
           {missing.length > 0 && (

@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
-import { saveFailureText } from "@/lib/client/save";
+import { loadFailureText } from "@/lib/client/save";
 import type { InventoryPage, ItemRow } from "@/lib/client/types";
 import { fridayOnOrAfter, todayIn } from "@/lib/domain/weeks";
 import { useShell } from "../shell/AppShell";
@@ -32,7 +32,7 @@ export function MaintenanceScreen() {
       setPage(await read<InventoryPage>("/api/inventory?needs=1&sort=tag"));
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
     }
   }, []);
   useEffect(() => void load(), [load]);

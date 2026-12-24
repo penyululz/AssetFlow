@@ -22,8 +22,8 @@ test("a weekly-report workbook is read, previewed with its problems, and importe
   sheet.getRow(6).values = [room, "No condition given", 1, "Available", null];
 
   await page.goto("/import");
-  await page.getByLabel("Excel workbook (.xlsx)").setInputFiles({ name: "weekly.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(await book.xlsx.writeBuffer()) });
-  await page.getByRole("button", { name: "Read the workbook" }).click();
+  await page.getByLabel("Excel workbook (.xlsx) or .csv file").setInputFiles({ name: "weekly.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(await book.xlsx.writeBuffer()) });
+  await page.getByRole("button", { name: "Read the file" }).click();
 
   const preview = page.getByTestId("import-preview");
   await expect(preview).toBeVisible({ timeout: 30_000 });
@@ -41,4 +41,24 @@ test("a weekly-report workbook is read, previewed with its problems, and importe
   // the job is also on the Background work page, finished
   await page.goto("/jobs");
   await expect(page.getByTestId("job").filter({ hasText: "Importing a workbook" }).first()).toContainText("Finished");
+});
+
+test("a workbook with only a register brings in its assets and adds the site it names", async ({ page }) => {
+  const site = unique("Register Site");
+  const item = unique("Bench drill");
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet("Asset_Register");
+  sheet.addRow(["Site", "Item", "Asset ID", "Kind", "Quantity"]);
+  sheet.addRow([site, item, null, "Tool", 1]);
+  await page.goto("/import");
+  await page.getByLabel("Excel workbook (.xlsx) or .csv file").setInputFiles({ name: "register.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(await book.xlsx.writeBuffer()) });
+  await page.getByRole("button", { name: "Read the file" }).click();
+  const preview = page.getByTestId("import-preview");
+  await expect(preview.getByText("0 weekly tabs, 1 item in 1 site")).toBeVisible({ timeout: 30_000 });
+  await preview.getByLabel(new RegExp(`^${site}`)).selectOption({ label: `Add “${site}” as a new site` });
+  // With no week to import, the button says what it does bring in.
+  await preview.getByRole("button", { name: "Import the assets" }).click();
+  await expect(page.getByTestId("import-result").locator("dl")).toContainText("Records made1", { timeout: 30_000 });
+  await page.goto(`/inventory?q=${encodeURIComponent(item)}`);
+  await expect(page.getByTestId("result-count")).toHaveText("1 asset");
 });

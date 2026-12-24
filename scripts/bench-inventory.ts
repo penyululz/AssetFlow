@@ -18,6 +18,7 @@ import { attention } from "../lib/server/reports/attention";
 import { currentConditionJoin, currentHasGroup } from "../lib/server/assets/condition";
 import { rows } from "../lib/server/db";
 import { listInventory, type InventoryQuery } from "../lib/server/assets/inventory";
+import { borrowerNames, listCheckouts, type CheckoutQuery } from "../lib/server/movements/checkouts";
 import { addLab, openTestDb } from "../tests/helpers/testdb";
 
 const count = Number(process.argv[2] ?? 20000);
@@ -81,6 +82,15 @@ try {
   );
   const seeded = Number((await owner.query("select count(*)::int as n from observations")).rows[0].n);
   console.log(`seeded ${seeded} weekly results (${weeks} weeks) in ${((performance.now() - started) / 1000).toFixed(0)} s`);
+  // One asset in ten is out now, and there are one and a half earlier loans for every asset, by 500 different people.
+  await owner.query(
+    `insert into checkouts (item_id, quantity, returned_quantity, status, recipient_kind, recipient_name, due_date, checked_out_by, checked_out_at)
+     select i.id, 1, case when past then 1 else 0 end, case when past then 'returned' else 'active' end, 'person',
+            'Borrower ' || abs(hashtext(i.id::text || n::text)) % 500, current_date + (abs(hashtext(i.id::text)) % 60 - 20), $1::uuid, now() - (n || ' days')::interval
+     from items i cross join generate_series(0, 2) n cross join lateral (select n > 0 as past) p
+     where case when past then abs(hashtext(n::text || i.id::text)) % 4 < 3 else abs(hashtext(i.id::text || 'out')) % 10 = 0 end`,
+    [admin],
+  );
   await owner.query("analyze");
 
   const time = async (label: string, query: InventoryQuery) => {
@@ -109,6 +119,8 @@ try {
   await time("condition: not working", { conditions: [broken] });
   await time("condition: never assessed", { conditions: ["none"] });
   await time("needs maintenance only", { needsMaintenance: true });
+  await time("status: available", { bucket: "available" });
+  await time("can be lent now", { lendable: true });
 
   const timeOf = async (label: string, run: () => Promise<string>) => {
     const took: number[] = [];
@@ -121,6 +133,12 @@ try {
     took.sort((a, b) => a - b);
     console.log(`${label.padEnd(38)} ${took[Math.floor(runs / 2)]!.toFixed(0).padStart(6)} ms   (${said})`);
   };
+  const loans = async (query: CheckoutQuery) => `${(await listCheckouts(t.db, t.admin, { limit: 101, ...query })).length} of the first 101`;
+  await timeOf("Loans: out now", () => loans({ status: "active" }));
+  await timeOf("Loans: one borrower, out now", () => loans({ status: "active", q: "borrower 12" }));
+  await timeOf("Loans: one borrower, returned as well", () => loans({ q: "borrower 123" }));
+  await timeOf("Loans: search with no match", () => loans({ q: "zzzz-nothing" }));
+  await timeOf("Loans: names to offer", async () => `${(await borrowerNames(t.db)).length} names`);
   await timeOf("Home: not working count", async () => {
     const found = rows<{ n: number }>(
       await t.db.execute(sql`

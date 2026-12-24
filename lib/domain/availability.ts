@@ -87,3 +87,7 @@ export function deriveAvailability(facts: AvailabilityFacts): Availability {
   // Some units are known not to work and nothing is known to work, but not every unit was covered.
   return unknown(`${units(broken)} not working; the other ${units(facts.quantity - broken)} not established.`);
 }
+
+/** The word a list shows for it. Something unknown says why it is unknown, never that it is fine. */
+export const availabilityWord = (availability: Availability, item: { inTransit: boolean; condition: unknown; assessment: unknown }) =>
+  availability.key ? availability.label : item.inTransit ? "In transit" : item.condition || item.assessment ? "Needs checking" : "Not checked yet";

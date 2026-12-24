@@ -16,4 +16,4 @@ docker run --rm --interactive --init --pull never --network host \
   --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m \
   --cap-drop ALL --security-opt=no-new-privileges:true \
   --mount "type=bind,src=$account,dst=/etc/passwd,readonly" \
-  --mount "type=bind,src=$data,dst=/data" assetflow-community:3.4.0
+  --mount "type=bind,src=$data,dst=/data" assetflow-community:3.5.0

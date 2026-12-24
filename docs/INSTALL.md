@@ -95,7 +95,7 @@ AssetFlow also makes one by itself every day while it is open, and keeps the new
 
 Close AssetFlow first, then run the newer installer over the old one. Your records are not in the program's folder and are not touched. The first start after an update brings the database up to date; take a backup first if the records matter to you.
 
-Version 3.4.0 checks the workspace before it changes anything and makes a backup first, in a folder named `pre-upgrade <old version> to <new version> <time>` in `%LOCALAPPDATA%\AssetManagement\backups`. If that backup cannot be made, nothing is changed. Going back to an older version needs that backup.
+Version 3.4.0 and later check the workspace before changing the database and make a backup first, in a folder named `pre-upgrade <old version> to <new version> <time>` in `%LOCALAPPDATA%\AssetManagement\backups`. If that backup cannot be made, nothing is changed. Going back to an older version needs that backup.
 
 Version 3.3.0 removes accounts and tickets. On the first start after updating:
 - Former staff accounts stay only as names, so records they made still show who made them; their sign-in details are removed.

@@ -1,4 +1,4 @@
-import { listCheckouts, listRequests } from "@/lib/server/movements/checkouts";
+import { borrowerNames, listCheckouts, listRequests } from "@/lib/server/movements/checkouts";
 import { handoutStates } from "@/lib/server/movements/reservations";
 import { route } from "@/lib/server/http";
 import { requireAnywhere } from "@/lib/server/principal";
@@ -7,9 +7,9 @@ const PAGE = 100;
 const id = (value: string | null) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);
 
 /**
- * GET /api/checkouts?item=&lab=&active=1&after=
+ * GET /api/checkouts?item=&lab=&active=1&overdue=1&q=&after=
  * Checkouts (100 at a time, those still out first), the requests in the same scope,
- * and the handovers still waiting to be confirmed.
+ * and the handovers still waiting to be confirmed. With names=1, only the names to offer when something is handed out.
  *
  * In a shared workspace: checkouts and everyone's requests at the sites where the person hands out, their own
  * requests where they may only ask, and the handovers waiting for them. Someone who may do neither is refused.
@@ -21,10 +21,12 @@ export async function GET(request: Request) {
     const none = (scope: "all" | string[]) => scope !== "all" && scope.length === 0;
     if (none(handout) && none(ask)) requireAnywhere(principal, "loans.handout");
     const query = new URL(request.url).searchParams;
+    // Names for the hand-out form to offer. Only the computer that keeps the records gives out everybody's.
+    if (query.get("names") === "1") return { borrowers: principal.kind === "local" ? await borrowerNames(db) : [] };
     const scope = { labId: id(query.get("lab")), itemId: id(query.get("item")) };
     const found = none(handout)
       ? []
-      : await listCheckouts(db, actor, { ...scope, labs: handout, status: query.get("active") === "1" ? "active" : undefined, after: query.get("after") ?? undefined, limit: PAGE + 1 });
+      : await listCheckouts(db, actor, { ...scope, labs: handout, status: query.get("active") === "1" ? "active" : undefined, overdue: query.get("overdue") === "1", q: query.get("q") ?? undefined, after: query.get("after") ?? undefined, limit: PAGE + 1 });
     const more = found.length > PAGE;
     const checkouts = more ? found.slice(0, PAGE) : found;
     const theirs = none(handout) ? [] : await listRequests(db, actor, { ...scope, labs: handout });

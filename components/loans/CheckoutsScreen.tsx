@@ -1,24 +1,28 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {WorkspaceHelp,HelpLink} from "../shell/WorkspaceNav";
+import { useAddressEcho } from "@/lib/client/address";
 import { read } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
 import { checkoutCapacity, reachesUnestablished, type CurrentCondition } from "@/lib/domain/condition";
 import { todayIn } from "@/lib/domain/weeks";
-import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { Checkout, CheckoutRequest } from "@/lib/client/types";
 import { useShell } from "../shell/AppShell";
 import { Icon } from "../ui/Icon";
 import { Stepper } from "../assets/ItemFields";
+import { RecipientFields, useFreshRecipient } from "./RecipientFields";
+import { ReturnMany } from "./ReturnMany";
 import { useForm } from "../ui/useForm";
 
 type Target = { id: string; name: string; tag: string; quantity: number };
 /** What the hand-out form needs to explain what can go out. The server stays the rule; this only explains and disables Save. */
 type Capacity = { quantity: number; checkedOut: number; individual: boolean; activeWork: number; current: CurrentCondition | null };
 type Loaded = { checkouts: Checkout[]; nextCursor: string | null; requests: CheckoutRequest[]; awaitingMe: Checkout[] };
-type OpenForm = { kind: "handout" | "return" | "recover" | "decline" | "request" | "declineRequest"; id?: string; requestId?: string; quantity?: number };
+type OpenForm = { kind: "handout" | "return" | "due" | "recover" | "decline" | "request" | "declineRequest"; id?: string; requestId?: string; quantity?: number };
 
 const ACCEPTANCE: Record<Checkout["acceptance"], { label: string; tone: string } | null> = {
   not_required: null,
@@ -38,21 +42,60 @@ const units = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }: { item?: Target; canHandOut?: boolean; capacity?: Capacity; onChanged?: () => void }) {
   const shell = useShell();
   const canWrite = shell.summary.canAddItems;
-  const [data, setData] = useState<Loaded | null>(null);
+  // With what was asked for to get it, so an answer is never shown as the answer to something else.
+  const [data, setData] = useState<(Loaded & { url: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showReturned, setShowReturned] = useState(Boolean(item));
   const openKept = useKept<OpenForm | null>(shell.user.id, `custody:open:${item?.id ?? "all"}`, null);
   const open = openKept.value;
   const setOpen = (next: OpenForm | null) => (next ? openKept.set(next) : openKept.clear());
-  const url = `/api/checkouts?${item ? `item=${item.id}` : ""}${showReturned ? "" : "&active=1"}`;
+  // What the page is narrowed to is in its address, so Home, the search box and a reload open the same loans.
+  // The controls answer at once; the address follows.
+  const params = useSearchParams();
+  const router = useRouter();
+  const askedQ = item ? "" : (params.get("q") ?? "");
+  const askedOverdue = !item && params.get("overdue") === "1";
+  const [filter, setFilterState] = useState({ q: askedQ, overdue: askedOverdue });
+  const [typed, setTyped] = useState(askedQ);
+  const addressOf = (of: { q: string; overdue: boolean }) => new URLSearchParams({ ...(of.q ? { q: of.q } : {}), ...(of.overdue ? { overdue: "1" } : {}) }).toString();
+  const echo = useAddressEcho(addressOf({ q: askedQ, overdue: askedOverdue }));
+  useEffect(() => {
+    if (echo.isEcho()) return;
+    setFilterState({ q: askedQ, overdue: askedOverdue });
+    setTyped(askedQ);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedQ, askedOverdue]);
+  // What stands in the search box counts whichever control is used, so the list never shows something else than the box says.
+  function setFilter(patch: Partial<typeof filter>) {
+    const next = { ...filter, q: typed.trim(), ...patch };
+    setFilterState(next);
+    const query = addressOf(next);
+    echo.writing(query);
+    router.replace(query ? `/checkouts?${query}` : "/checkouts");
+  }
+  const { q, overdue } = filter;
+  const url = `/api/checkouts?${item ? `item=${item.id}` : ""}${showReturned ? "" : "&active=1"}${overdue ? "&overdue=1" : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+  // Loans ticked to be returned together: always ones on this page that were ticked, never everything that matches.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  useEffect(() => setSelected(new Set()), [url]);
+
+  // What is asked for in this very render. An answer to anything else, however late, is thrown away: one person's loans
+  // must never appear under another's name.
+  const asked = useRef(url);
+  asked.current = url;
+  const searching = data !== null && data.url !== url;
 
   const load = useCallback(async () => {
     try {
-      setData(await read<Loaded>(url));
+      const found = await read<Loaded>(url);
+      if (asked.current !== url) return;
+      setData({ ...found, url });
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
-      setData((current) => current ?? { checkouts: [], nextCursor: null, requests: [], awaitingMe: [] });
+      if (asked.current !== url) return;
+      setError(loadFailureText(failure));
+      // A list that could not be refreshed stays; one that belongs to another search does not.
+      setData((current) => (current?.url === url ? current : { checkouts: [], nextCursor: null, requests: [], awaitingMe: [], url }));
     }
   }, [url]);
   useEffect(() => void load(), [load]);
@@ -63,9 +106,10 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
     if (!data?.nextCursor) return;
     try {
       const next = await read<Loaded>(`${url}&after=${encodeURIComponent(data.nextCursor)}`);
+      if (asked.current !== url) return;
       setData({ ...data, checkouts: [...data.checkouts, ...next.checkouts], nextCursor: next.nextCursor });
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
     }
   }
   const done = async (message: string) => {
@@ -78,6 +122,18 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
   const active = (data?.checkouts ?? []).filter((entry) => entry.status === "active");
   const out = active.reduce((sum, entry) => sum + entry.outstanding, 0);
   const free = item ? item.quantity - out : 0;
+  const chosen = active.filter((entry) => selected.has(entry.id));
+  // Chosen from "Can be lent now": the hand-out form is what the person came for, so it is open already. Once only.
+  const lendNow = Boolean(item) && params.get("lend") === "1";
+  const offered = useRef(false);
+  useEffect(() => {
+    if (!lendNow || offered.current || !data) return;
+    offered.current = true;
+    // Asked for once: left in the address, it would open the form again each time this tab is come back to.
+    router.replace(`/inventory/${item!.id}?tab=custody`);
+    if (canWrite && canHandOut && free > 0 && !openKept.value) openKept.set({ kind: "handout" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lendNow, data]);
   const openRequests = (data?.requests ?? []).filter((entry) => entry.status === "pending" || entry.status === "reserved" || entry.status === "partly_fulfilled");
 
   return (
@@ -89,7 +145,7 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
             <p className="muted">Who has borrowed what.</p>
           </div>
           <div className="actions">
-            <Link className="button" href="/inventory?bucket=available">Choose something to lend</Link>
+            <Link className="button" href="/inventory?bucket=lend">Choose something to lend</Link>
           </div>
         </header>
       )}
@@ -139,9 +195,37 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
           </p>
         )}
         {!item && (
+          <form
+            role="search"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              setFilter({});
+            }}
+          >
+            <div className="field">
+              <label className="label" htmlFor="loans-search">
+                Find a loan
+              </label>
+              <div className="search-row">
+                <input id="loans-search" type="search" value={typed} onChange={(event) => { setTyped(event.target.value); if (!event.target.value && q) setFilter({ q: "" }); }} placeholder="Who has it, what it is, its tag or CO number" />
+                <button type="submit" className="button">
+                  <Icon name="search" /> Search
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+        {!item && (
           <label className="choice">
             <input type="checkbox" checked={showReturned} onChange={(event) => setShowReturned(event.target.checked)} />
             Show returned as well
+          </label>
+        )}
+        {!item && (
+          <label className="choice">
+            <input type="checkbox" checked={overdue} onChange={(event) => setFilter({ overdue: event.target.checked })} />
+            Only loans past their return date
           </label>
         )}
         {open?.kind === "handout" && open.requestId && data && !openRequests.some((entry) => entry.id === open.requestId) && (
@@ -153,20 +237,57 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
           </p>
         )}
         {open?.kind === "handout" && item && data && (!open.requestId || openRequests.some((entry) => entry.id === open.requestId)) && (
-          <HandoutForm key={`handout:${item.id}:${open.requestId ?? "new"}`} item={item} free={free} capacity={capacity && { ...capacity, checkedOut: out }} request={openRequests.find((entry) => entry.id === open.requestId)} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Handed ${saved.quantity > 1 ? `${units(saved.quantity)} of ` : ""}${item.tag} to ${saved.recipient}.`)} />
+          <HandoutForm key={`handout:${item.id}:${open.requestId ?? "new"}`} item={item} free={free} focus={offered.current} capacity={capacity && { ...capacity, checkedOut: out }} request={openRequests.find((entry) => entry.id === open.requestId)} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(`Handed ${saved.quantity > 1 ? `${units(saved.quantity)} of ` : ""}${item.tag} to ${saved.recipient}.`)} />
         )}
         {data === null ? (
           <div className="skeleton" role="status" aria-busy="true" aria-label="Loading loans" />
+        ) : searching && data.checkouts.length === 0 ? (
+          <p className="muted">Searching…</p>
         ) : error && data.checkouts.length === 0 ? null : data.checkouts.length === 0 ? (
-          <p className="muted">{item ? "This item has never been checked out." : "Nothing is checked out."}</p>
+          <p className="muted">{item ? "This item has never been checked out." : q ? `${showReturned ? "No loan" : "Nothing that is out"} matches “${q}”${overdue ? " and is past its return date" : ""}.${showReturned ? "" : " Tick “Show returned as well” to look through earlier loans."}` : overdue ? "No loan is past its return date." : "Nothing is checked out."}</p>
         ) : (
-          <ul className="work-list" data-testid="checkouts">
+          <>
+          {!item && (
+            <div className="list-status">
+              <p className="muted" aria-live="polite" data-testid="loan-count">
+                {searching ? "Searching…" : `${data.nextCursor ? `The first ${data.checkouts.length} loans` : `${data.checkouts.length} ${data.checkouts.length === 1 ? "loan" : "loans"}`}${q ? ` matching “${q}”` : ""}`}
+              </p>
+              {canWrite && active.length > 1 && (
+                <label className="choice">
+                  <input type="checkbox" disabled={searching} checked={chosen.length === Math.min(active.length, 100)} onChange={(event) => setSelected(event.target.checked ? new Set(active.slice(0, 100).map((entry) => entry.id)) : new Set())} />
+                  {active.length > 100 ? "Select the first 100" : `Select all ${active.length} shown`}
+                </label>
+              )}
+            </div>
+          )}
+          {!item && canWrite && chosen.length > 0 && (
+            <ReturnMany loans={chosen} onClear={() => setSelected(new Set())} onStale={load} onSaved={(saved) => { setSelected(new Set()); void done(`${saved.loans} ${saved.loans === 1 ? "loan" : "loans"} returned${saved.units !== saved.loans ? `, ${units(saved.units)}` : ""}.`); }} />
+          )}
+          <ul className="work-list" data-testid="checkouts" aria-busy={searching}>
             {data.checkouts.map((entry) => {
               const acceptance = ACCEPTANCE[entry.acceptance];
               return (
                 <li key={entry.id} className="card stack" data-ref={entry.ref}>
                   <div className="transfer-head">
-                    <span className="tag plain">{entry.ref}</span>
+                    {!item && canWrite && entry.status === "active" ? (
+                      <label className="choice">
+                        <input
+                          type="checkbox"
+                          disabled={searching}
+                          checked={selected.has(entry.id)}
+                          aria-label={`Select ${entry.ref}, ${entry.itemName}`}
+                          onChange={(event) => {
+                            const next = new Set(selected);
+                            if (event.target.checked) next.add(entry.id);
+                            else next.delete(entry.id);
+                            setSelected(next);
+                          }}
+                        />
+                        <span className="tag plain">{entry.ref}</span>
+                      </label>
+                    ) : (
+                      <span className="tag plain">{entry.ref}</span>
+                    )}
                     <strong>{entry.recipient}</strong>
                     <span className="muted">{{ user: "Staff member", person: "Person", location: "Place" }[entry.recipientKind]}</span>
                     {entry.status === "active" ? (
@@ -201,6 +322,20 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
                     {entry.conditionReason ? ` Handed out in this condition because: ${entry.conditionReason}${/[.!?]$/.test(entry.conditionReason) ? "" : "."}` : ""}
                     {entry.acceptanceNote ? ` Recipient's note: ${entry.acceptanceNote}.` : ""}
                   </p>
+                  {entry.dueChanges.length > 0 && (
+                    <ul className="resolution-list" aria-label={`Return dates of ${entry.ref}`}>
+                      {entry.dueChanges.map((change, index) => (
+                        <li key={index}>
+                          <strong>
+                            {change.to ? `Return date changed to ${formatDate(change.to)}` : "Return date removed"}
+                          </strong>{" "}
+                          <span className="muted">
+                            {change.from ? `It was ${formatDate(change.from)}. ` : ""}{change.by}, {formatDateTime(change.at)}. {change.note}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {entry.returns.length > 0 && (
                     <ul className="resolution-list" aria-label={`Returns on ${entry.ref}`}>
                       {entry.returns.map((row, index) => (
@@ -218,6 +353,8 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
                   )}
                   {open?.id === entry.id && open.kind === "return" ? (
                     <ReturnForm entry={entry} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(saved.status === "returned" ? `${entry.ref} returned.` : `${entry.ref}: ${units(saved.outstanding)} still out.`)} />
+                  ) : open?.id === entry.id && open.kind === "due" ? (
+                    <DueForm entry={entry} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(saved.dueDate ? `${entry.ref} is now due back ${formatDate(saved.dueDate)}.` : `${entry.ref} has no return date now.`)} />
                   ) : open?.id === entry.id && open.kind === "recover" ? (
                     <RecoverForm entry={entry} onCancel={() => setOpen(null)} onStale={load} onSaved={(saved) => done(saved.returns.at(-1)?.reason === "lost" ? `${entry.ref} closed. The missing units have been taken off the record.` : `${entry.ref} closed. The units are available again.`)} />
                   ) : (
@@ -226,6 +363,9 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
                       <div className="actions">
                         <button type="button" className="button small primary" onClick={() => setOpen({ kind: "return", id: entry.id })} aria-label={`Record return of ${entry.ref}`}>
                           Record return
+                        </button>
+                        <button type="button" className="button small" onClick={() => setOpen({ kind: "due", id: entry.id })} aria-label={`Change return date of ${entry.ref}`}>
+                          Change return date
                         </button>
                         <button type="button" className="button small quiet" onClick={() => setOpen({ kind: "recover", id: entry.id })} aria-label={`Lost or damaged: ${entry.ref}`}>
                           Lost or damaged
@@ -237,6 +377,7 @@ export function CheckoutsScreen({ item, canHandOut = true, capacity, onChanged }
               );
             })}
           </ul>
+          </>
         )}
         {data?.nextCursor && (
           <button type="button" className="button start" onClick={() => void showMore()}>
@@ -334,17 +475,13 @@ function ConfirmButtons({ entry, onDecline, onSaved, onStale }: { entry: Checkou
   );
 }
 
-function HandoutForm({ item, free, capacity, request, onCancel, onSaved, onStale }: { item: Target; free: number; capacity?: Capacity; request?: CheckoutRequest; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
-  const shell = useShell();
-  const dueDays = shell.summary.settings.checkoutDueDays;
+function HandoutForm({ item, free, capacity, request, focus, onCancel, onSaved, onStale }: { focus?: boolean; item: Target; free: number; capacity?: Capacity; request?: CheckoutRequest; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
   const form = useForm(`custody:handout:${item.id}:${request?.id ?? "new"}`, {
+    ...useFreshRecipient(),
     quantity: Math.max(1, Math.min(free, request?.outstanding ?? 1)),
-    recipientKind: "person" as "person" | "location",
     recipientName: request?.requester ?? "",
     purpose: request?.purpose ?? "",
     conditionReason: "",
-    // The settings can suggest a due date; it is only a starting value and can be cleared.
-    dueDate: dueDays ? new Date(Date.parse(`${todayIn()}T00:00:00Z`) + dueDays * 86_400_000).toISOString().slice(0, 10) : "",
   });
   const value = form.value;
   const set = (change: Partial<typeof value>) => form.set({ ...value, ...change });
@@ -374,40 +511,7 @@ function HandoutForm({ item, free, capacity, request, onCancel, onSaved, onStale
           <Stepper id="handout-quantity" value={value.quantity} min={1} onChange={(quantity) => set({ quantity: Math.min(quantity, Math.max(1, most)) })} />
         </div>
       )}
-      <fieldset className="segmented">
-        <legend className="label">Who or where is it going?</legend>
-        {(
-          [
-            ["person", "A person"],
-            ["location", "A place"],
-          ] as const
-        ).map(([kind, label]) => (
-          <label key={kind}>
-            <input type="radio" name="handout-kind" checked={value.recipientKind === kind} onChange={() => set({ recipientKind: kind })} />
-            <span>{label}</span>
-          </label>
-        ))}
-      </fieldset>
-      <div className="field">
-        <label className="label" htmlFor="handout-name">
-          {value.recipientKind === "person" ? "Their name, and a way to contact them" : "The place"}
-        </label>
-        <input id="handout-name" type="text" value={value.recipientName} onChange={(event) => set({ recipientName: event.target.value })} autoComplete="off" />
-      </div>
-      <div className="form-grid">
-        <div className="field">
-          <label className="label" htmlFor="handout-purpose">
-            What for (optional)
-          </label>
-          <input id="handout-purpose" type="text" value={value.purpose} onChange={(event) => set({ purpose: event.target.value })} autoComplete="off" />
-        </div>
-        <div className="field">
-          <label className="label" htmlFor="handout-due">
-            Due back (optional)
-          </label>
-          <input id="handout-due" type="date" value={value.dueDate} onChange={(event) => set({ dueDate: event.target.value })} />
-        </div>
-      </div>
+      <RecipientFields id="handout" value={value} set={set} focus={focus} />
       {verdict && reachesUnestablished(verdict, requested) && <p className="hint">Condition not established. Look at it before it goes out.</p>}
       {reasonNeeded && (
         <div className="field">
@@ -480,6 +584,58 @@ function ReturnForm({ entry, onCancel, onSaved, onStale }: { entry: Checkout; on
       <div className="actions">
         <button type="submit" className="button primary" disabled={form.busy}>
           {form.busy ? "Saving…" : "Record return"}
+        </button>
+        <button
+          type="button"
+          className="button quiet"
+          onClick={() => {
+            form.abandon();
+            onCancel();
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Another return date while it stays with the same borrower. The loan goes on; what the date was is kept with it. */
+function DueForm({ entry, onCancel, onSaved, onStale }: { entry: Checkout; onCancel: () => void; onSaved: (checkout: Checkout) => void; onStale: () => void }) {
+  const form = useForm(`custody:due:${entry.id}`, { dueDate: entry.dueDate ?? "", note: "" });
+  const id = `due-${entry.id}`;
+  return (
+    <form
+      className="stack inset"
+      noValidate
+      data-testid="due-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void form.save<{ checkout: Checkout }>("checkout.due", { id: entry.id, expectedVersion: entry.version, ...form.value }, (result) => onSaved(result.checkout), onStale);
+      }}
+    >
+      <h3>Change the return date of {entry.ref}</h3>
+      <div className="form-grid">
+        <div className="field">
+          <label className="label" htmlFor={`${id}-date`}>
+            Now due back
+          </label>
+          <input id={`${id}-date`} type="date" value={form.value.dueDate} onChange={(event) => form.set({ ...form.value, dueDate: event.target.value })} aria-describedby={`${id}-hint`} autoFocus />
+          <span className="hint" id={`${id}-hint`}>
+            {entry.dueDate ? `Until now: ${formatDate(entry.dueDate)}. ` : ""}Leave it empty for no return date.
+          </span>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor={`${id}-note`}>
+            Note (optional)
+          </label>
+          <input id={`${id}-note`} type="text" value={form.value.note} onChange={(event) => form.set({ ...form.value, note: event.target.value })} autoComplete="off" />
+        </div>
+      </div>
+      {form.problem}
+      <div className="actions">
+        <button type="submit" className="button primary" disabled={form.busy}>
+          {form.busy ? "Saving…" : "Save the new date"}
         </button>
         <button
           type="button"

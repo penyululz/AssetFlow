@@ -319,7 +319,12 @@ function readWeek(sheet: Grid, problems: Problem[]): WeekSheet | null {
 
 /** Reads a workbook. Throws if the bytes are not a workbook, or it is too large to read safely, or a tab has more rows than are supported. */
 export async function readWorkbook(bytes: Buffer): Promise<Workbook> {
-  const book = { worksheets: await loadGrids(bytes) };
+  return readGrids(await loadGrids(bytes));
+}
+
+/** The same, from tabs that have already been loaded. */
+export function readGrids(grids: Grid[]): Workbook {
+  const book = { worksheets: grids };
   const problems: Problem[] = [];
   let register: RegisterRow[] = [];
   const weeks: WeekSheet[] = [];

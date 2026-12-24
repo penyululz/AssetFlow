@@ -20,6 +20,7 @@ import { parseCustomFieldCreate, parseCustomFieldRef, parseCustomFieldUpdate, ru
 import "./job-kinds";
 import { parseEnsureItem, runEnsureItem } from "./actions/import-item";
 import { parseEnsureWork, runEnsureWork } from "./actions/import-work";
+import { parseImportAsset, parseUndoAsset, runImportAsset, runUndoAsset } from "./actions/import-asset";
 import { parseJobRef, parseJobStart, runJobCancel, runJobStart } from "./jobs";
 import { parseAttachmentAdd, parseAttachmentMain, parseAttachmentRemove, runAttachmentAdd, runAttachmentMain, runAttachmentRemove } from "./assets/item-attachments";
 import { parseItemPlace, parsePlaceCreate, parsePlaceRef, parsePlaceUpdate, runItemPlace, runPlaceArchive, runPlaceRestore, runPlaceCreate, runPlaceUpdate } from "./sites/places";
@@ -45,7 +46,7 @@ import {
   runLicenceArchive, runLicenceCreate, runLicenceRestore, runLicenceUpdate, runSeatAssign, runSeatRelease,
 } from "./actions/licences";
 import {
-  parseCheckoutCreate, parseCheckoutRecover, parseCheckoutRespond, parseCheckoutReturn, parseRequestCancel, parseRequestCreate, parseRequestDecline, parseRequestReserve,
+  parseCheckoutCreate, parseCheckoutCreateMany, parseCheckoutDue, parseCheckoutReturnMany, runCheckoutCreateMany, runCheckoutDue, runCheckoutReturnMany, parseCheckoutRecover, parseCheckoutRespond, parseCheckoutReturn, parseRequestCancel, parseRequestCreate, parseRequestDecline, parseRequestReserve,
   runCheckoutCreate, runCheckoutRecover, runCheckoutRespond, runCheckoutReturn, runRequestCancel, runRequestCreate, runRequestDecline, runRequestReserve,
 } from "./actions/checkouts";
 import {
@@ -185,6 +186,9 @@ const handlers: Record<string, Handler<unknown>> = {
   "checkout.return": define({ parse: parseCheckoutReturn, run: runCheckoutReturn, permission: "loans.handout", site: byCheckout, check:async(tx,p,input)=>{
     if(input.damaged) requirePermission(p,"repairs.work",await byCheckout(tx,input));
   } }),
+  "checkout.due": define({ parse: parseCheckoutDue, run: runCheckoutDue, permission: "loans.handout", site: byCheckout }),
+  "checkout.createMany": define({ parse: parseCheckoutCreateMany, run: runCheckoutCreateMany }),
+  "checkout.returnMany": define({ parse: parseCheckoutReturnMany, run: runCheckoutReturnMany }),
   "checkout.respond": define({ parse: parseCheckoutRespond, run: runCheckoutRespond, permission: "loans.request", site: byCheckout, check: checkRespond }),
   "checkout.recover": define({ parse: parseCheckoutRecover, run: runCheckoutRecover, permission: "loans.handout", site: byCheckout }),
   "request.create": define({ parse: parseRequestCreate, run: runRequestCreate, permission: "loans.request", site: byItem }),
@@ -250,6 +254,8 @@ const handlers: Record<string, Handler<unknown>> = {
   "person.activate": define({ parse: parsePersonActivate, run: runPersonActivate, permission: "people.edit" }),
   "item.place": define({ parse: parseItemPlace, run: runItemPlace, permission:"inventory.edit", site:async(tx,input)=>{await placesGuard(tx);return itemSite(tx,input.id);} }),
   "import.ensureItem": define({ parse: parseEnsureItem, run: runEnsureItem }),
+  "import.asset": define({ parse: parseImportAsset, run: runImportAsset }),
+  "import.undoAsset": define({ parse: parseUndoAsset, run: runUndoAsset }),
   "import.ensureWork": define({ parse: parseEnsureWork, run: runEnsureWork }),
   "job.start": define({ parse: parseJobStart, run: runJobStart, permission: "session" }),
   "job.cancel": define({ parse: parseJobRef, run: runJobCancel, permission:"session" }),

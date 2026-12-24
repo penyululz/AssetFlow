@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAddressEcho } from "@/lib/client/address";
 import { ApiError, newRequestId, read, write } from "@/lib/client/api";
 import { useClassification } from "@/lib/client/reference";
 import { formatDate } from "@/lib/client/format";
-import { deriveAvailability } from "@/lib/domain/availability";
+import { EXPORT_LIMIT } from "@/lib/domain/asset-list";
+import { availabilityWord, deriveAvailability } from "@/lib/domain/availability";
 import type { InventoryPage, ItemRow, RefOption } from "@/lib/client/types";
 import { useShell } from "../shell/AppShell";
 import { BulkArchiveJob } from "./BulkArchive";
@@ -36,10 +38,10 @@ const COLUMNS = [
 ];
 /** Columns that are off until chosen in Columns. */
 const OFF_BY_DEFAULT = ["person", "asset", "brand", "verified"];
-const FILTERS = ["bucket","lab", "q", "kind", "person", "verified", "warranty", "pgroup", "pcat", "ptype", "place", "cond", "issue", "action", "needs", "sort", "archived"] as const;
+const FILTERS = ["bucket","lab", "q", "kind", "person", "verified", "warranty", "pgroup", "pcat", "ptype", "place", "cond", "issue", "action", "needs", "state", "sort", "archived"] as const;
 
 /** Filters kept behind the Filters button. One that is in use is counted on the button and opens the panel. */
-const MORE = ["person", "verified", "warranty", "pgroup", "cond", "issue", "action", "needs", "archived"] as const;
+const MORE = ["person", "verified", "warranty", "pgroup", "cond", "issue", "action", "needs", "state", "archived"] as const;
 /** The questions people ask most, one press each. */
 const STATUS: Record<string, string> = { "": "All", available: "Available", loan: "On loan", repair: "Needs repair", other: "Not checked or other" };
 
@@ -50,7 +52,7 @@ export function AvailabilityChip({ item,hosted=false }: { hosted?:boolean; item:
   const label=hosted&&availability.key==="in_use"?"On loan":hosted&&item.lifecycle==="active"&&availability.key==="out_of_service"?"Needs repair":availability.label;
   return (
     <span className="status-chip assessed-on" data-tone={tone} title={availability.reason} data-testid="availability">
-      {availability.key ? label : item.inTransit ? "In transit" : item.condition || item.assessment ? "Needs checking" : "Not checked yet"}
+      {availability.key ? label : availabilityWord(availability, item)}
       {item.checkedOut > 0 && item.checkedOut < item.quantity ? `, ${item.checkedOut} checked out` : ""}
       <span className="visually-hidden">. {availability.reason}</span>
     </span>
@@ -103,7 +105,9 @@ export function InventoryScreen() {
   const urlKey = FILTERS.map((key) => params.get(key) ?? "").join("\u0000");
   // Controls answer at once; the address bar follows. Back and forward bring the controls with them.
   const [filter, setFilterState] = useState<Filter>(() => Object.fromEntries(FILTERS.map((key) => [key, params.get(key) ?? ""])) as Filter);
+  const echo = useAddressEcho(urlKey);
   useEffect(() => {
+    if (echo.isEcho()) return;
     setFilterState(Object.fromEntries(FILTERS.map((key) => [key, params.get(key) ?? ""])) as Filter);
     setSearch(params.get("q") ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -223,9 +227,11 @@ export function InventoryScreen() {
     }
   }
 
+  // What stands in the search box counts whichever control is used, so the list never shows something else than the box says.
   function setFilter(patch: Partial<typeof filter>) {
-    const next = { ...filter, ...patch };
+    const next = { ...filter, q: search.trim(), ...patch };
     setFilterState(next);
+    echo.writing(FILTERS.map((key) => next[key]).join("\u0000"));
     const query = new URLSearchParams();
     for (const key of FILTERS) if (next[key]) query.set(key, next[key]);
     router.replace(query.size ? `${pathname}?${query}` : pathname);
@@ -250,6 +256,8 @@ export function InventoryScreen() {
   const [more, setMore] = useState(inUse > 0);
   useEffect(() => { if (inUse > 0) setMore(true); }, [inUse]);
   const filtered = FILTERS.some((key) => key !== "sort" && filter[key]);
+  // Opened from Loans to choose what goes out: an asset's name leads straight to its hand-out form.
+  const lending = filter.bucket === "lend";
 
   return (
     <div className="stack-lg">
@@ -271,7 +279,7 @@ export function InventoryScreen() {
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
-          setFilter({ q: search.trim() });
+          setFilter({});
         }}
       >
         <div className="tool-group">
@@ -358,7 +366,7 @@ export function InventoryScreen() {
         )}
         </div>
         <div className="af-filters" role="group" aria-label="Status">
-          {Object.entries({ ...STATUS, ...(filter.bucket && !(filter.bucket in STATUS) ? { [filter.bucket]: "Equipment only" } : {}) }).map(([key, label]) => (
+          {Object.entries({ ...STATUS, ...(filter.bucket && !(filter.bucket in STATUS) ? { [filter.bucket]: lending ? "Can be lent now" : "Equipment only" } : {}) }).map(([key, label]) => (
             <button key={key} type="button" aria-pressed={filter.bucket === key} onClick={() => setFilter({ bucket: key })}>
               {label}
             </button>
@@ -473,6 +481,16 @@ export function InventoryScreen() {
             Condition, issue type and action all use each item&apos;s latest assessment.
           </p>
         )}
+        <div className="field">
+          <label className="label" htmlFor="inventory-state">
+            Units
+          </label>
+          <select id="inventory-state" value={filter.state} onChange={(event) => setFilter({ state: event.target.value })}>
+            <option value="">All</option>
+            <option value="not_working">Some not working now</option>
+            <option value="recount">Number changed since assessed</option>
+          </select>
+        </div>
         <label className="choice">
           <input type="checkbox" checked={filter.needs === "1"} onChange={(event) => setFilter({ needs: event.target.checked ? "1" : "" })} />
           Needs maintenance only
@@ -526,7 +544,8 @@ export function InventoryScreen() {
           {filtered ? (
             <>
               <Icon name="box" size={32} />
-              <p>No assets match these filters.</p>
+              <p>{lending && !filter.q ? "Nothing can be lent now. Assets that are already out, being repaired or not working are left out." : "No assets match these filters."}</p>
+              {filter.q && !summary.settings.hiddenParts.includes("checkouts") && <Link href={`/checkouts?q=${encodeURIComponent(filter.q)}`}>Look for “{filter.q}” in loans instead</Link>}
               <button
                 type="button"
                 className="button"
@@ -548,7 +567,7 @@ export function InventoryScreen() {
                   Add your first asset
                 </button>
               )}
-              <Link href="/import">Or import a workbook</Link>
+              <Link href="/import">Or import the list you already have</Link>
             </>
           )}
         </div>
@@ -559,7 +578,11 @@ export function InventoryScreen() {
               {Math.max(total, items.length)} {Math.max(total, items.length) === 1 ? "asset" : "assets"}
               {items.length < total ? `, showing ${items.length}` : ""}
             </p>
-            {canWrite && selected.size === 0 && <p className="muted">Tick rows to change several at once.</p>}
+            {canWrite && selected.size === 0 && <p className="muted">{lending ? "Choose an asset to hand it out, or tick several to lend them together." : "Tick rows to change several at once."}</p>}
+            {/* Said here, because a link that downloads a file has nowhere to show a refusal. */}
+            {total > EXPORT_LIMIT ? <p className="muted">To download a list, filter it to {EXPORT_LIMIT.toLocaleString("en-GB")} assets or fewer.</p> : <p className="muted" data-testid="download-list">
+              Download {filtered ? "these" : "all"} as <a href={`/api/inventory/export?format=xlsx&${queryString}`} download>Excel</a> or <a href={`/api/inventory/export?format=csv&${queryString}`} download>CSV</a>
+            </p>}
           </div>
           {canWrite && selected.size > 0 && (
             <BulkBar items={items.filter((item) => selected.has(item.id))} labs={summary.labs} onClear={() => setSelected(new Set())} onDone={() => { setSelected(new Set()); void load(); }} merge={merge} />
@@ -626,7 +649,7 @@ export function InventoryScreen() {
                     <span className="tag">{item.tag}</span>
                   </td>
                   <th scope="row" data-label="Name">
-                    <Link href={`/inventory/${item.id}`}>{item.name}</Link>
+                    <Link href={`/inventory/${item.id}${lending ? "?tab=custody&lend=1" : ""}`}>{item.name}</Link>
                     {item.productType && <span className="type-line muted">{item.productType}</span>}
                     {filter.warranty && item.warrantyEnd && (
                       <span className="type-line muted">{filter.warranty === "expired" ? "Warranty ended" : "Warranty ends"} {formatDate(item.warrantyEnd)}</span>

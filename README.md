@@ -6,12 +6,12 @@
 
 **Keep assets moving. Keep work organised.**
 
-[![Download](https://img.shields.io/badge/Download-Releases-08872B?logo=github&logoColor=white)](https://github.com/penyululz/AssetFlow/releases) [![Version](https://img.shields.io/badge/Version-3.4.0-08872B)](CHANGELOG.md) [![Runs on](https://img.shields.io/badge/Runs_on-Windows_|_Linux_|_Docker-555)](docs/INSTALL.md) [![Works offline](https://img.shields.io/badge/Works-offline-555)](docs/SECURITY.md) [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
+[![Download](https://img.shields.io/badge/Download-Releases-08872B?logo=github&logoColor=white)](https://github.com/penyululz/AssetFlow/releases) [![Version](https://img.shields.io/badge/Version-3.5.0-08872B)](CHANGELOG.md) [![Runs on](https://img.shields.io/badge/Runs_on-Windows_|_Linux_|_Docker-555)](docs/INSTALL.md) [![Works offline](https://img.shields.io/badge/Works-offline-555)](docs/SECURITY.md) [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
 
 </div>
 
 > [!NOTE]
-> The current version is **3.4.0**. Download it from [GitHub Releases](https://github.com/penyululz/AssetFlow/releases/latest), the only place AssetFlow is distributed. The Windows installer is not code-signed yet, so Windows may say "Windows protected your PC": choose **More info → Run anyway**.
+> The current version is **3.5.0**. Download it from [GitHub Releases](https://github.com/penyululz/AssetFlow/releases/latest), the only place AssetFlow is distributed. The Windows installer is not code-signed yet, so Windows may say "Windows protected your PC": choose **More info → Run anyway**.
 
 AssetFlow Community is a free program for keeping track of equipment, tools and supplies: what each site has, where it is kept, what condition it is in, who has it, what is wrong and who is fixing it. It runs entirely on one computer, with **no server to set up, no account to create and no internet needed**.
 
@@ -27,7 +27,8 @@ AssetFlow Community is a free program for keeping track of equipment, tools and 
 - **Loans, requests and transfers** between people and sites
 - **Purchases, suppliers, warranties and licences**, valuation and replacement budgets
 - **Reports** on screen, in **Excel** and as **PDF**, weekly or for any period
-- **Excel in and out**: fill in a workbook away from the computer, then import it
+- **Start from the spreadsheet you have**: import an Excel or CSV list in its own layout, check it before anything is saved, and undo it if it was wrong
+- **Excel in and out**: download the asset list, or fill in a workbook away from the computer and import it
 - **Automatic backups**, and an optional **password-locked copy in your own Google Drive** (Windows)
 - **Light and dark** themes, keyboard search, and layouts for phone-sized windows
 - **Free and open source** (MIT)

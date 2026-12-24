@@ -12,8 +12,8 @@ import type { Actor } from "../auth";
 import { checkedOutUnits, listCheckouts, listRequests, type Checkout, type CheckoutRequest } from "../movements/checkouts";
 import { readCurrentCondition } from "../assets/condition";
 import { rows, type Tx } from "../db";
-import { conflict, forbidden, notFound, validation, type Issue as FieldIssue } from "../errors";
-import { isUuid } from "../query-helpers";
+import { AppError, conflict, forbidden, notFound, validation, type Issue as FieldIssue } from "../errors";
+import { isUuid, uuids } from "../query-helpers";
 import { hasLoanHold, OPEN_END, readWindow, recordRequestStep, reservableUnits, reservedUnits } from "../movements/reservations";
 
 const blank = (value: unknown) => value == null || value === "";
@@ -235,6 +235,109 @@ export async function runCheckoutReturn(tx: Tx, actor: Actor, input: ReturnInput
   }
   await audit(tx, actor, "checkout.return", "checkout", checkout.id, checkout.lab_id, { quantity, all, repairId });
   return oneCheckout(tx, actor, checkout.id);
+}
+
+// ---- checkout.due: another return date --------------------------------------
+
+export type DueInput = { id: string; expectedVersion: number; dueDate: string | null; note: string | null };
+export function parseCheckoutDue(payload: unknown): DueInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const issues: FieldIssue[] = [];
+  if (!isUuid(source.id)) issues.push({ path: "id", message: "That checkout no longer exists." });
+  if (!Number.isInteger(source.expectedVersion)) issues.push({ path: "expectedVersion", message: OUT_OF_DATE });
+  if (!blank(source.dueDate) && !isDate(source.dueDate)) issues.push({ path: "dueDate", message: "Enter the whole date, or leave it empty for none." });
+  if (issues.length) throw validation(issues);
+  return { id: source.id as string, expectedVersion: source.expectedVersion as number, dueDate: isDate(source.dueDate) ? source.dueDate : null, note: text(source.note) };
+}
+
+/**
+ * Agrees another return date while the units stay out. The loan keeps its reference, its borrower and the day it began,
+ * and what the date was before is kept with it (the audit event is what the list reads).
+ */
+export async function runCheckoutDue(tx: Tx, actor: Actor, input: DueInput) {
+  const checkout = await lockCheckout(tx, input.id, input.expectedVersion);
+  if (checkout.status !== "active") throw conflict("ALREADY_RETURNED", "Everything on this checkout has already been returned.");
+  const before = rows<{ due: string | null }>(await tx.execute(sql`select to_char(due_date, 'YYYY-MM-DD') as due from checkouts where id = ${checkout.id}`))[0]!.due;
+  if (input.dueDate === before) throw validation([{ path: "dueDate", message: before ? "That is the return date it already has." : "It has no return date yet. Enter one." }]);
+  if (input.dueDate && input.dueDate < todayIn()) throw validation([{ path: "dueDate", message: "The return date cannot be in the past." }]);
+  // Keeping it longer must not take units that are set aside for others on those days. A shorter loan never can.
+  if (before && (!input.dueDate || input.dueDate > before)) {
+    const held = await reservedUnits(tx, checkout.item_id, { from: before < todayIn() ? todayIn() : before, until: input.dueDate ?? OPEN_END });
+    const { quantity } = rows<{ quantity: number }>(await tx.execute(sql`select quantity from items where id = ${checkout.item_id}`))[0]!;
+    if (held > 0 && held > quantity - (await checkedOutUnits(tx, checkout.item_id)))
+      throw conflict("NOT_AVAILABLE", "It is set aside for another request before then. Choose an earlier date, or change that request.", [{ path: "dueDate", message: "Set aside for another request." }]);
+  }
+  await tx.execute(sql`update checkouts set due_date = ${input.dueDate} where id = ${checkout.id}`);
+  await audit(tx, actor, "checkout.due", "checkout", checkout.id, checkout.lab_id, { from: before, to: input.dueDate, note: input.note });
+  return oneCheckout(tx, actor, checkout.id);
+}
+
+// ---- checkout.createMany and checkout.returnMany: several at once ------------
+
+/** A tick list on one screen: more than this is not something a person has looked at. */
+const MOST = 100;
+
+export type CreateManyInput = { itemIds: string[]; shared: Omit<CheckoutInput, "itemId"> };
+export function parseCheckoutCreateMany(payload: unknown): CreateManyInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const ids = Array.isArray(source.itemIds) ? source.itemIds : [];
+  if (ids.length < 1 || ids.length > MOST || !ids.every(isUuid) || new Set(ids).size !== ids.length) throw validation([{ path: "itemIds", message: `Choose between 1 and ${MOST} different assets.` }]);
+  const { itemId: _itemId, ...shared } = parseCheckoutCreate({
+    itemId: ids[0], quantity: 1, recipientKind: source.recipientKind === "user" ? null : source.recipientKind, recipientName: source.recipientName, purpose: source.purpose, dueDate: source.dueDate,
+  });
+  return { itemIds: ids as string[], shared };
+}
+
+/** A refusal names the asset that stopped the others. On its own page there is only one it can mean; in a list there is not. */
+function naming(error: unknown, tag: string): unknown {
+  if (!(error instanceof AppError)) return error;
+  if (error.issues.some((issue) => issue.path === "conditionReason")) return conflict("NOT_USABLE", `${tag} works only partly. Hand it out on its own page, where you can say why it goes out.`);
+  if (error.code === "VALIDATION" || error.message.startsWith(tag)) return error;
+  return new AppError(error.status, error.code, `${tag}: ${error.message}`, error.issues);
+}
+
+/** One loan for each asset, all to the same person or place. Each is held to the rules of a single hand-out; if one is refused, none goes out. */
+export async function runCheckoutCreateMany(tx: Tx, actor: Actor, input: CreateManyInput) {
+  const items = rows<{ id: string; tag: string; tracking: string }>(await tx.execute(sql`select id, tag, tracking from items where id in ${uuids(input.itemIds)} order by tag`));
+  const group = items.find((item) => item.tracking === "group");
+  if (group) throw validation([{ path: "itemIds", message: `${group.tag} is a group: hand it out on its own page, where you can say how many go.` }]);
+  const supply = items.find((item) => item.tracking === "stock");
+  if (supply) throw validation([{ path: "itemIds", message: `${supply.tag} is a supply, which is used up, not lent.` }]);
+  const checkouts: Checkout[] = [];
+  // Always in the same order, so two people lending overlapping lists wait for each other instead of blocking each other.
+  for (const itemId of [...input.itemIds].sort()) {
+    try {
+      checkouts.push((await runCheckoutCreate(tx, actor, { ...input.shared, itemId })).checkout);
+    } catch (error) {
+      throw naming(error, items.find((item) => item.id === itemId)?.tag ?? "One of these assets");
+    }
+  }
+  return { checkouts };
+}
+
+export type ReturnManyInput = { loans: { id: string; expectedVersion: number }[]; note: string | null };
+export function parseCheckoutReturnMany(payload: unknown): ReturnManyInput {
+  const source = (payload ?? {}) as Record<string, unknown>;
+  const loans = (Array.isArray(source.loans) ? source.loans : []).map((entry) => (entry ?? {}) as { id: string; expectedVersion: number });
+  if (loans.length < 1 || loans.length > MOST || new Set(loans.map((loan) => loan.id)).size !== loans.length) throw validation([{ path: "loans", message: `Choose between 1 and ${MOST} different loans.` }]);
+  if (!loans.every((loan) => isUuid(loan.id) && Number.isInteger(loan.expectedVersion))) throw validation([{ path: "loans", message: OUT_OF_DATE }]);
+  return { loans: loans.map(({ id, expectedVersion }) => ({ id, expectedVersion })), note: text(source.note) };
+}
+
+/** Everything still out on each loan is back. If one of them changed since it was shown, or is already back, nothing is recorded. */
+export async function runCheckoutReturnMany(tx: Tx, actor: Actor, input: ReturnManyInput) {
+  const found = rows<{ id: string; ref: string; status: string }>(await tx.execute(sql`
+    select id, 'CO-' || lpad(number::text, greatest(5, length(number::text)), '0') as ref, status from checkouts where id in ${uuids(input.loans.map((loan) => loan.id))} order by item_id, id`));
+  if (found.length !== input.loans.length) throw notFound("One of these loans no longer exists.");
+  const back = found.find((loan) => loan.status !== "active");
+  if (back) throw conflict("ALREADY_RETURNED", `${back.ref} has already been returned. Nothing was recorded.`);
+  let units = 0;
+  // In the order of their items, as hand-outs take them.
+  for (const { id } of found) {
+    const { checkout } = await runCheckoutReturn(tx, actor, { id, expectedVersion: input.loans.find((loan) => loan.id === id)!.expectedVersion, quantity: null, note: input.note, damaged: false });
+    units += checkout.returns.at(-1)!.quantity;
+  }
+  return { loans: found.length, units };
 }
 
 // ---- checkout.respond: the recipient confirms or declines -------------------

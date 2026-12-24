@@ -41,15 +41,15 @@ export function HomeScreen() {
   if (!site && records === 0) {
     return <div className="af-local-page">
       <FlowHeading title="Your first site"
-        subtitle="Register your first asset or bring in an existing workbook."/>
+        subtitle="Register your first asset, or bring in the list you already keep."/>
       <section className="af-panel af-first-site" aria-labelledby="start-title" data-testid="get-started">
         <img src="/branding/assetflow-v1/empty-inventory-360.png" width="170" height="170" alt=""/>
         <h2 id="start-title">Where do you keep your equipment?</h2>
-        <p>Start with a site, such as an office, warehouse or workshop. You can add rooms and shelves later.</p>
+        <p>Start with a site, such as an office, warehouse or workshop. You can add rooms and shelves later. Importing a spreadsheet can add the site and its rooms for you.</p>
         <div className="actions">
           <Link href="/labs?new=1" className="af-primary">Create a site</Link>
           <button type="button" className="button" onClick={shell.openAddItem} data-open-add-item="">Add first asset</button>
-          <Link href="/import" className="button">Import workbook</Link>
+          <Link href="/import" className="button">Import your list</Link>
         </div>
       </section>
     </div>;
@@ -94,7 +94,7 @@ export function HomeScreen() {
               <h3>Or bring in a workbook</h3>
               <p className="muted">Fill in the Excel workbook and import it. Nothing is saved until you confirm.</p>
               <Link className="button" href="/import">
-                <Icon name="upload" size={16} /> Import a workbook
+                <Icon name="upload" size={16} /> Import a list or workbook
               </Link>
             </li>
           </ol>

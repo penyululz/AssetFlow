@@ -126,7 +126,7 @@ test("upgrade with pending migrations makes and verifies a pre-upgrade backup fi
   }
   const made = preUpgrade();
   expect(made).toHaveLength(1);
-  expect(made[0]).toMatch(/^pre-upgrade 3\.3\.0 to 3\.4\.0 \d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/);
+  expect(made[0]).toMatch(/^pre-upgrade 3\.3\.0 to 3\.5\.0 \d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/);
   const manifest = await verifyBackup(path.join(paths().backups, made[0]!));
   expect(manifest.version).toBe(2);
   expect(manifest.migrations).toBe(40);

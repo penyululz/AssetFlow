@@ -2,6 +2,7 @@
  * The kinds of background work this version can do. Importing this file registers them.
  */
 import "./workbooks/workbook-import";
+import "./workbooks/list-import";
 import { snapshot } from "./db";
 import { validation } from "./errors";
 import { periodName, periodToExcel, periodToPdf } from "./reports/export-period";

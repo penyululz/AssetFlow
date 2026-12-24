@@ -8,7 +8,7 @@ import { SuppliersPanel, useSuppliers } from "./SuppliersPanel";
 import { blankWarranty, WarrantyFields } from "../assets/AcquisitionFields";
 import { read, type Issue } from "@/lib/client/api";
 import { formatDate, formatDateTime } from "@/lib/client/format";
-import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { ItemRow, Purchase, Supplier } from "@/lib/client/types";
 import { useManagement } from "../shell/AppShell";
 import { TextField, PlacementFields } from "../assets/ItemFields";
@@ -112,7 +112,7 @@ export function PurchasesScreen({Approval,waiting,lab,access,approver,inspection
       setError(null);
     } catch (failure) {
       if (current !== generation.current) return;
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
       setData((current) => current ?? { purchases: [], nextCursor: null });
     }
   }, [url]);
@@ -133,7 +133,7 @@ export function PurchasesScreen({Approval,waiting,lab,access,approver,inspection
       if (current !== generation.current) return;
       setData({ ...data, purchases: [...data.purchases, ...next.purchases], nextCursor: next.nextCursor });
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
     }
   }
   const done = (message: string) => {

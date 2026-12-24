@@ -5,7 +5,7 @@ import { Button } from "../ui/WorkspaceUI";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { read } from "@/lib/client/api";
-import { saveFailureText, useKept, useSaveSettled } from "@/lib/client/save";
+import { loadFailureText, useKept, useSaveSettled } from "@/lib/client/save";
 import type { RefOption } from "@/lib/client/types";
 import { useSearchParams } from "next/navigation";
 import { useManagement } from "../shell/AppShell";
@@ -29,7 +29,7 @@ export function usePlaces(labId?: string, archived = false) {
       setPlaces((await read<{ places: Place[] }>(`/api/places${query.size ? `?${query}` : ""}`)).places);
       setError(null);
     } catch (failure) {
-      setError(saveFailureText(failure));
+      setError(loadFailureText(failure));
       setPlaces((current) => current ?? []);
     }
   }, [labId, archived]);
