@@ -8,6 +8,8 @@
 
 [![Download](https://img.shields.io/badge/Download-Releases-08872B?logo=github&logoColor=white)](https://github.com/penyululz/AssetFlow/releases) [![Version](https://img.shields.io/badge/Version-3.5.0-08872B)](CHANGELOG.md) [![Runs on](https://img.shields.io/badge/Runs_on-Windows_|_Linux_|_Docker-555)](docs/INSTALL.md) [![Works offline](https://img.shields.io/badge/Works-offline-555)](docs/SECURITY.md) [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
 
+Website and video tutorial: https://penyululz.github.io
+
 </div>
 
 > [!NOTE]
