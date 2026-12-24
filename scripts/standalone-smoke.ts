@@ -15,8 +15,10 @@ import path from "node:path";
 
 const project = path.resolve(import.meta.dirname, "..");
 const install = process.env.AM_SMOKE_INSTALL ?? project;
-const packaged = existsSync(path.join(install, "runtime", "node", "node.exe"));
-const node = packaged ? path.join(install, "runtime", "node", "node.exe") : path.join(project, ".tools", "node", "node.exe");
+const windows = process.platform === "win32";
+const program = (name: string) => (windows ? `${name}.exe` : name);
+const packaged = existsSync(path.join(install, "runtime", "node", program("node")));
+const node = packaged ? path.join(install, "runtime", "node", program("node")) : path.join(project, ".tools", "node", windows ? "" : "bin", program("node"));
 const cli = path.join(install, "engine-dist", "cli.mjs");
 const data = mkdtempSync(path.join(os.tmpdir(), "am-standalone-"));
 const env = { ...process.env, AM_DATA_DIR: data, AM_INSTALL_DIR: install };
@@ -51,7 +53,7 @@ function start(): Promise<Running> {
   });
 }
 const cliRun = (...args: string[]) => spawnSync(node, [cli, ...args], { env, encoding: "utf8", windowsHide: true });
-const databaseRunning = () => spawnSync(path.join(packaged ? path.join(install, "runtime") : path.join(project, ".tools"), "pgsql", "bin", "pg_ctl.exe"), ["status", "-D", path.join(data, "pgdata")], { stdio: "ignore", windowsHide: true }).status === 0;
+const databaseRunning = () => spawnSync(path.join(packaged ? path.join(install, "runtime") : path.join(project, ".tools"), "pgsql", "bin", program("pg_ctl")), ["status", "-D", path.join(data, "pgdata")], { stdio: "ignore", windowsHide: true }).status === 0;
 const ready = async (url: string) => ((await (await fetch(`${url}/api/ready`)).json()) as { ready?: unknown }).ready === true;
 
 try {
@@ -154,7 +156,7 @@ try {
 } catch (error) {
   check("the run completed", false, (error as Error).message);
 } finally {
-  if (databaseRunning()) spawnSync(path.join(packaged ? path.join(install, "runtime") : path.join(project, ".tools"), "pgsql", "bin", "pg_ctl.exe"), ["stop", "-D", path.join(data, "pgdata"), "-m", "fast", "-w"], { stdio: "ignore", windowsHide: true });
+  if (databaseRunning()) spawnSync(path.join(packaged ? path.join(install, "runtime") : path.join(project, ".tools"), "pgsql", "bin", program("pg_ctl")), ["stop", "-D", path.join(data, "pgdata"), "-m", "fast", "-w"], { stdio: "ignore", windowsHide: true });
   rmSync(data, { recursive: true, force: true });
 }
 console.log(`\n${passed} passed, ${failed} failed. No service, firewall rule or administrator right was involved.`);

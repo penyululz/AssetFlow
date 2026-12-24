@@ -1,0 +1,102 @@
+# Builds the Debian package and the Docker image on a clean computer, and uses both the way a person would.
+# The files are kept with the run for two weeks. Nothing is published from here.
+name: Linux and Docker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [linux-and-docker]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tools for the build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential bison flex perl pkg-config python3 openssl ca-certificates bzip2 xz-utils dpkg-dev zlib1g-dev
+
+      - name: Node.js and the PostgreSQL source
+        run: |
+          source packaging/linux/versions.env
+          mkdir -p packaging/inputs && cd packaging/inputs
+          curl -fsSLO --retry 3 "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz"
+          curl -fsSLO --retry 3 "https://ftp.postgresql.org/pub/source/v$PG_VERSION/postgresql-$PG_VERSION.tar.bz2"
+
+      - name: Build the package
+        run: |
+          bash packaging/local/build.sh --verify-inputs
+          JOBS=4 bash packaging/local/build.sh --package
+          echo "VERSION=$(cat dist/stage/app/VERSION)" >> "$GITHUB_ENV"
+
+      - name: The program itself, with backup and restore
+        run: |
+          export AM_SMOKE_INSTALL="$PWD/dist/stage/app"
+          "$AM_SMOKE_INSTALL/runtime/node/node" node_modules/tsx/dist/cli.mjs scripts/standalone-smoke.ts
+
+      - name: The Debian package, installed
+        run: |
+          sudo apt-get install -y "./dist/assetflow-community_${VERSION}_amd64.deb"
+          CHECK_PICTURE=dist/linux.png node packaging/local/check.mjs assetflow
+          sudo apt-get remove -y assetflow-community
+          test ! -e /usr/lib/assetflow/server.js
+          test -d ~/.local/share/assetflow/pgdata
+
+      - name: The Docker image, saved and loaded as a person gets it
+        run: |
+          docker build -f packaging/local/Dockerfile -t "assetflow-community:$VERSION" dist/stage/app
+          docker save "assetflow-community:$VERSION" | gzip -9 > "dist/assetflow-community-docker_${VERSION}_amd64.tar.gz"
+          docker rmi "assetflow-community:$VERSION"
+          docker load -i "dist/assetflow-community-docker_${VERSION}_amd64.tar.gz"
+          CHECK_PICTURE=dist/docker.png node packaging/local/check.mjs bash packaging/local/docker-desktop.sh
+          cp packaging/local/docker-desktop.sh dist/assetflow-docker.sh
+
+      - name: Checksums
+        run: cd dist && sha256sum -b *.deb *.tar.gz assetflow-docker.sh | tee SHA256SUMS-linux.txt && ls -l
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: linux-and-docker
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: warn
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+            dist/*.png
+            dist/assetflow-docker.sh
+            dist/SHA256SUMS-linux.txt
+
+  install:
+    name: Install on ${{ matrix.system }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu:24.04", "ubuntu:26.04", "debian:13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-and-docker
+          path: files
+      - name: A clean ${{ matrix.system }}, an ordinary user
+        run: |
+          docker run --rm -v "$PWD/files:/files:ro" -v "$PWD/packaging/local/check.mjs:/check.mjs:ro" "${{ matrix.system }}" bash -euc '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /files/*.deb >/dev/null
+            useradd -m person
+            runuser -u person -- env HOME=/home/person /usr/lib/assetflow/runtime/node/node /check.mjs assetflow'
